@@ -1,5 +1,7 @@
 # Mac 版 DMG（App Store 之外的下载渠道）
 
+**简体中文** | [English](mac-dmg.en.md)
+
 Mac 版除了 Mac App Store，还提供一份 Apple 公证过的 DMG，挂在 [GitHub Release](https://github.com/siliconhiker/OurDays/releases/latest) 和 ourdays.cn。两者是同一个 App（同一个 Bundle ID、同一个 iCloud 容器），数据和 iPhone 互通；同一台 Mac 上只能装其中一个。为什么这样做见 [decision 0003](plantree/plans/releases/decisions/0003-mac-dmg-direct-distribution.md)。
 
 ## 一次性准备（在出包的 Mac 上）
