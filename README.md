@@ -1,15 +1,28 @@
-# OurDays
+<p align="center"><img src="docs/site/assets/appicon.jpg" width="96" alt="OurDays app icon"></p>
 
-**简体中文** | [English](README.en.md)
+<h1 align="center">OurDays</h1>
 
-**严格两人配对**的情侣共享日历，支持 **iPhone（iOS 18+）与 Mac（macOS 15+）**。**没有服务器、没有账号体系、没有第三方依赖**——各自挑选要共享的系统日历，所有数据只存于两个人自己的 iCloud（`CKShare`），**完全开源、永久免费**。
+<p align="center"><b>简体中文</b> | <a href="README.en.md">English</a></p>
 
-[![App Store](https://img.shields.io/badge/App%20Store-OurDays-0D96F6?logo=apple&logoColor=white)](https://apps.apple.com/cn/app/id6772868166)
-[![官网](https://img.shields.io/badge/官网-ourdays.cn-ff7a59)](https://ourdays.cn)
-[![Mac DMG](https://img.shields.io/badge/Mac-下载%20DMG-555?logo=apple&logoColor=white)](https://ourdays.cn/mac/OurDays.dmg)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![iOS CI](https://github.com/siliconhiker/OurDays/actions/workflows/ios-ci.yml/badge.svg)](https://github.com/siliconhiker/OurDays/actions/workflows/ios-ci.yml)
-[![LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg?logo=data:image/svg%2bxml;base64,DQo8c3ZnIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgd2lkdGg9IjEwMCIgaGVpZ2h0PSIxMDAiPjxwYXRoIGQ9Ik00Ni44Mi0uMDU1aDYuMjVxMjMuOTY5IDIuMDYyIDM4IDIxLjQyNmM1LjI1OCA3LjY3NiA4LjIxNSAxNi4xNTYgOC44NzUgMjUuNDV2Ni4yNXEtMi4wNjQgMjMuOTY4LTIxLjQzIDM4LTExLjUxMiA3Ljg4NS0yNS40NDUgOC44NzRoLTYuMjVxLTIzLjk3LTIuMDY0LTM4LjAwNC0yMS40M1EuOTcxIDY3LjA1Ni0uMDU0IDUzLjE4di02LjQ3M0MxLjM2MiAzMC43ODEgOC41MDMgMTguMTQ4IDIxLjM3IDguODE3IDI5LjA0NyAzLjU2MiAzNy41MjcuNjA0IDQ2LjgyMS0uMDU2IiBzdHlsZT0ic3Ryb2tlOm5vbmU7ZmlsbC1ydWxlOmV2ZW5vZGQ7ZmlsbDojZWNlY2VjO2ZpbGwtb3BhY2l0eToxIi8+PHBhdGggZD0iTTQ3LjI2NiAyLjk1N3EyMi41My0uNjUgMzcuNzc3IDE1LjczOGE0OS43IDQ5LjcgMCAwIDEgNi44NjcgMTAuMTU3cS00MS45NjQuMjIyLTgzLjkzIDAgOS43NS0xOC42MTYgMzAuMDI0LTI0LjM4N2E2MSA2MSAwIDAgMSA5LjI2Mi0xLjUwOCIgc3R5bGU9InN0cm9rZTpub25lO2ZpbGwtcnVsZTpldmVub2RkO2ZpbGw6IzE5MTkxOTtmaWxsLW9wYWNpdHk6MSIvPjxwYXRoIGQ9Ik03Ljk4IDcwLjkyNmMyNy45NzctLjAzNSA1NS45NTQgMCA4My45My4xMTNRODMuNDI2IDg3LjQ3MyA2Ni4xMyA5NC4wODZxLTE4LjgxIDYuNTQ0LTM2LjgzMi0xLjg5OC0xNC4yMDMtNy4wOS0yMS4zMTctMjEuMjYyIiBzdHlsZT0ic3Ryb2tlOm5vbmU7ZmlsbC1ydWxlOmV2ZW5vZGQ7ZmlsbDojZjlhZjAwO2ZpbGwtb3BhY2l0eToxIi8+PC9zdmc+)](https://linux.do)
+<p align="center">
+  <b>严格两人配对</b>的情侣共享日历，支持 <b>iPhone（iOS 18+）与 Mac（macOS 15+）</b>。<b>没有服务器、没有账号体系、没有第三方依赖</b>——各自挑选要共享的系统日历，所有数据只存于两个人自己的 iCloud（<code>CKShare</code>），<b>完全开源、永久免费</b>。
+</p>
+
+<p align="center">
+  <a href="https://apps.apple.com/cn/app/id6772868166"><img alt="App Store" src="https://img.shields.io/badge/App%20Store-OurDays-0D96F6?logo=apple&logoColor=white"></a>
+  <a href="https://ourdays.cn"><img alt="官网" src="https://img.shields.io/badge/官网-ourdays.cn-ff7a59"></a>
+  <a href="https://ourdays.cn/mac/OurDays.dmg"><img alt="Mac DMG" src="https://img.shields.io/badge/Mac-下载%20DMG-555?logo=apple&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green.svg"></a>
+  <a href="https://github.com/siliconhiker/OurDays/actions/workflows/ios-ci.yml"><img alt="iOS CI" src="https://github.com/siliconhiker/OurDays/actions/workflows/ios-ci.yml/badge.svg"></a>
+  <a href="https://linux.do"><img alt="LINUX DO" src="https://img.shields.io/badge/LINUX-DO-FFB003.svg?logo=data:image/svg%2bxml;base64,DQo8c3ZnIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyIgd2lkdGg9IjEwMCIgaGVpZ2h0PSIxMDAiPjxwYXRoIGQ9Ik00Ni44Mi0uMDU1aDYuMjVxMjMuOTY5IDIuMDYyIDM4IDIxLjQyNmM1LjI1OCA3LjY3NiA4LjIxNSAxNi4xNTYgOC44NzUgMjUuNDV2Ni4yNXEtMi4wNjQgMjMuOTY4LTIxLjQzIDM4LTExLjUxMiA3Ljg4NS0yNS40NDUgOC44NzRoLTYuMjVxLTIzLjk3LTIuMDY0LTM4LjAwNC0yMS40M1EuOTcxIDY3LjA1Ni0uMDU0IDUzLjE4di02LjQ3M0MxLjM2MiAzMC43ODEgOC41MDMgMTguMTQ4IDIxLjM3IDguODE3IDI5LjA0NyAzLjU2MiAzNy41MjcuNjA0IDQ2LjgyMS0uMDU2IiBzdHlsZT0ic3Ryb2tlOm5vbmU7ZmlsbC1ydWxlOmV2ZW5vZGQ7ZmlsbDojZWNlY2VjO2ZpbGwtb3BhY2l0eToxIi8+PHBhdGggZD0iTTQ3LjI2NiAyLjk1N3EyMi41My0uNjUgMzcuNzc3IDE1LjczOGE0OS43IDQ5LjcgMCAwIDEgNi44NjcgMTAuMTU3cS00MS45NjQuMjIyLTgzLjkzIDAgOS43NS0xOC42MTYgMzAuMDI0LTI0LjM4N2E2MSA2MSAwIDAgMSA5LjI2Mi0xLjUwOCIgc3R5bGU9InN0cm9rZTpub25lO2ZpbGwtcnVsZTpldmVub2RkO2ZpbGw6IzE5MTkxOTtmaWxsLW9wYWNpdHk6MSIvPjxwYXRoIGQ9Ik03Ljk4IDcwLjkyNmMyNy45NzctLjAzNSA1NS45NTQgMCA4My45My4xMTNRODMuNDI2IDg3LjQ3MyA2Ni4xMyA5NC4wODZxLTE4LjgxIDYuNTQ0LTM2LjgzMi0xLjg5OC0xNC4yMDMtNy4wOS0yMS4zMTctMjEuMjYyIiBzdHlsZT0ic3Ryb2tlOm5vbmU7ZmlsbC1ydWxlOmV2ZW5vZGQ7ZmlsbDojZjlhZjAwO2ZpbGwtb3BhY2l0eToxIi8+PC9zdmc+"></a>
+</p>
+
+https://github.com/user-attachments/assets/42fc867b-9cdc-41ec-a2e4-041bf91b71c9
+
+<p align="center"><sub>不到两分钟的宣传片（中文配音 + 字幕），也可在 <a href="https://ourdays.cn/#video">ourdays.cn</a> 观看。<br>
+⬇ <a href="https://github.com/siliconhiker/OurDays/raw/main/docs/site/assets/promo.mp4">下载 mp4</a></sub></p>
+
+---
 
 ## 核心亮点
 
@@ -19,11 +32,7 @@
 - **内置日程邀请、评论动态与免服务器即时推送**：日历页「+」一步新建并邀请对方，接受后自动写入对方系统日历；支持带头像的日程评论与「动态」聚合流（自己的日程未同步即可先留言）；通过 `CKQuerySubscription` + `PartnerNudge` 由 iCloud 直接发可见推送，几秒内到达。
 - **原生 iPhone 与 Mac 体验**：App Store 与 Apple 公证 Mac DMG 共享同一份 iCloud 数据；同一 Apple ID 下经私有 `OwnDevices` 接力备注名、所选日历、可见性、语言与配对日，并通过 `stableKey` 跨设备去重；支持宽屏与折叠屏，中国大陆 iCloud 账号在 iOS 26 / macOS 26 上自动走「请求加入」一键同意（iOS 18–25 回退手机号 / 邮箱邀请）。
 
-## 宣传片与界面
-
-https://github.com/user-attachments/assets/42fc867b-9cdc-41ec-a2e4-041bf91b71c9
-
-不到两分钟的宣传片（中文配音 + 字幕），也可在 [ourdays.cn](https://ourdays.cn/#video) 观看。
+## 界面
 
 | 双栏日视图 | 日程详情与评论 | 我们：配对第 N 天 | 昵称与头像 |
 | --- | --- | --- | --- |
