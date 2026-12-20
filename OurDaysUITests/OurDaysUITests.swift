@@ -7,6 +7,14 @@ final class OurDaysUITests: XCTestCase {
     /// 3s wait straddling such a transition expires mid-render on a healthy app.
     private static let transitionTimeout: TimeInterval = 30
 
+    private func captureBaseline(_ name: String) {
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(data: image.pngRepresentation, uniformTypeIdentifier: "public.png")
+        attachment.name = "phase0-" + name + ".png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testLaunches() {
         let app = XCUIApplication()
         app.launch()
@@ -15,6 +23,7 @@ final class OurDaysUITests: XCTestCase {
         XCTAssertTrue(app.buttons["compact-date-picker-button"].waitForExistence(timeout: Self.transitionTimeout))
         XCTAssertTrue(app.buttons["compact-create-invite-button"].exists)
         XCTAssertFalse(app.buttons["compact-sync-button"].exists)
+        captureBaseline("calendar")
     }
 
     func testSwipingContentAreaChangesSelectedDate() {
@@ -29,6 +38,7 @@ final class OurDaysUITests: XCTestCase {
         app.swipeLeft()
 
         XCTAssertNotEqual(datePickerButton.value as? String, initialTitle)
+        captureBaseline("after-swipe")
     }
 
     func testFirstLaunchGuidanceNavigatesToCalendarSettings() {
@@ -46,6 +56,7 @@ final class OurDaysUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["settings-calendar-access-button"].waitForExistence(timeout: Self.transitionTimeout))
         XCTAssertTrue(app.staticTexts["Calendars to Share"].exists || app.staticTexts["要共享的日历"].exists)
+        captureBaseline("settings")
     }
 
     /// End-to-end UI assertion for the two-simulator pairing smoke test
