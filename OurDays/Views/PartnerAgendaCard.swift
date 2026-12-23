@@ -21,7 +21,7 @@ struct PartnerAgendaCard: View {
         TimelineView(.everyMinute) { context in
             // The surrounding provider supplies the new card at each boundary.
             // Do not leave a stale title visible if the replacement is late.
-            let now = referenceDate ?? max(Date(), context.date)
+            let now = referenceDate ?? entry.presentationDate(renderedAt: max(Date(), context.date))
             content(at: now)
                 .font(.caption)
                 .foregroundStyle(OurDaysTheme.ink)

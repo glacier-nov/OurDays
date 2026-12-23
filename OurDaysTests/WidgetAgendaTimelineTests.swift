@@ -59,6 +59,10 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         ]
         let timeline = plan(items, at: now, until: expiry)
         XCTAssertEqual(timeline.entries.map(\.date), [now, end, expiry])
+        let scheduled = timeline.entries[1]
+        XCTAssertFalse(scheduled.isCurrent(at: now))
+        XCTAssertEqual(scheduled.presentationDate(renderedAt: now), end)
+        XCTAssertFalse(scheduled.isCurrent(at: scheduled.presentationDate(renderedAt: expiry)))
         XCTAssertEqual(try agenda(timeline, at: end).current?.title, "B")
         XCTAssertEqual(timeline.entry(at: expiry)?.state, .unavailable(.expired))
         XCTAssertNil(timeline.entry(at: expiry)?.timer)
