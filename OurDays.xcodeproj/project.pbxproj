@@ -60,7 +60,9 @@
 		11B15BECBE6727801DAF2A6A /* CommentPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */; };
 		11B36588E74340DEB111197E /* CommentPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */; };
 		11BA95A1D3A55E38692E1F29 /* DayTimelinePolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */; };
+		5AC44A18CE6F4DA5B07F1011 /* ZonedDayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */; };
 		11B878A014AAEA2ABE2F5638 /* DayTimelinePolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */; };
+		5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */; };
 		11BD32D8ED558041BB9FE248 /* InvitationAndAccessRequestPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */; };
 		11BD949D97750F36F9F76C24 /* InvitationAndAccessRequestPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */; };
 		11B53C0E7C2B192BA1F61438 /* MemberIdentityPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */; };
@@ -159,6 +161,7 @@
 		11BEEFCF72C1561B91766B12 /* CalendarSourcePolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSourcePolicies.swift; sourceTree = "<group>"; };
 		11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentPolicies.swift; sourceTree = "<group>"; };
 		11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelinePolicies.swift; sourceTree = "<group>"; };
+		5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZonedDayTimeline.swift; sourceTree = "<group>"; };
 		11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvitationAndAccessRequestPolicies.swift; sourceTree = "<group>"; };
 		11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberIdentityPolicies.swift; sourceTree = "<group>"; };
 		11B4E126BDD4A88C7B8DA4AE /* PairingPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingPolicies.swift; sourceTree = "<group>"; };
@@ -382,6 +385,7 @@
 				11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */,
 				11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */,
 				11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */,
+				5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */,
 				11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */,
 				11BEEFCF72C1561B91766B12 /* CalendarSourcePolicies.swift */,
 				11BF080607A724B79E56FC6E /* CalendarNavigationPolicies.swift */,
@@ -552,6 +556,7 @@
 				11B1CB4F29AA60C96A3DAAE1 /* CalendarSourcePolicies.swift in Sources */,
 				11B15BECBE6727801DAF2A6A /* CommentPolicies.swift in Sources */,
 				11BA95A1D3A55E38692E1F29 /* DayTimelinePolicies.swift in Sources */,
+				5AC44A18CE6F4DA5B07F1011 /* ZonedDayTimeline.swift in Sources */,
 				11BD32D8ED558041BB9FE248 /* InvitationAndAccessRequestPolicies.swift in Sources */,
 				11B53C0E7C2B192BA1F61438 /* MemberIdentityPolicies.swift in Sources */,
 				11B88FD0C53F90C668FA0B55 /* PairingPolicies.swift in Sources */,
@@ -616,6 +621,7 @@
 				11BA293D112C53298473BDEB /* CalendarSourcePolicies.swift in Sources */,
 				11B36588E74340DEB111197E /* CommentPolicies.swift in Sources */,
 				11B878A014AAEA2ABE2F5638 /* DayTimelinePolicies.swift in Sources */,
+				5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */,
 				11BD949D97750F36F9F76C24 /* InvitationAndAccessRequestPolicies.swift in Sources */,
 				11B037BD8936B1577C5FE578 /* MemberIdentityPolicies.swift in Sources */,
 				11B8F6A1CFF82A73F8661C5F /* PairingPolicies.swift in Sources */,

@@ -539,3 +539,175 @@ final class ReadableContentWidthPolicyTests: XCTestCase {
         XCTAssertEqual(ReadableContentWidthPolicy.extraHorizontalInset(containerWidth: 0), 0)
     }
 }
+
+final class ZonedDayTimelineTests: XCTestCase {
+    private func date(_ value: String) throws -> Date {
+        try XCTUnwrap(ISO8601DateFormatter().date(from: value))
+    }
+
+    private func zone(_ id: String) throws -> TimeZone {
+        try XCTUnwrap(TimeZone(identifier: id))
+    }
+
+    private func day(
+        _ instant: String, viewer: String = "Europe/London", partner: String = "Asia/Shanghai"
+    ) throws -> ZonedDayTimeline {
+        try XCTUnwrap(ZonedDayTimeline(
+            containing: date(instant), viewer: zone(viewer), partner: zone(partner)
+        ))
+    }
+
+    func testSameAppointmentInWinterAndSummer() throws {
+        for (instant, hour) in [("2026-01-12T01:45:00Z", 1), ("2026-07-13T01:45:00Z", 2)] {
+            let page = try day(instant)
+            let time = try page.reading(at: date(instant))
+            XCTAssertEqual(time.viewer.hour, hour)
+            XCTAssertEqual(time.viewer.minute, 45)
+            XCTAssertEqual(time.partner.hour, 9)
+            XCTAssertEqual(time.partner.minute, 45)
+            XCTAssertEqual(time.elapsed, Double(hour * 3600 + 2700))
+        }
+    }
+
+    func testSpringDayHasNoPhantomHour() throws {
+        let page = try day("2026-03-29T12:00:00Z")
+        XCTAssertEqual(page.duration, 23 * 3600)
+        XCTAssertEqual(page.marks.count, 23)
+        XCTAssertEqual(page.marks.map(\.viewer.hour), [0] + Array(2...23))
+        let jump = try XCTUnwrap(page.marks.first { $0.viewer.change == .forward })
+        XCTAssertEqual(jump.viewer.hour, 2)
+        XCTAssertEqual(jump.partner.hour, 9)
+        XCTAssertNil(jump.partner.change)
+        XCTAssertEqual(jump.elapsed, 3600)
+        let from = try date("2026-03-29T00:30:00Z")
+        let to = try date("2026-03-29T01:30:00Z")
+        let span = try XCTUnwrap(page.visibleInterval(from: from, to: to))
+        XCTAssertEqual(span.upperBound.timeIntervalSince(span.lowerBound), 3600)
+        XCTAssertFalse(span.contains(to))
+    }
+
+    func testRepeatedHourHasTwoDistinctPositionsAndOnlyOneRollbackLabel() throws {
+        let page = try day("2026-10-25T12:00:00Z")
+        XCTAssertEqual(page.duration, 25 * 3600)
+        XCTAssertEqual(page.marks.count, 25)
+        let repeated = page.marks.filter { $0.viewer.hour == 1 }
+        XCTAssertEqual(repeated.map(\.viewer.change), [nil, .backward])
+        XCTAssertEqual(repeated.map(\.partner.hour), [8, 9])
+        XCTAssertEqual(Set(page.marks.map(\.instant)).count, 25)
+        let first = try page.reading(at: date("2026-10-25T00:30:00Z"))
+        let second = try page.reading(at: date("2026-10-25T01:30:00Z"))
+        XCTAssertEqual(first.viewer.hour, second.viewer.hour)
+        XCTAssertEqual(second.elapsed - first.elapsed, 3600)
+        XCTAssertEqual(try page.position(of: date("2026-10-25T23:45:00Z")), 24.75 * 3600)
+    }
+
+    func testPartnerChangeDoesNotStretchViewerDay() throws {
+        for (instant, change) in [("2026-03-29T12:00:00Z", ZonedDayTimeline.Change.forward),
+                                  ("2026-10-25T12:00:00Z", .backward)] {
+            let page = try day(instant, viewer: "Asia/Shanghai", partner: "Europe/London")
+            XCTAssertEqual(page.duration, 24 * 3600)
+            XCTAssertEqual(page.marks.compactMap(\.partner.change), [change])
+            XCTAssertEqual(page.marks.filter { $0.partner.change != nil }.map(\.viewer.hour), [9])
+            XCTAssertTrue(page.marks.compactMap(\.viewer.change).isEmpty)
+        }
+    }
+
+    func testWholeDayDeterminesWhetherToMergeScales() throws {
+        for (monthDay, merge) in [("01-12", true), ("03-29", false), ("07-13", false),
+                                  ("10-25", false), ("12-16", true)] {
+            let page = try day("2026-\(monthDay)T12:00:00Z", partner: "Atlantic/Reykjavik")
+            XCTAssertEqual(page.sharesScale, merge)
+        }
+        XCTAssertTrue(try day("2026-10-25T12:00:00Z", partner: "Europe/London").sharesScale)
+    }
+
+    func testHalfHourAndQuarterHourOffsetsKeepExactMidnightPosition() throws {
+        let instant = "2026-01-13T12:00:00Z"
+        let east = try day(instant, partner: "Asia/Kolkata")
+        let mark = try XCTUnwrap(east.marks.first { $0.viewer.hour == 14 })
+        XCTAssertEqual(mark.partner.hour, 19)
+        XCTAssertEqual(mark.partner.minute, 30)
+        XCTAssertEqual(east.partnerDayChanges, [try date("2026-01-13T18:30:00Z")])
+        let west = try day(instant, viewer: "Asia/Kolkata", partner: "Europe/London")
+        let reverse = try XCTUnwrap(west.marks.first { $0.viewer.hour == 20 })
+        XCTAssertEqual(reverse.partner.hour, 14)
+        XCTAssertEqual(reverse.partner.minute, 30)
+        XCTAssertEqual(west.partnerDayChanges, [west.start.addingTimeInterval(5.5 * 3600)])
+        let nepal = try day(instant, partner: "Asia/Kathmandu")
+        XCTAssertEqual(nepal.marks.first?.partner.minute, 45)
+        XCTAssertEqual(nepal.partnerDayChanges, [try date("2026-01-13T18:15:00Z")])
+    }
+
+    func testOvernightClipsOnlyForViewerAndExcludesTouchingEdges() throws {
+        let from = try date("2026-12-16T15:30:00Z")
+        let to = try date("2026-12-16T16:30:00Z")
+        let london = try day("2026-12-16T12:00:00Z")
+        XCTAssertEqual(london.visibleInterval(from: from, to: to), from..<to)
+        let first = try day("2026-12-16T15:30:00Z", viewer: "Asia/Shanghai", partner: "Europe/London")
+        let next = try day("2026-12-16T16:30:00Z", viewer: "Asia/Shanghai", partner: "Europe/London")
+        XCTAssertEqual(first.visibleInterval(from: from, to: to), from..<first.end)
+        XCTAssertEqual(next.visibleInterval(from: from, to: to), next.start..<to)
+        XCTAssertNil(next.visibleInterval(from: from, to: first.end))
+        XCTAssertNil(first.visibleInterval(from: next.start, to: to))
+        XCTAssertNil(first.visibleInterval(from: to, to: from))
+        XCTAssertNil(first.position(of: first.end))
+        XCTAssertEqual(next.position(of: first.end), 0)
+    }
+
+    func testChangingViewerZonePreservesTheSameInstant() throws {
+        let iso = "2026-01-13T12:00:00Z"
+        for (zoneID, hour) in [("Europe/London", 12), ("Europe/Paris", 13), ("Europe/London", 12)] {
+            let value = try day(iso, viewer: zoneID).reading(at: date(iso))
+            XCTAssertEqual(value.viewer.hour, hour)
+            XCTAssertEqual(value.partner.hour, 20)
+        }
+    }
+
+    func testSevenLocalDaysAreNotAlways168Hours() throws {
+        for (instant, hours) in [("2026-03-23T19:45:00Z", 167), ("2026-10-19T19:45:00Z", 169)] {
+            let week = try XCTUnwrap(ZonedDayTimeline.days(
+                startingWith: date(instant), count: 7, in: zone("Europe/London")
+            ))
+            XCTAssertEqual(week.upperBound.timeIntervalSince(week.lowerBound), Double(hours * 3600))
+            XCTAssertTrue(week.contains(week.upperBound.addingTimeInterval(-1)))
+            XCTAssertFalse(week.contains(week.upperBound))
+        }
+    }
+
+    func testHalfHourTransitionKeepsTicksOnLocalWholeHours() throws {
+        let page = try day("2026-10-04T00:00:00Z", viewer: "Australia/Lord_Howe", partner: "UTC")
+        XCTAssertEqual(page.duration, 23.5 * 3600)
+        XCTAssertTrue(page.marks.allSatisfy { $0.viewer.minute == 0 })
+        let after = try XCTUnwrap(page.marks.first { $0.viewer.change == .forward })
+        XCTAssertEqual(after.viewer.hour, 3)
+        XCTAssertEqual(after.elapsed, 2.5 * 3600)
+    }
+
+    func testPartnerJumpAfterLastMarkAppearsOnNextPageOnly() throws {
+        // Shanghai 23:30 is a half-hour jump on Lord Howe. The next grid line
+        // belongs to the next viewer day.
+        let today = try day("2026-10-03T08:00:00Z", viewer: "Asia/Shanghai", partner: "Australia/Lord_Howe")
+        let tomorrow = try day("2026-10-04T08:00:00Z", viewer: "Asia/Shanghai", partner: "Australia/Lord_Howe")
+        XCTAssertTrue(today.marks.compactMap(\.partner.change).isEmpty)
+        XCTAssertEqual(tomorrow.marks.first?.partner.change, .forward)
+        XCTAssertEqual(tomorrow.marks.compactMap(\.partner.change), [.forward])
+    }
+
+    func testFractionalRollbackKeepsTheFinalHalfHour() throws {
+        let page = try day("2026-04-05T00:00:00Z", viewer: "Australia/Lord_Howe", partner: "UTC")
+        XCTAssertEqual(page.duration, 24.5 * 3600)
+        let after = try XCTUnwrap(page.marks.first { $0.viewer.change == .backward })
+        XCTAssertEqual(after.viewer.hour, 2)
+        XCTAssertEqual(after.elapsed, 2.5 * 3600)
+        XCTAssertEqual(page.marks.last?.elapsed, 23.5 * 3600)
+    }
+
+    func testNextDayResetsToMidnightAfterMissingMidnight() throws {
+        let page = try day("2018-11-04T12:00:00Z", viewer: "America/Sao_Paulo", partner: "UTC")
+        XCTAssertEqual(page.start, try date("2018-11-04T03:00:00Z"))
+        XCTAssertEqual(page.end, try date("2018-11-05T02:00:00Z"))
+        XCTAssertEqual(page.marks.first?.viewer.hour, 1)
+        XCTAssertEqual(page.marks.first?.viewer.change, .forward)
+        XCTAssertNil(ZonedDayTimeline.days(startingWith: page.start, count: 0, in: try zone("UTC")))
+    }
+}
