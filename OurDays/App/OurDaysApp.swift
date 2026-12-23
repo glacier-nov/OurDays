@@ -236,6 +236,13 @@ struct OurDaysApp: App {
             #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-Phase9TimelineFixture") {
                 SyntheticTimeline().environment(settings)
+            } else if ProcessInfo.processInfo.arguments.contains("-Phase94Overnight") {
+                NavigationStack {
+                    CalendarTabView(focusRequest: .constant(nil), onOpenSettings: { _ in })
+                }
+                .environment(settings)
+                .environment(services)
+                .modelContainer(modelContainer)
             } else {
                 defaultRoot
             }
