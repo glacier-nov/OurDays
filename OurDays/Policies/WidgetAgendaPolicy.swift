@@ -1,0 +1,123 @@
+import Foundation
+
+/// Shared by all partner widget sizes. Only authorized, displayable values
+/// cross this boundary. The reader checks pairing and access on every read.
+enum WidgetAgendaPolicy {
+    struct Item: Equatable {
+        /// nil means busy-only. A real title such as "Busy" stays a title.
+        let title: String?
+        let start: Date
+        let end: Date
+    }
+
+    struct Snapshot {
+        let partnerName: String
+        /// Continuous coverage of all overlapping visible events, including
+        /// those that began earlier. Never bridge a gap in the source data.
+        let coverage: Range<Date>
+        let validUntil: Date
+        let items: [Item]
+    }
+
+    enum Unavailable: Equatable {
+        case unpaired, restricted, waiting, expired, missingCoverage
+    }
+
+    enum Input {
+        case unavailable(Unavailable)
+        case authorized(Snapshot)
+    }
+
+    enum Upcoming: Equatable {
+        case event(Item)
+        case noneInSevenDays
+        case incomplete
+    }
+
+    struct Agenda: Equatable {
+        let partnerName: String
+        let displayZone: TimeZone
+        let usesPartnerTime: Bool
+        let today: Date
+        let current: Item?
+        let additionalCount: Int
+        let upcoming: Upcoming
+        let previous: Item?
+        /// Structural changes only. The running clock counts down separately.
+        let nextChange: Date
+
+        var countdownTarget: Date? {
+            if let current { return current.end }
+            if case let .event(next) = upcoming { return next.start }
+            return nil
+        }
+
+        func remainingMinutes(at now: Date) -> Int? {
+            guard now < nextChange, let target = countdownTarget else { return nil }
+            return Int(ceil(target.timeIntervalSince(now) / 60))
+        }
+    }
+
+    enum State: Equatable {
+        case unavailable(Unavailable)
+        case ready(Agenda)
+    }
+
+    /// Pass nil when dual time is off or unconfigured, even if a saved zone exists.
+    static func state(
+        for input: Input, at now: Date, viewerZone: TimeZone, activePartnerZone: TimeZone?
+    ) -> State {
+        let snapshot: Snapshot
+        switch input {
+        case .unavailable(let reason): return .unavailable(reason)
+        case .authorized(let value): snapshot = value
+        }
+        guard now < snapshot.validUntil else { return .unavailable(.expired) }
+        let zone = activePartnerZone ?? viewerZone
+        guard snapshot.coverage.contains(now),
+              let today = ZonedDayTimeline.days(startingWith: now, count: 1, in: zone),
+              let week = ZonedDayTimeline.days(startingWith: now, count: 7, in: zone) else {
+            return .unavailable(.missingCoverage)
+        }
+
+        let limit = min(week.upperBound, snapshot.coverage.upperBound)
+        let items = snapshot.items.filter { $0.start < $0.end && $0.start < limit }
+        let active = items.filter { $0.start <= now && now < $0.end }
+        let current = active.min(by: endsFirst)
+        let next = items.filter { now < $0.start }.min(by: startsFirst)
+        let upcoming: Upcoming = next.map { .event($0) }
+            ?? (limit == week.upperBound ? .noneInSevenDays : .incomplete)
+
+        var previous: Item?
+        if current == nil {
+            previous = items.filter {
+                today.lowerBound <= $0.end && snapshot.coverage.lowerBound < $0.end && $0.end <= now
+            }.max(by: endsFirst)
+        }
+
+        var change = min(today.upperBound, snapshot.validUntil, snapshot.coverage.upperBound)
+        if let current { change = min(change, current.end) }
+        if let next { change = min(change, next.start) }
+        if let transition = zone.nextDaylightSavingTimeTransition(after: now), transition > now {
+            change = min(change, transition)
+        }
+        return .ready(Agenda(
+            partnerName: snapshot.partnerName, displayZone: zone, usesPartnerTime: activePartnerZone != nil,
+            today: today.lowerBound, current: current, additionalCount: max(0, active.count - 1),
+            upcoming: upcoming, previous: previous, nextChange: change
+        ))
+    }
+
+    private static func endsFirst(_ a: Item, _ b: Item) -> Bool {
+        if a.end != b.end { return a.end < b.end }
+        return startsFirst(a, b)
+    }
+
+    // Equal display values need no persistent record ID to break ties.
+    private static func startsFirst(_ a: Item, _ b: Item) -> Bool {
+        if a.start != b.start { return a.start < b.start }
+        if a.end != b.end { return a.end < b.end }
+        if let lhs = a.title, let rhs = b.title { return lhs < rhs }
+        return a.title != nil && b.title == nil
+    }
+}
