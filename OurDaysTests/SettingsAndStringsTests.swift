@@ -1,5 +1,114 @@
 import XCTest
 
+final class CalendarDisplayPreferencesTests: XCTestCase {
+    private let london = TimeZone(identifier: "Europe/London")!
+    private let shanghai = TimeZone(identifier: "Asia/Shanghai")!
+    private let paris = TimeZone(identifier: "Europe/Paris")!
+    private let english = AppLanguage.english.locale
+
+    func testNoPartnerZoneCannotEnableDisplay() {
+        var preferences = CalendarDisplayPreferences()
+        XCTAssertFalse(preferences.isEnabled)
+        preferences.isEnabled = true
+        XCTAssertNil(preferences.zones(viewer: london, locale: english))
+    }
+
+    func testNamesAreScopedToMemberAndRegionDuringTravel() {
+        var preferences = CalendarDisplayPreferences()
+        preferences.selectPartnerZone(shanghai)
+        preferences[.viewer, london] = "Edinburgh"
+        preferences[.viewer, paris] = "Lyon"
+        preferences[.partner, shanghai] = "Haikou"
+        preferences[.viewer, shanghai] = "Hangzhou"
+        let before = preferences.zones(viewer: london, locale: english)
+        XCTAssertEqual(before?.viewerCity, "Edinburgh")
+        XCTAssertEqual(before?.partnerCity, "Haikou")
+        XCTAssertEqual(preferences.zones(viewer: paris, locale: english)?.viewerCity, "Lyon")
+        let sameZone = preferences.zones(viewer: shanghai, locale: english)
+        XCTAssertEqual(sameZone?.viewerCity, "Hangzhou")
+        XCTAssertEqual(sameZone?.partnerCity, "Haikou")
+        preferences.selectPartnerZone(london)
+        XCTAssertEqual(preferences.zones(viewer: london, locale: english)?.partnerCity, "London")
+        preferences.selectPartnerZone(shanghai)
+        XCTAssertEqual(preferences.zones(viewer: london, locale: english), before)
+    }
+
+    func testClearingFallsBackToLocalizedRepresentativeCity() {
+        XCTAssertEqual(CalendarDisplayPreferences.representativeCity(for: TimeZone(secondsFromGMT: 0)!, locale: english), "GMT")
+        var preferences = CalendarDisplayPreferences()
+        preferences.selectPartnerZone(shanghai)
+        for value in ["Haikou", "   ", ""] {
+            preferences[.partner, shanghai] = value
+            let zones = preferences.zones(viewer: london, locale: AppLanguage.chinese.locale)
+            XCTAssertEqual(zones?.partnerCity, value == "Haikou" ? "Haikou" : "上海")
+            XCTAssertEqual(zones?.viewerCity, "伦敦")
+        }
+    }
+
+    func testSummerAndFractionalOffsetsUseTheSuppliedInstant() throws {
+        let winter = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-01-13T12:00:00Z"))
+        let summer = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-07-13T12:00:00Z"))
+        var preferences = CalendarDisplayPreferences()
+        preferences.selectPartnerZone(shanghai)
+        let zones = try XCTUnwrap(preferences.zones(viewer: london, locale: english))
+        XCTAssertEqual(zones.differenceInMinutes(at: winter), 480)
+        XCTAssertEqual(zones.differenceInMinutes(at: summer), 420)
+        let nepal = try XCTUnwrap(TimeZone(identifier: "Asia/Kathmandu"))
+        preferences.selectPartnerZone(nepal)
+        let minutes = try XCTUnwrap(preferences.zones(viewer: london, locale: english)?.differenceInMinutes(at: winter))
+        XCTAssertEqual(minutes, 345)
+        XCTAssertEqual(CalendarDisplayPreferences.utcOffset(for: nepal, at: winter), "UTC+05:45")
+        XCTAssertEqual(ShareCalStrings(language: .chinese).dualZonesDifference(minutes: minutes), "快 5 小时 45 分钟")
+        XCTAssertEqual(ShareCalStrings(language: .english).dualZonesDifference(minutes: -minutes), "5h 45m behind")
+        XCTAssertEqual(ShareCalStrings(language: .english).dualZonesDifference(minutes: 0), "Same time")
+    }
+
+    func testCloseReopenAndRelaunchKeepChoicesUntilIdentityChanges() {
+        let suite = "CalendarDisplayPreferencesTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = SettingsStore(defaults: defaults)
+        XCTAssertNil(first.calendarDisplayZones(viewer: london))
+        first.currentMemberID = "viewer"
+        first.partnerShareOwnerID = "partner-a"
+        first.calendarDisplay[.viewer, london] = "Edinburgh"
+        first.calendarDisplay.selectPartnerZone(shanghai)
+        first.calendarDisplay[.partner, shanghai] = "Haikou"
+        first.calendarDisplay.isEnabled = false
+        let restored = SettingsStore(defaults: defaults)
+        XCTAssertNil(restored.calendarDisplayZones(viewer: london))
+        restored.calendarDisplay.isEnabled = true
+        let revision = restored.calendarDisplayRevision
+        restored.partnerShareOwnerID = "partner-a"
+        XCTAssertEqual(restored.calendarDisplayRevision, revision)
+        XCTAssertEqual(restored.calendarDisplayZones(viewer: london)?.partnerCity, "Haikou")
+        restored.partnerShareOwnerID = "partner-b"
+        XCTAssertNotEqual(restored.calendarDisplayRevision, revision)
+        XCTAssertNil(restored.calendarDisplayZones(viewer: london))
+        XCTAssertEqual(restored.calendarDisplay[.partner, shanghai], "")
+        XCTAssertEqual(restored.calendarDisplay[.viewer, london], "Edinburgh")
+        restored.calendarDisplay.selectPartnerZone(paris)
+        restored.clearPairingState()
+        restored.partnerShareOwnerID = "partner-b"
+        XCTAssertNil(restored.calendarDisplay.partnerZone)
+        restored.currentMemberID = "another-viewer"
+        XCTAssertEqual(SettingsStore(defaults: defaults).calendarDisplay[.viewer, london], "")
+    }
+
+    func testPartnerReplacementWhileOnlySharingOutClearsTheirCity() {
+        let suite = "CalendarDisplayPreferencesTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        store.outgoingShareParticipantIDs = ["a"]
+        store.calendarDisplay.selectPartnerZone(shanghai)
+        store.calendarDisplay[.partner, shanghai] = "Haikou"
+        store.outgoingShareParticipantIDs = ["b"]
+        XCTAssertNil(store.calendarDisplayZones(viewer: london))
+        XCTAssertEqual(store.calendarDisplay[.partner, shanghai], "")
+    }
+}
+
 final class AppLanguageSettingsTests: XCTestCase {
     func testFollowsChineseSystemLanguageWhenNoPreferenceExists() {
         let suiteName = "AppLanguageSettingsTests-\(UUID().uuidString)"

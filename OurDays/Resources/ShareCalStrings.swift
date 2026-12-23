@@ -245,6 +245,55 @@ struct ShareCalStrings {
         text("Keep Existing iCloud Data", "继续使用现有 iCloud 数据")
     }
     var languageSection: String { text("Language", "语言") }
+    var calendarDisplaySection: String { text("Calendar display", "日历显示") }
+    var dualZonesTitle: String { text("Dual time zones", "双时区") }
+    var dualZonesToggle: String { text("Show both time zones", "显示双时区") }
+    var dualZonesOff: String { text("Off", "已关闭") }
+    var dualZonesHelp: String {
+        text("Use your device’s time zone and choose your partner’s. Only the display changes.",
+             "你的时区跟随系统，对方的时区由你选择。仅改变显示，不修改日程。")
+    }
+    var dualZonesDevice: String { text("Device time zone", "跟随系统") }
+    var dualZonesRegion: String { text("Time zone", "地区时区") }
+    var dualZonesChoose: String { text("Choose", "请选择") }
+    var dualZonesChooseHint: String {
+        text("Choose a time zone to show both local times.", "选好对方的时区后，日历才会显示两地时间。")
+    }
+    var dualZonesCity: String { text("City name", "城市显示名") }
+    var dualZonesClear: String { text("Clear city name", "清空城市显示名") }
+    var dualZonesCityHint: String {
+        text("Leave blank to use the time zone’s city.", "城市名选填。留空时显示时区代表城市。")
+    }
+    var dualZonesPreview: String { text("Local times", "当地时间") }
+    var dualZonesSameCity: String { text("Same city and zone. The calendar layout stays the same.", "同城同区，日历保持原来的布局。") }
+    var dualZonesSharedScale: String { text("Both clocks agree all day. One time scale is shown.", "今天没有时差，日历只显示一套刻度。") }
+
+    func dualZonesDifference(minutes: Int) -> String {
+        guard minutes != 0 else { return text("Same time", "无时差") }
+        let h = abs(minutes) / 60
+        let m = abs(minutes) % 60
+        let parts = [
+            h > 0 ? text("\(h)h", "\(h) 小时") : nil,
+            m > 0 ? text("\(m)m", "\(m) 分钟") : nil
+        ].compactMap { $0 }.joined(separator: " ")
+        return minutes > 0 ? text("\(parts) ahead", "快 \(parts)") : text("\(parts) behind", "慢 \(parts)")
+    }
+
+    func dualZonesGroup(_ region: String) -> String {
+        switch region {
+        case "Africa": text(region, "非洲")
+        case "America": text("Americas", "美洲")
+        case "Antarctica": text(region, "南极洲")
+        case "Arctic": text(region, "北极")
+        case "Asia": text(region, "亚洲")
+        case "Atlantic": text("Atlantic Ocean", "大西洋")
+        case "Australia": text(region, "澳大利亚")
+        case "Europe": text(region, "欧洲")
+        case "Indian": text("Indian Ocean", "印度洋")
+        case "Pacific": text("Pacific Ocean", "太平洋")
+        default: region
+        }
+    }
     var appLanguagePicker: String { text("App language", "应用语言") }
     var calendarAccessSection: String { text("Calendar Access", "日历访问") }
     var statusLabel: String { text("Status", "状态") }

@@ -42,6 +42,7 @@
 		11B768A0F92230FE335D88B5 /* PairingStatusCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BB4D8AFA5D1FAF352384FF /* PairingStatusCard.swift */; };
 		11B768A0F92230FE335D88B6 /* PairingGuideViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BB4D8AFA5D1FAF35238500 /* PairingGuideViews.swift */; };
 		11B99F740B6AE842781A9A14 /* SettingsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BB4F3E256EE07273568EF5 /* SettingsTabView.swift */; };
+		36C522FF2B06DE084EAC6940 /* DualZoneSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE13B9DC55B3F1AABDE0786 /* DualZoneSettingsView.swift */; };
 		11BE7B78D375C4D2B594FFE4 /* WeekAgendaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B609B2901DF1E7CD1180F5 /* WeekAgendaView.swift */; };
 		11B6B154FD1A43E9790D6C73 /* ShareCalStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B762A754D40721B13B3DD2 /* ShareCalStrings.swift */; };
 		11B3445DF1B17D597C2CFD20 /* ShareCalStrings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B762A754D40721B13B3DD2 /* ShareCalStrings.swift */; };
@@ -61,8 +62,10 @@
 		11B36588E74340DEB111197E /* CommentPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */; };
 		11BA95A1D3A55E38692E1F29 /* DayTimelinePolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */; };
 		5AC44A18CE6F4DA5B07F1011 /* ZonedDayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */; };
+		0B1ED204302BB849A2018D11 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
 		11B878A014AAEA2ABE2F5638 /* DayTimelinePolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */; };
 		5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */; };
+		0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
 		11BD32D8ED558041BB9FE248 /* InvitationAndAccessRequestPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */; };
 		11BD949D97750F36F9F76C24 /* InvitationAndAccessRequestPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */; };
 		11B53C0E7C2B192BA1F61438 /* MemberIdentityPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */; };
@@ -151,6 +154,7 @@
 		11BB4D8AFA5D1FAF352384FF /* PairingStatusCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingStatusCard.swift; sourceTree = "<group>"; };
 		11BB4D8AFA5D1FAF35238500 /* PairingGuideViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingGuideViews.swift; sourceTree = "<group>"; };
 		11BB4F3E256EE07273568EF5 /* SettingsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTabView.swift; sourceTree = "<group>"; };
+		7CE13B9DC55B3F1AABDE0786 /* DualZoneSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DualZoneSettingsView.swift; sourceTree = "<group>"; };
 		11B609B2901DF1E7CD1180F5 /* WeekAgendaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeekAgendaView.swift; sourceTree = "<group>"; };
 		11B762A754D40721B13B3DD2 /* ShareCalStrings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareCalStrings.swift; sourceTree = "<group>"; };
 		11BFDB621FAA860BAFF077AB /* CloudKitRecordMappers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitRecordMappers.swift; sourceTree = "<group>"; };
@@ -162,6 +166,7 @@
 		11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentPolicies.swift; sourceTree = "<group>"; };
 		11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelinePolicies.swift; sourceTree = "<group>"; };
 		5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZonedDayTimeline.swift; sourceTree = "<group>"; };
+		0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarDisplayPreferences.swift; sourceTree = "<group>"; };
 		11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvitationAndAccessRequestPolicies.swift; sourceTree = "<group>"; };
 		11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberIdentityPolicies.swift; sourceTree = "<group>"; };
 		11B4E126BDD4A88C7B8DA4AE /* PairingPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingPolicies.swift; sourceTree = "<group>"; };
@@ -317,6 +322,7 @@
 			isa = PBXGroup;
 			children = (
 				11BB4F3E256EE07273568EF5 /* SettingsTabView.swift */,
+				7CE13B9DC55B3F1AABDE0786 /* DualZoneSettingsView.swift */,
 				11BB4D8AFA5D1FAF352384FF /* PairingStatusCard.swift */,
 				11BB4D8AFA5D1FAF35238500 /* PairingGuideViews.swift */,
 				11D7A1C0E3F4A5B6C7D8E902 /* DataRecoveryView.swift */,
@@ -386,6 +392,7 @@
 				11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */,
 				11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */,
 				5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */,
+				0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */,
 				11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */,
 				11BEEFCF72C1561B91766B12 /* CalendarSourcePolicies.swift */,
 				11BF080607A724B79E56FC6E /* CalendarNavigationPolicies.swift */,
@@ -557,6 +564,7 @@
 				11B15BECBE6727801DAF2A6A /* CommentPolicies.swift in Sources */,
 				11BA95A1D3A55E38692E1F29 /* DayTimelinePolicies.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1011 /* ZonedDayTimeline.swift in Sources */,
+				0B1ED204302BB849A2018D11 /* CalendarDisplayPreferences.swift in Sources */,
 				11BD32D8ED558041BB9FE248 /* InvitationAndAccessRequestPolicies.swift in Sources */,
 				11B53C0E7C2B192BA1F61438 /* MemberIdentityPolicies.swift in Sources */,
 				11B88FD0C53F90C668FA0B55 /* PairingPolicies.swift in Sources */,
@@ -579,6 +587,7 @@
 				11B768A0F92230FE335D88B5 /* PairingStatusCard.swift in Sources */,
 				11B768A0F92230FE335D88B6 /* PairingGuideViews.swift in Sources */,
 				11B99F740B6AE842781A9A14 /* SettingsTabView.swift in Sources */,
+				36C522FF2B06DE084EAC6940 /* DualZoneSettingsView.swift in Sources */,
 				11BE7B78D375C4D2B594FFE4 /* WeekAgendaView.swift in Sources */,
 				11A000010000000000000001 /* OurDaysApp.swift in Sources */,
 				11A000530000000000000001 /* RootView.swift in Sources */,
@@ -622,6 +631,7 @@
 				11B36588E74340DEB111197E /* CommentPolicies.swift in Sources */,
 				11B878A014AAEA2ABE2F5638 /* DayTimelinePolicies.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */,
+				0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */,
 				11BD949D97750F36F9F76C24 /* InvitationAndAccessRequestPolicies.swift in Sources */,
 				11B037BD8936B1577C5FE578 /* MemberIdentityPolicies.swift in Sources */,
 				11B8F6A1CFF82A73F8661C5F /* PairingPolicies.swift in Sources */,
