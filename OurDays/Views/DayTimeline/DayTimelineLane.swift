@@ -14,6 +14,7 @@ struct DayTimelineLane: View {
     let onSelect: (EventMirror) -> Void
     let commentedAnchorKeys: Set<String>
     let persistedMirrorIDByKey: [String: String]
+    var scale: DayTimelineScale? = nil
 
     var offsetY: CGFloat { CGFloat(startHour) * hourHeight }
 
@@ -27,7 +28,7 @@ struct DayTimelineLane: View {
     }
 
     var dayHeight: CGFloat {
-        DayTimelineLayoutPolicy.dayHeight(hourHeight: hourHeight) - offsetY
+        scale?.height ?? DayTimelineLayoutPolicy.dayHeight(hourHeight: hourHeight) - offsetY
     }
 
     var body: some View {
@@ -35,6 +36,10 @@ struct DayTimelineLane: View {
             Color.clear
 
             ForEach(events) { event in
+                let time = event.isAllDay ? nil : scale?.range(
+                    start: event.startDate, end: event.endDate,
+                    partner: identity == .partner, strings: settings.strings
+                )
                 let frame = frame(for: event)
                 let eventHeight = DayTimelineLayoutPolicy.blockHeight(frameHeight: frame.height, availableHeight: dayHeight)
                 let eventY = min(frame.y, max(0, dayHeight - eventHeight))
@@ -51,13 +56,14 @@ struct DayTimelineLane: View {
                             mirror: event,
                             commentedKeys: commentedAnchorKeys,
                             persistedIDByMirrorKey: persistedMirrorIDByKey
-                        )
+                        ),
+                        localTime: time
                     )
                 }
                 .buttonStyle(.plain)
                 .frame(width: blockWidth(isNarrowed: isNarrowed), height: eventHeight, alignment: .top)
                 .offset(x: blockX(isNarrowed: isNarrowed), y: eventY)
-                .accessibilityLabel("\(event.title), \(EventTimeRangeTextPolicy.text(for: event, strings: settings.strings))")
+                .accessibilityLabel("\(event.title), \(time ?? EventTimeRangeTextPolicy.text(for: event, strings: settings.strings))")
             }
         }
         .frame(width: width, height: dayHeight, alignment: .topLeading)
@@ -68,6 +74,7 @@ struct DayTimelineLane: View {
             return DayTimelineEventFrame(y: 0, height: hourHeight)
         }
 
+        if let frame = scale?.frame(start: event.startDate, end: event.endDate) { return frame }
         let frame = DayTimelineLayoutPolicy.eventFrame(
             startDate: event.startDate,
             endDate: event.endDate,
@@ -104,6 +111,7 @@ struct DayTimelineEventBlock: View {
     let identity: OurDaysIdentity
     var style: DayTimelineBlockStyle = .regular
     var hasComments: Bool = false
+    var localTime: String? = nil
 
     var body: some View {
         content
@@ -136,7 +144,8 @@ struct DayTimelineEventBlock: View {
                 .foregroundStyle(OurDaysTheme.ink)
                 .lineLimit(1)
             timeLine
-                .fixedSize()
+                .fixedSize(horizontal: localTime == nil, vertical: true)
+                .layoutPriority(localTime == nil ? 0 : 1)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 1)
@@ -173,11 +182,11 @@ struct DayTimelineEventBlock: View {
     private var timeLine: some View {
         HStack(spacing: 4) {
             calendarDot
-            Text(timeText)
+            Text(localTime ?? timeText)
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(identity.onTint)
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(localTime == nil ? 0.8 : 0.65)
         }
     }
 

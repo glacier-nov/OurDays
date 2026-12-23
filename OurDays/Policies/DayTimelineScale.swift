@@ -1,0 +1,144 @@
+import Foundation
+
+extension CalendarDisplayZones {
+    var showsCities: Bool { viewer.identifier != partner.identifier || viewerCity != partnerCity }
+}
+
+/// The page has one distance scale, even when the two clocks disagree.
+struct DayTimelineScale {
+    let zones: CalendarDisplayZones
+    let day: ZonedDayTimeline
+    let marks: [ZonedDayTimeline.Reading]
+    let midnights: [Date]
+    let hasRightRail: Bool
+    private let hourHeight: CGFloat
+
+    init?(dayStart: Date, zones: CalendarDisplayZones, hourHeight: CGFloat) {
+        guard let day = ZonedDayTimeline(containing: dayStart, viewer: zones.viewer, partner: zones.partner) else {
+            return nil
+        }
+        self.zones = zones
+        self.day = day
+        self.hourHeight = hourHeight
+        marks = day.marks
+        hasRightRail = !day.sharesScale
+        midnights = hasRightRail ? day.partnerDayChanges : []
+    }
+
+    func y(_ instant: Date) -> CGFloat {
+        CGFloat(instant.timeIntervalSince(day.start)) * hourHeight / 3600
+    }
+
+    var height: CGFloat { y(day.end) }
+
+    func indicator(at instant: Date) -> DayTimelineNowIndicator? {
+        guard day.position(of: instant) != nil else { return nil }
+        return DayTimelineNowIndicator(y: y(instant), date: instant)
+    }
+
+    /// Keep the upstream opening rule, including its 08:00 local fallback on a blank day.
+    func initialTarget(now: Date, starts: [Date]) -> CGFloat {
+        let opening = day.position(of: now) != nil ? now : starts.filter { $0 < day.end }.min()
+        if let target = opening {
+            return max(0, y(target) - CGFloat(DayTimelineScrollTargetPolicy.leadMinutes) * hourHeight / 60)
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zones.viewer
+        let morning = calendar.date(
+            bySettingHour: DayTimelineScrollTargetPolicy.defaultStartHour, minute: 0, second: 0, of: day.start
+        )
+        return min(height, max(0, y(morning ?? day.start)))
+    }
+
+    func frame(start: Date, end: Date) -> DayTimelineEventFrame? {
+        guard let visible = day.visibleInterval(from: start, to: end) else { return nil }
+        return DayTimelineEventFrame(y: y(visible.lowerBound), height: y(visible.upperBound) - y(visible.lowerBound))
+    }
+
+    static func clock(_ instant: Date, in zone: TimeZone) -> String {
+        instant.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone))
+    }
+
+    /// Compare original endpoints, including a partner midnight on another page.
+    func range(start: Date, end: Date, partner: Bool, strings: ShareCalStrings) -> String {
+        let zone = partner ? zones.partner : zones.viewer
+        var local = Calendar(identifier: .gregorian)
+        local.timeZone = zone
+        let days = local.dateComponents([.day], from: local.startOfDay(for: start), to: local.startOfDay(for: end)).day ?? 0
+        let prefix = partner && zones.viewer.identifier != zones.partner.identifier && days > 0 ? strings.timelineDayLabel(days) + " " : ""
+        return "\(Self.clock(start, in: zone)) - \(prefix)\(Self.clock(end, in: zone))"
+    }
+
+    func partnerDate(_ instant: Date, weekday: Bool, strings: ShareCalStrings) -> String {
+        var format = Date.FormatStyle(locale: strings.language.locale, timeZone: zones.partner)
+        format = weekday ? format.weekday(.abbreviated) : format.month(.defaultDigits).day()
+        return instant.formatted(format)
+    }
+
+    func partnerDayDifference(_ instant: Date) -> Int {
+        // Map each wall clock to a UTC day number. Only UTC days have
+        // fixed 86400-second boundaries. Use the offset at this instant.
+        func ordinal(_ zone: TimeZone) -> Int {
+            let seconds = instant.timeIntervalSinceReferenceDate + TimeInterval(zone.secondsFromGMT(for: instant))
+            return Int((seconds / 86400).rounded(.down))
+        }
+        return ordinal(zones.partner) - ordinal(zones.viewer)
+    }
+
+    struct MidnightLabel {
+        let clockY: CGFloat
+        let dateY: CGFloat
+        let weekdayY: CGFloat
+    }
+
+    /// Keep both adjacent ticks even when the date boundary is at :15, :30
+    /// or :45. At :30 there is room for one line on either side of midnight.
+    func midnightLabel(at instant: Date, nowY: CGFloat?) -> MidnightLabel {
+        let mid = y(instant)
+        var occupied = marks.filter { $0.instant != instant }.map { mark in
+            let top = max(0, y(mark.instant) - 7)
+            return top..<(top + 14)
+        }
+        if let nowY {
+            let top = min(height - 18, max(0, nowY - 9))
+            occupied.append(top..<(top + 18))
+        }
+
+        // A free position is either the preferred one or flush against a
+        // neighbour. Reserve the clock first, then the nearest two captions.
+        func reserve(_ size: CGFloat, near preferred: CGFloat) -> CGFloat {
+            let candidates = [preferred] + occupied.flatMap { [$0.upperBound, $0.lowerBound - size] }
+            let top = candidates.filter { start in
+                let slot = start..<(start + size)
+                return start >= 0 && slot.upperBound <= height && !occupied.contains { $0.overlaps(slot) }
+            }.min { abs($0 - preferred) < abs($1 - preferred) } ?? preferred
+            occupied.append(top..<(top + size))
+            return top
+        }
+
+        let clock = reserve(14, near: mid - 7)
+        let first = reserve(13, near: clock + 14)
+        let second = reserve(13, near: first + 13)
+        return MidnightLabel(clockY: clock, dateY: min(first, second), weekdayY: max(first, second))
+    }
+
+    /// Reserve room below a tick for a two-line cue. A visible midnight
+    /// already explains the following hours, but not yesterday's preceding ones.
+    func dateHint(in visible: CGRect, now: Date) -> Date? {
+        guard hasRightRail else { return nil }
+        let chip = indicator(at: now)?.y
+        for mark in marks {
+            let top = y(mark.instant)
+            guard top >= visible.minY, top + 38 <= visible.maxY else { continue }
+            guard partnerDayDifference(mark.instant) != 0 else { return nil }
+            guard mark.partner.change == nil,
+                  !midnights.contains(where: { boundary in
+                      let mid = y(boundary)
+                      return abs(mid - top) <= 38 || (mid >= visible.minY && mid <= top)
+                  }),
+                  chip.map({ abs($0 - (top + 14)) > 25 }) ?? true else { continue }
+            return mark.instant
+        }
+        return nil
+    }
+}
