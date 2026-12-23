@@ -23,14 +23,11 @@ final class OurDaysUITests: XCTestCase {
         captureBaseline("overnight")
         XCTAssertEqual(cards("Coffee").count, 1)
         XCTAssertLessThan(coffee.frame.minY, study.frame.minY)
-        let restored = true
-        XCTAssertEqual(cards("Studio").count, restored ? 1 : 0)
-        if restored {
-            let studio = cards("Studio").firstMatch
-            XCTAssertEqual(studio.frame.minY, coffee.frame.minY, accuracy: 2)
-            XCTAssertGreaterThan(studio.frame.midX, coffee.frame.midX)
-            XCTAssertGreaterThan(studio.frame.height, coffee.frame.height)
-        }
+        XCTAssertEqual(cards("Studio").count, 1)
+        let studio = cards("Studio").firstMatch
+        XCTAssertEqual(studio.frame.minY, coffee.frame.minY, accuracy: 2)
+        XCTAssertGreaterThan(studio.frame.midX, coffee.frame.midX)
+        XCTAssertGreaterThan(studio.frame.height, coffee.frame.height)
     }
 
     private func verifyClocks(_ scene: String) {

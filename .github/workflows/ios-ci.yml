@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-ci-intel-${{ github.ref }}
+  group: ios-ci-preview-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -181,7 +181,7 @@ jobs:
 
   mac-catalyst:
     name: Build Mac Catalyst app
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
 
     steps:
@@ -211,7 +211,7 @@ jobs:
           xcodebuild test \
             -project OurDays.xcodeproj \
             -scheme OurDaysTests \
-            -destination "platform=macOS,variant=Mac Catalyst,arch=arm64" \
+            -destination "platform=macOS,variant=Mac Catalyst,arch=x86_64" \
             -derivedDataPath "${RUNNER_TEMP}/OurDaysUnitDerivedData" \
             -resultBundlePath "${RUNNER_TEMP}/UnitTests.xcresult" \
             -parallel-testing-enabled NO \
