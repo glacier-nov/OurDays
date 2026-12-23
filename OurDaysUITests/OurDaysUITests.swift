@@ -7,6 +7,38 @@ final class OurDaysUITests: XCTestCase {
     /// 3s wait straddling such a transition expires mid-render on a healthy app.
     private static let transitionTimeout: TimeInterval = 30
 
+    func testInternalTodayRequestFromAnotherTabAndAfterLeavingToday() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--sharecal-reset-user-defaults", "-Phase94Overnight", "-Phase9Today",
+                               "-ShareCalSeedProfileName", "Alex", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launch()
+        let timeout = Self.transitionTimeout
+        let today = app.buttons["compact-today-button"]
+        let day = app.buttons["compact-mode-day-button"]
+        let week = app.buttons["compact-mode-week-button"]
+        let trigger = app.buttons["fixture-open-today"]
+        let calendar = app.tabBars.buttons.element(boundBy: 0)
+        let settings = app.tabBars.buttons.element(boundBy: 3)
+        guard today.waitForExistence(timeout: timeout), week.waitForExistence(timeout: timeout) else {
+            return XCTFail("Expected the synthetic past day")
+        }
+        week.tap()
+        XCTAssertTrue(week.wait(for: \.isSelected, toEqual: true, timeout: timeout))
+        settings.tap()
+        XCTAssertTrue(settings.wait(for: \.isSelected, toEqual: true, timeout: timeout))
+        trigger.tap()
+        XCTAssertTrue(calendar.wait(for: \.isSelected, toEqual: true, timeout: timeout))
+        XCTAssertTrue(day.waitForExistence(timeout: timeout))
+        XCTAssertTrue(day.wait(for: \.isSelected, toEqual: true, timeout: timeout))
+        XCTAssertTrue(today.waitForNonExistence(timeout: timeout))
+        captureBaseline("today")
+        app.swipeLeft()
+        XCTAssertTrue(today.waitForExistence(timeout: timeout))
+        trigger.tap()
+        XCTAssertTrue(today.waitForNonExistence(timeout: timeout))
+        XCTAssertTrue(day.isSelected)
+    }
+
     func testOvernightCalendarPage() {
         let app = XCUIApplication()
         app.launchArguments = ["-Phase94Overnight", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB",

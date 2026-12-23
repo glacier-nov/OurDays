@@ -257,9 +257,19 @@ struct OurDaysApp: App {
                 }
             } else if ProcessInfo.processInfo.arguments.contains("-Phase9TimelineFixture") {
                 SyntheticTimeline().environment(settings)
+            } else if ProcessInfo.processInfo.arguments.contains("-Phase9Today") {
+                SyntheticTodayEntry()
+                    .environment(settings)
+                    .environment(services)
+                    .modelContainer(modelContainer)
             } else if ProcessInfo.processInfo.arguments.contains("-Phase94Overnight") {
                 NavigationStack {
-                    CalendarTabView(focusRequest: .constant(nil), onOpenSettings: { _ in })
+                    CalendarTabView(
+                        focusRequest: .constant(nil),
+                        todayNavigation: .constant(CalendarTodayNavigation()),
+                        todayID: nil,
+                        onOpenSettings: { _ in }
+                    )
                 }
                 .environment(settings)
                 .environment(services)
@@ -290,6 +300,22 @@ struct OurDaysApp: App {
 }
 
 #if DEBUG && targetEnvironment(simulator)
+// The trigger stands in for an external tap. Everything below RootView is the app flow.
+private struct SyntheticTodayEntry: View {
+    @State private var request: CalendarTodayRequest?
+
+    var body: some View {
+        RootView(todayRequest: request)
+            .safeAreaInset(edge: .bottom) {
+                Button("Simulate widget tap") {
+                    request = CalendarTodayRequest(action: "calendar.today")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("fixture-open-today")
+            }
+    }
+}
+
 private struct SyntheticTimeline: View {
     // No EventKit queries, writes to the model context or network requests.
     private let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1578916800))
