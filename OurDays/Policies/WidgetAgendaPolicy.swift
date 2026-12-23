@@ -3,7 +3,7 @@ import Foundation
 /// Shared by all partner widget sizes. Only authorized, displayable values
 /// cross this boundary. The reader checks pairing and access on every read.
 enum WidgetAgendaPolicy {
-    struct Item: Equatable {
+    struct Item: Codable, Equatable {
         /// nil means busy-only. A real title such as "Busy" stays a title.
         let title: String?
         let start: Date
