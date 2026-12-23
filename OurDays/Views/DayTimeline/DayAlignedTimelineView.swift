@@ -17,6 +17,8 @@ struct DayAlignedTimelineView: View {
     let persistedMirrorIDByKey: [String: String]
     var zones: CalendarDisplayZones? = nil
     var referenceNow: Date? = nil
+    var todayID: UUID? = nil
+    @State private var viewportReady = false
 
     private let hourHeight: CGFloat = 60
     private let railWidth: CGFloat = 40
@@ -57,10 +59,19 @@ struct DayAlignedTimelineView: View {
         jointEvents.map { timedSpan(id: $0.id, startDate: $0.startDate, endDate: $0.endDate, isAllDay: $0.isAllDay) }
     }
 
+    // On a 23/25-hour local day the current line may be outside the
+    // fixed 24-hour scale. Reuse the existing single rail for this visit,
+    // without enabling a second clock or changing the user's preferences.
+    private var displayZones: CalendarDisplayZones? {
+        guard zones == nil, todayID != nil else { return zones }
+        let viewer = TimeZone.current
+        return CalendarDisplayZones(viewer: viewer, partner: viewer, viewerCity: "", partnerCity: "")
+    }
+
     // With the same zone, same city and a normal device day retain the
     // original collapsed night band. Clock-change days still need real geometry.
     private var usesOriginalScale: Bool {
-        guard let zones else { return true }
+        guard let zones = displayZones else { return true }
         guard zones.viewer.identifier == TimeZone.current.identifier, !zones.showsCities,
               let day = ZonedDayTimeline(containing: dayStart, viewer: zones.viewer, partner: zones.partner)
         else { return false }
@@ -72,7 +83,7 @@ struct DayAlignedTimelineView: View {
     var offsetY: CGFloat { CGFloat(visibleStartHour) * hourHeight }
 
     var body: some View {
-        let scale = usesOriginalScale ? nil : zones.flatMap { DayTimelineScale(dayStart: dayStart, zones: $0, hourHeight: hourHeight) }
+        let scale = usesOriginalScale ? nil : displayZones.flatMap { DayTimelineScale(dayStart: dayStart, zones: $0, hourHeight: hourHeight) }
         let split = scale?.hasRightRail == true
         let collapsedStartHour = scale == nil ? startHour(isExpanded: false) : 0
         let dayHeight = scale?.height ?? DayTimelineLayoutPolicy.dayHeight(hourHeight: hourHeight) - offsetY
@@ -233,13 +244,17 @@ struct DayAlignedTimelineView: View {
                     .padding(.horizontal, horizontalPadding)
                     .padding(.bottom, 24)
                 }
-                .onAppear {
-                    scrollToInitialTimelinePosition(with: proxy)
+                .onGeometryChange(for: Bool.self) { viewport in
+                    viewport.size.width > 0 && viewport.size.height > 0
+                } action: { ready in
+                    viewportReady = ready
                 }
-                .onChange(of: focusedJointEventID) { _, _ in
-                    scrollToInitialTimelinePosition(with: proxy)
-                }
-                .onChange(of: dayStart) { _, _ in
+                // Changing the destination cancels the previous task. A new
+                // tap on the same day has a new ID even when the date is fixed.
+                .task(id: scrollTarget) { @MainActor in
+                    guard viewportReady else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
                     scrollToInitialTimelinePosition(with: proxy)
                 }
             }
@@ -315,14 +330,23 @@ struct DayAlignedTimelineView: View {
         "timeline-initial-target"
     }
 
+    private struct ScrollTarget: Equatable {
+        let day: Date
+        let invitationID: String?
+        let todayID: UUID?
+        let ready: Bool
+    }
+
+    private var scrollTarget: ScrollTarget {
+        ScrollTarget(day: dayStart, invitationID: focusedJointEventID, todayID: todayID, ready: viewportReady)
+    }
+
     private func scrollToInitialTimelinePosition(with proxy: ScrollViewProxy) {
-        DispatchQueue.main.async {
-            withAnimation(.easeInOut(duration: 0.25)) {
-                if let focusedJointEventID {
-                    proxy.scrollTo(jointScrollID(for: focusedJointEventID), anchor: .center)
-                } else {
-                    proxy.scrollTo(defaultScrollID, anchor: .top)
-                }
+        withAnimation(.easeInOut(duration: 0.25)) {
+            if let focusedJointEventID {
+                proxy.scrollTo(jointScrollID(for: focusedJointEventID), anchor: .center)
+            } else {
+                proxy.scrollTo(defaultScrollID, anchor: .top)
             }
         }
     }

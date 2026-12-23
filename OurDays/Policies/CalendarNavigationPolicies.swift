@@ -52,6 +52,52 @@ struct CalendarDateSelectionResult: Equatable {
     let mode: CalendarMode
 }
 
+/// The entire input to opening the calendar from a card. The nonce is
+/// generated locally for each tap. No event, person, date or zone is accepted.
+struct CalendarTodayRequest: Equatable {
+    static let action = "calendar.today"
+    let id = UUID()
+
+    init?(action: String) {
+        guard action == Self.action else { return nil }
+    }
+}
+
+/// One pending action per scene. Resolve the date when the scene can actually
+/// show the calendar, even if a modal or a cold launch spans local midnight.
+struct CalendarTodayNavigation {
+    struct Target: Equatable {
+        let id: UUID
+        let dayStart: Date
+
+        func applies(to day: Date, mode: CalendarMode) -> Bool {
+            mode == .day && dayStart == day
+        }
+    }
+
+    private var lastReceived: UUID?
+    private(set) var pending: UUID?
+
+    mutating func receive(_ request: CalendarTodayRequest?) -> Bool {
+        guard let request, lastReceived != request.id else { return false }
+        lastReceived = request.id
+        pending = request.id
+        return true
+    }
+
+    mutating func cancel() { pending = nil }
+
+    func deliverableID(isActive: Bool, presenting: Bool) -> UUID? {
+        isActive && !presenting ? pending : nil
+    }
+
+    mutating func consume(_ id: UUID, now: Date, calendar: Calendar = .current) -> Target? {
+        guard pending == id else { return nil }
+        pending = nil
+        return Target(id: id, dayStart: calendar.startOfDay(for: now))
+    }
+}
+
 enum CalendarDateNavigationPolicy {
     static func date(
         afterMoving selectedDate: Date,
