@@ -65,9 +65,15 @@
 		5AC44A18CE6F4DA5B07F1031 /* DayTimelineScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */; };
 		5AC44A18CE6F4DA5B07F1032 /* DayTimelineScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */; };
 		0B1ED204302BB849A2018D11 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
+		0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
+		7E452DCF35D24BCC8A0BE011 /* WidgetAgendaPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E452DCF35D24BCC8A0BE013 /* WidgetAgendaPolicy.swift */; };
+		F41A83D2B5CE4C319EE50F11 /* WidgetAgendaFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = F41A83D2B5CE4C319EE50F13 /* WidgetAgendaFeed.swift */; };
+		7E452DCF35D24BCC8A0BE021 /* WidgetAgendaSourcePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E452DCF35D24BCC8A0BE023 /* WidgetAgendaSourcePolicy.swift */; };
 		11B878A014AAEA2ABE2F5638 /* DayTimelinePolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */; };
 		5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */; };
-		0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
+		7E452DCF35D24BCC8A0BE012 /* WidgetAgendaPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E452DCF35D24BCC8A0BE013 /* WidgetAgendaPolicy.swift */; };
+		F41A83D2B5CE4C319EE50F12 /* WidgetAgendaFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = F41A83D2B5CE4C319EE50F13 /* WidgetAgendaFeed.swift */; };
+		7E452DCF35D24BCC8A0BE022 /* WidgetAgendaSourcePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E452DCF35D24BCC8A0BE023 /* WidgetAgendaSourcePolicy.swift */; };
 		11BD32D8ED558041BB9FE248 /* InvitationAndAccessRequestPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */; };
 		11BD949D97750F36F9F76C24 /* InvitationAndAccessRequestPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */; };
 		11B53C0E7C2B192BA1F61438 /* MemberIdentityPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */; };
@@ -83,6 +89,8 @@
 		11B91A89FBF07E983A4EB166 /* CloudKitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */; };
 		11B24719CE453569DF127ED6 /* CommentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B3677793920C4187367FED /* CommentTests.swift */; };
 		11B1BB95DF50A1C4ED0D6BDE /* DayTimelineAndNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */; };
+		7E452DCF35D24BCC8A0BE031 /* WidgetAgendaPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E452DCF35D24BCC8A0BE033 /* WidgetAgendaPolicyTests.swift */; };
+		F41A83D2B5CE4C319EE50F31 /* WidgetAgendaFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F41A83D2B5CE4C319EE50F33 /* WidgetAgendaFeedTests.swift */; };
 		11B2884042463B3A440D8931 /* InvitationAndAccessRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */; };
 		11BFA6FDC0F6D9A6CB35DC3E /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */; };
 		11B621B4823D90D16B9CC27E /* SettingsAndStringsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B140A0665519028BFA9BC4 /* SettingsAndStringsTests.swift */; };
@@ -170,6 +178,9 @@
 		5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZonedDayTimeline.swift; sourceTree = "<group>"; };
 		5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelineScale.swift; sourceTree = "<group>"; };
 		0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarDisplayPreferences.swift; sourceTree = "<group>"; };
+		7E452DCF35D24BCC8A0BE013 /* WidgetAgendaPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaPolicy.swift; sourceTree = "<group>"; };
+		F41A83D2B5CE4C319EE50F13 /* WidgetAgendaFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaFeed.swift; sourceTree = "<group>"; };
+		7E452DCF35D24BCC8A0BE023 /* WidgetAgendaSourcePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaSourcePolicy.swift; sourceTree = "<group>"; };
 		11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvitationAndAccessRequestPolicies.swift; sourceTree = "<group>"; };
 		11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberIdentityPolicies.swift; sourceTree = "<group>"; };
 		11B4E126BDD4A88C7B8DA4AE /* PairingPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingPolicies.swift; sourceTree = "<group>"; };
@@ -180,6 +191,8 @@
 		11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitTests.swift; sourceTree = "<group>"; };
 		11B3677793920C4187367FED /* CommentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentTests.swift; sourceTree = "<group>"; };
 		11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelineAndNavigationTests.swift; sourceTree = "<group>"; };
+		7E452DCF35D24BCC8A0BE033 /* WidgetAgendaPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaPolicyTests.swift; sourceTree = "<group>"; };
+		F41A83D2B5CE4C319EE50F33 /* WidgetAgendaFeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaFeedTests.swift; sourceTree = "<group>"; };
 		11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvitationAndAccessRequestTests.swift; sourceTree = "<group>"; };
 		11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingTests.swift; sourceTree = "<group>"; };
 		11B140A0665519028BFA9BC4 /* SettingsAndStringsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsAndStringsTests.swift; sourceTree = "<group>"; };
@@ -254,6 +267,8 @@
 				11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */,
 				11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */,
 				11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */,
+				7E452DCF35D24BCC8A0BE033 /* WidgetAgendaPolicyTests.swift */,
+				F41A83D2B5CE4C319EE50F33 /* WidgetAgendaFeedTests.swift */,
 				11B3677793920C4187367FED /* CommentTests.swift */,
 				11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */,
 				11B78456CF0F93A015DB4958 /* CalendarMirrorTests.swift */,
@@ -397,6 +412,9 @@
 				5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */,
 				5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */,
 				0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */,
+				7E452DCF35D24BCC8A0BE013 /* WidgetAgendaPolicy.swift */,
+				F41A83D2B5CE4C319EE50F13 /* WidgetAgendaFeed.swift */,
+				7E452DCF35D24BCC8A0BE023 /* WidgetAgendaSourcePolicy.swift */,
 				11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */,
 				11BEEFCF72C1561B91766B12 /* CalendarSourcePolicies.swift */,
 				11BF080607A724B79E56FC6E /* CalendarNavigationPolicies.swift */,
@@ -570,6 +588,9 @@
 				5AC44A18CE6F4DA5B07F1011 /* ZonedDayTimeline.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1031 /* DayTimelineScale.swift in Sources */,
 				0B1ED204302BB849A2018D11 /* CalendarDisplayPreferences.swift in Sources */,
+				7E452DCF35D24BCC8A0BE011 /* WidgetAgendaPolicy.swift in Sources */,
+				F41A83D2B5CE4C319EE50F11 /* WidgetAgendaFeed.swift in Sources */,
+				7E452DCF35D24BCC8A0BE021 /* WidgetAgendaSourcePolicy.swift in Sources */,
 				11BD32D8ED558041BB9FE248 /* InvitationAndAccessRequestPolicies.swift in Sources */,
 				11B53C0E7C2B192BA1F61438 /* MemberIdentityPolicies.swift in Sources */,
 				11B88FD0C53F90C668FA0B55 /* PairingPolicies.swift in Sources */,
@@ -622,6 +643,8 @@
 				11B91A89FBF07E983A4EB166 /* CloudKitTests.swift in Sources */,
 				11B24719CE453569DF127ED6 /* CommentTests.swift in Sources */,
 				11B1BB95DF50A1C4ED0D6BDE /* DayTimelineAndNavigationTests.swift in Sources */,
+				7E452DCF35D24BCC8A0BE031 /* WidgetAgendaPolicyTests.swift in Sources */,
+				F41A83D2B5CE4C319EE50F31 /* WidgetAgendaFeedTests.swift in Sources */,
 				11B2884042463B3A440D8931 /* InvitationAndAccessRequestTests.swift in Sources */,
 				11BFA6FDC0F6D9A6CB35DC3E /* PairingTests.swift in Sources */,
 				11B621B4823D90D16B9CC27E /* SettingsAndStringsTests.swift in Sources */,
@@ -638,6 +661,9 @@
 				5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1032 /* DayTimelineScale.swift in Sources */,
 				0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */,
+				7E452DCF35D24BCC8A0BE012 /* WidgetAgendaPolicy.swift in Sources */,
+				F41A83D2B5CE4C319EE50F12 /* WidgetAgendaFeed.swift in Sources */,
+				7E452DCF35D24BCC8A0BE022 /* WidgetAgendaSourcePolicy.swift in Sources */,
 				11BD949D97750F36F9F76C24 /* InvitationAndAccessRequestPolicies.swift in Sources */,
 				11B037BD8936B1577C5FE578 /* MemberIdentityPolicies.swift in Sources */,
 				11B8F6A1CFF82A73F8661C5F /* PairingPolicies.swift in Sources */,
