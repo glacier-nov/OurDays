@@ -282,14 +282,14 @@ private struct SyntheticTimeline: View {
     var body: some View {
         GeometryReader { geometry in
             DayAlignedTimelineView(
-                dayStart: day, myTitle: "Alex", partnerTitle: "Sam",
+                dayStart: day, myTitle: "Alex",
                 myEvents: [event("Study", start: 600, end: 615)],
                 jointEvents: [JointScheduleEvent(
                     id: "shared", title: "Coffee", startDate: day.addingTimeInterval(11 * 3600),
                     endDate: day.addingTimeInterval(11 * 3600 + 900), isAllDay: false,
                     location: nil, notes: nil
                 )],
-                focusedJointEventID: nil,
+                focusedJointEventID: nil, partnerTitle: "Sam",
                 partnerEvents: [event("Studio", start: 600, end: 645)],
                 isNightExpanded: .constant(true), availableWidth: geometry.size.width,
                 onSelect: { _ in }, onSelectJoint: { _ in },
