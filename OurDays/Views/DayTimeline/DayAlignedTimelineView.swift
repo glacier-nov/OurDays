@@ -15,6 +15,8 @@ struct DayAlignedTimelineView: View {
     let onSelectJoint: (JointScheduleEvent) -> Void
     let commentedAnchorKeys: Set<String>
     let persistedMirrorIDByKey: [String: String]
+    var zones: DayTimelineZones? = nil
+    var referenceNow: Date? = nil
 
     private let hourHeight: CGFloat = 60
     private let railWidth: CGFloat = 40
@@ -33,7 +35,7 @@ struct DayAlignedTimelineView: View {
         DayTimelineCollapsePolicy.visibleStartHour(
             eventStartDates: timedEventStartDates,
             dayStart: dayStart,
-            now: .now,
+            now: referenceNow ?? .now,
             isExpanded: isExpanded
         )
     }
@@ -55,25 +57,29 @@ struct DayAlignedTimelineView: View {
         jointEvents.map { timedSpan(id: $0.id, startDate: $0.startDate, endDate: $0.endDate, isAllDay: $0.isAllDay) }
     }
 
-    var visibleStartHour: Int { startHour(isExpanded: isNightExpanded) }
+    // With the same zone, same city and a normal device day retain the
+    // original collapsed night band. Clock-change days still need real geometry.
+    private var usesOriginalScale: Bool {
+        guard let zones else { return true }
+        guard zones.viewer == TimeZone.current, !zones.showsCities,
+              let day = ZonedDayTimeline(containing: dayStart, viewer: zones.viewer, partner: zones.partner)
+        else { return false }
+        return day.duration == 24 * 3600
+    }
+
+    var visibleStartHour: Int { usesOriginalScale ? startHour(isExpanded: isNightExpanded) : 0 }
 
     var offsetY: CGFloat { CGFloat(visibleStartHour) * hourHeight }
 
-    var dayHeight: CGFloat {
-        DayTimelineLayoutPolicy.dayHeight(hourHeight: hourHeight) - offsetY
-    }
-
-    var laneWidth: CGFloat {
-        let available = availableWidth - (horizontalPadding * 2) - railWidth - railSpacing - laneSpacing
-        return max(138, available / 2)
-    }
-
-    var contentWidth: CGFloat {
-        railWidth + railSpacing + (laneWidth * 2) + laneSpacing
-    }
-
     var body: some View {
-        let collapsedStartHour = startHour(isExpanded: false)
+        let scale = usesOriginalScale ? nil : zones.flatMap { DayTimelineScale(dayStart: dayStart, zones: $0, hourHeight: hourHeight) }
+        let split = scale?.hasRightRail == true
+        let collapsedStartHour = scale == nil ? startHour(isExpanded: false) : 0
+        let dayHeight = scale?.height ?? DayTimelineLayoutPolicy.dayHeight(hourHeight: hourHeight) - offsetY
+        let rails = (railWidth + railSpacing) * (split ? 2 : 1)
+        let available = availableWidth - (horizontalPadding * 2) - rails - laneSpacing
+        let laneWidth = max(split ? 44 : 138, available / 2)
+        let contentWidth = rails + (laneWidth * 2) + laneSpacing
 
         VStack(spacing: 8) {
             DayTimelineHeader(
@@ -84,7 +90,9 @@ struct DayAlignedTimelineView: View {
                 myTitle: myTitle,
                 myCount: myEvents.count,
                 partnerTitle: partnerTitle,
-                partnerCount: partnerEvents.count
+                partnerCount: partnerEvents.count,
+                zones: zones,
+                hasRightRail: split
             )
             .padding(.horizontal, horizontalPadding)
 
@@ -92,7 +100,7 @@ struct DayAlignedTimelineView: View {
                 ScrollView(.vertical) {
                     VStack(spacing: 8) {
                         if collapsedStartHour > 0 {
-                            nightBand(collapsedStartHour: collapsedStartHour)
+                            nightBand(collapsedStartHour: collapsedStartHour, contentWidth: contentWidth)
                         }
 
                         ZStack(alignment: .topLeading) {
@@ -123,17 +131,15 @@ struct DayAlignedTimelineView: View {
                             }
                             .offset(x: railWidth + railSpacing)
 
-                            DayTimelineHourGrid(
-                                hourHeight: hourHeight,
-                                startHour: visibleStartHour,
-                                railWidth: railWidth,
-                                railSpacing: railSpacing,
-                                contentWidth: contentWidth
-                            )
-                            .allowsHitTesting(false)
+                            hourGrid(scale: scale, laneWidth: laneWidth, contentWidth: contentWidth)
+                                .allowsHitTesting(false)
 
                             HStack(alignment: .top, spacing: railSpacing) {
-                                DayTimelineHourRail(hourHeight: hourHeight, startHour: visibleStartHour, width: railWidth)
+                                if scale == nil {
+                                    DayTimelineHourRail(hourHeight: hourHeight, startHour: visibleStartHour, width: railWidth)
+                                } else {
+                                    Color.clear.frame(width: railWidth, height: 1)
+                                }
 
                                 HStack(alignment: .top, spacing: laneSpacing) {
                                     DayTimelineLane(
@@ -146,7 +152,8 @@ struct DayAlignedTimelineView: View {
                                         narrowedEventIDs: narrowedMyEventIDs,
                                         onSelect: onSelect,
                                         commentedAnchorKeys: commentedAnchorKeys,
-                                        persistedMirrorIDByKey: persistedMirrorIDByKey
+                                        persistedMirrorIDByKey: persistedMirrorIDByKey,
+                                        scale: scale
                                     )
 
                                     DayTimelineLane(
@@ -159,19 +166,20 @@ struct DayAlignedTimelineView: View {
                                         narrowedEventIDs: narrowedPartnerEventIDs,
                                         onSelect: onSelect,
                                         commentedAnchorKeys: commentedAnchorKeys,
-                                        persistedMirrorIDByKey: persistedMirrorIDByKey
+                                        persistedMirrorIDByKey: persistedMirrorIDByKey,
+                                        scale: scale
                                     )
                                 }
                             }
 
-                            defaultScrollMarker()
+                            defaultScrollMarker(scale: scale, dayHeight: dayHeight)
 
                             ForEach(jointEvents) { event in
-                                jointScrollMarker(for: event)
+                                jointScrollMarker(for: event, scale: scale, dayHeight: dayHeight)
                             }
 
                             ForEach(jointEvents) { event in
-                                let frame = frame(for: event)
+                                let frame = frame(for: event, scale: scale)
                                 let eventHeight = DayTimelineLayoutPolicy.blockHeight(frameHeight: frame.height, availableHeight: dayHeight)
                                 let eventY = min(frame.y, max(0, dayHeight - eventHeight))
                                 // A joint block bridges both lanes, but yields the outer half of
@@ -215,7 +223,9 @@ struct DayAlignedTimelineView: View {
                                 visibleHeight: dayHeight,
                                 railWidth: railWidth,
                                 railSpacing: railSpacing,
-                                contentWidth: contentWidth
+                                contentWidth: contentWidth,
+                                scale: scale,
+                                referenceNow: referenceNow
                             )
                         }
                         .frame(width: contentWidth, height: dayHeight, alignment: .topLeading)
@@ -236,8 +246,27 @@ struct DayAlignedTimelineView: View {
         }
     }
 
+    @ViewBuilder
+    private func hourGrid(scale: DayTimelineScale?, laneWidth: CGFloat, contentWidth: CGFloat) -> some View {
+        if let scale {
+            ZonedDayGrid(
+                scale: scale, railWidth: railWidth, laneX: railWidth + railSpacing,
+                laneWidth: laneWidth, laneSpacing: laneSpacing, contentWidth: contentWidth,
+                referenceNow: referenceNow
+            )
+        } else {
+            DayTimelineHourGrid(
+                hourHeight: hourHeight,
+                startHour: visibleStartHour,
+                railWidth: railWidth,
+                railSpacing: railSpacing,
+                contentWidth: contentWidth
+            )
+        }
+    }
+
     /// The folded night hours. Tapping it unfolds 00:00 onward (and folds it back).
-    private func nightBand(collapsedStartHour: Int) -> some View {
+    private func nightBand(collapsedStartHour: Int, contentWidth: CGFloat) -> some View {
         Button {
             withAnimation(.easeInOut(duration: 0.2)) {
                 isNightExpanded.toggle()
@@ -263,11 +292,12 @@ struct DayAlignedTimelineView: View {
         .accessibilityIdentifier("timeline-night-band")
     }
 
-    private func frame(for event: JointScheduleEvent) -> DayTimelineEventFrame {
+    private func frame(for event: JointScheduleEvent, scale: DayTimelineScale?) -> DayTimelineEventFrame {
         if event.isAllDay {
             return DayTimelineEventFrame(y: 0, height: hourHeight)
         }
 
+        if let frame = scale?.frame(start: event.startDate, end: event.endDate) { return frame }
         let frame = DayTimelineLayoutPolicy.eventFrame(
             startDate: event.startDate,
             endDate: event.endDate,
@@ -299,13 +329,14 @@ struct DayAlignedTimelineView: View {
 
     /// Marks where the timeline opens: the current time on today, otherwise
     /// the day's first event, otherwise 08:00 (`DayTimelineScrollTargetPolicy`).
-    private func defaultScrollMarker() -> some View {
-        let targetY = DayTimelineScrollTargetPolicy.initialTargetY(
-            now: .now,
-            dayStart: dayStart,
-            eventStartDates: timedEventStartDates,
-            hourHeight: hourHeight
-        ) - offsetY
+    private func defaultScrollMarker(scale: DayTimelineScale?, dayHeight: CGFloat) -> some View {
+        let targetY = scale?.initialTarget(now: referenceNow ?? .now, starts: timedEventStartDates)
+            ?? DayTimelineScrollTargetPolicy.initialTargetY(
+                now: referenceNow ?? .now,
+                dayStart: dayStart,
+                eventStartDates: timedEventStartDates,
+                hourHeight: hourHeight
+            ) - offsetY
 
         return VStack(spacing: 0) {
             Color.clear
@@ -319,12 +350,8 @@ struct DayAlignedTimelineView: View {
         .allowsHitTesting(false)
     }
 
-    private func jointScrollMarker(for event: JointScheduleEvent) -> some View {
-        let targetY = DayTimelineScrollTargetPolicy.targetY(
-            for: event,
-            dayStart: dayStart,
-            hourHeight: hourHeight
-        ) - offsetY
+    private func jointScrollMarker(for event: JointScheduleEvent, scale: DayTimelineScale?, dayHeight: CGFloat) -> some View {
+        let targetY = frame(for: event, scale: scale).y
 
         return VStack(spacing: 0) {
             Color.clear

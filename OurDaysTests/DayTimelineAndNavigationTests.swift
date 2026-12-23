@@ -761,3 +761,150 @@ final class ZonedDayTimelineTests: XCTestCase {
         XCTAssertNil(ZonedDayTimeline.days(startingWith: page.start, count: 0, in: try zone("UTC")))
     }
 }
+
+final class ZonedDayScaleTests: XCTestCase {
+    private func instant(_ value: String) throws -> Date {
+        try XCTUnwrap(ISO8601DateFormatter().date(from: value))
+    }
+
+    private func scale(
+        _ date: String = "2026-01-13T12:00:00Z",
+        viewer: String = "Europe/London",
+        partner: String = "Asia/Shanghai"
+    ) throws -> DayTimelineScale {
+        let zones = DayTimelineZones(
+            viewer: try XCTUnwrap(TimeZone(identifier: viewer)),
+            partner: try XCTUnwrap(TimeZone(identifier: partner)),
+            viewerCity: viewer, partnerCity: partner
+        )
+        return try XCTUnwrap(DayTimelineScale(dayStart: instant(date), zones: zones, hourHeight: 60))
+    }
+
+    func testMergedScaleAndCitiesAreIndependent() throws {
+        let same = try scale(partner: "Europe/London")
+        XCTAssertFalse(same.hasRightRail)
+        XCTAssertFalse(same.zones.showsCities)
+        let twoCities = DayTimelineZones(viewer: same.zones.viewer, partner: same.zones.viewer,
+                                         viewerCity: "London", partnerCity: "Edinburgh")
+        XCTAssertTrue(twoCities.showsCities)
+        let winter = try scale(partner: "Atlantic/Reykjavik")
+        XCTAssertTrue(winter.zones.showsCities)
+        XCTAssertFalse(winter.hasRightRail)
+        XCTAssertTrue(try scale("2026-10-25T12:00:00Z", partner: "Atlantic/Reykjavik").hasRightRail)
+    }
+
+    func testNowAndInitialScrollUseElapsedMinutesOnBothClockChanges() throws {
+        for (stamp, hours, morning) in [("2026-03-29T12:00:00Z", 23, 7), ("2026-10-25T12:00:00Z", 25, 9)] {
+            let page = try scale(stamp)
+            let late = page.day.end.addingTimeInterval(-15 * 60)
+            XCTAssertEqual(page.height, CGFloat(hours * 60))
+            XCTAssertEqual(page.indicator(at: late)?.y, page.height - 15)
+            XCTAssertNil(page.indicator(at: page.day.end))
+            XCTAssertNil(page.indicator(at: page.day.start.addingTimeInterval(-1)))
+            XCTAssertEqual(page.initialTarget(now: late, starts: []), page.height - 45)
+            XCTAssertEqual(page.initialTarget(now: page.day.end, starts: [late]), page.height - 45)
+            XCTAssertEqual(page.initialTarget(now: page.day.end, starts: []), CGFloat(morning * 60))
+        }
+    }
+
+    func testPartnerMidnightBetweenTicksAndHintAfterScrolling() throws {
+        let page = try scale(partner: "Asia/Kolkata")
+        let midnight = try XCTUnwrap(page.midnights.first)
+        XCTAssertEqual(page.y(midnight), 18.5 * 60)
+        XCTAssertEqual(page.partnerDayDifference(midnight), 1)
+        XCTAssertEqual(page.partnerDayDifference(midnight.addingTimeInterval(-1)), 0)
+        let visible = CGRect(x: 0, y: 18 * 60, width: 390, height: 300)
+        XCTAssertNil(page.dateHint(in: visible, now: page.day.end))
+        let scrolled = visible.offsetBy(dx: 0, dy: 40)
+        let hint = try XCTUnwrap(page.dateHint(in: scrolled, now: page.day.end))
+        XCTAssertEqual(page.y(hint), 20 * 60)
+        XCTAssertNotEqual(page.dateHint(in: scrolled, now: hint), hint)
+        let reverse = try scale(viewer: "Asia/Kolkata", partner: "Europe/London")
+        let early = try XCTUnwrap(reverse.dateHint(in: CGRect(x: 0, y: 1, width: 390, height: 160), now: reverse.day.end))
+        XCTAssertEqual(reverse.partnerDayDifference(early), -1)
+    }
+
+    func testContinuousCardAndPagedCardKeepTheirRealEndpoints() throws {
+        let london = try scale()
+        let start = try instant("2026-01-13T15:00:00Z")
+        let end = try instant("2026-01-13T16:30:00Z")
+        let strings = ShareCalStrings(language: .chinese)
+        let clock = { (instant: Date) in DayTimelineScale.clock(instant, in: london.zones.partner) }
+        XCTAssertEqual(london.frame(start: start, end: end), DayTimelineEventFrame(y: 900, height: 90))
+        XCTAssertEqual(london.range(start: start, end: end, partner: true, strings: strings),
+                       "\(clock(start)) - 次日 \(clock(end))")
+        for (date, expected, style) in [
+            (start, DayTimelineEventFrame(y: 1380, height: 60), DayTimelineBlockStyle.regular),
+            (end, DayTimelineEventFrame(y: 0, height: 30), .compact)
+        ] {
+            let zones = DayTimelineZones(viewer: london.zones.partner, partner: london.zones.viewer,
+                                         viewerCity: "上海", partnerCity: "伦敦")
+            let page = try XCTUnwrap(DayTimelineScale(dayStart: date, zones: zones, hourHeight: 60))
+            let frame = try XCTUnwrap(page.frame(start: start, end: end))
+            XCTAssertEqual(frame, expected)
+            XCTAssertEqual(DayTimelineLayoutPolicy.blockStyle(height: frame.height), style)
+            XCTAssertEqual(page.range(start: start, end: end, partner: false, strings: strings),
+                           "\(clock(start)) - \(clock(end))")
+            XCTAssertNil(page.frame(start: start, end: page.day.start))
+            XCTAssertNil(page.frame(start: page.day.end, end: end))
+        }
+    }
+
+    func testBlockStylesUseVisibleMinutesAtEachBoundary() throws {
+        let page = try scale()
+        for (minutes, style) in [(15, DayTimelineBlockStyle.singleLine), (29, .singleLine),
+                                 (30, .compact), (43, .compact), (44, .regular), (50, .regular)] {
+            let start = page.day.end.addingTimeInterval(-TimeInterval(minutes * 60))
+            let frame = try XCTUnwrap(page.frame(start: start, end: page.day.end.addingTimeInterval(600)))
+            let height = DayTimelineLayoutPolicy.blockHeight(frameHeight: frame.height, availableHeight: page.height)
+            XCTAssertEqual(height, CGFloat(max(18, minutes)))
+            XCTAssertEqual(DayTimelineLayoutPolicy.blockStyle(height: height), style)
+        }
+    }
+    func testDateLineAndYearBoundaryCanBeTwoDaysApart() throws {
+        let ahead = try scale("2026-12-31T10:30:00Z", viewer: "Etc/GMT+12", partner: "Pacific/Kiritimati")
+        let behind = try scale("2026-12-31T10:30:00Z", viewer: "Pacific/Kiritimati", partner: "Etc/GMT+12")
+        let now = try instant("2026-12-31T10:30:00Z")
+        XCTAssertEqual(ahead.partnerDayDifference(now), 2)
+        XCTAssertEqual(behind.partnerDayDifference(now), -2)
+        let strings = ShareCalStrings(language: .chinese)
+        XCTAssertEqual(strings.timelineDayLabel(ahead.partnerDayDifference(now)), "后天")
+        XCTAssertEqual(strings.timelineDayLabel(behind.partnerDayDifference(now)), "前两天")
+    }
+
+    func testMidnightDateAvoidsChipInBothQuarterHourDirections() throws {
+        for (viewer, partner) in [("Europe/London", "Asia/Kathmandu"),
+                                  ("Asia/Kathmandu", "Europe/London"),
+                                  ("Europe/London", "Asia/Kolkata"),
+                                  ("Asia/Kolkata", "Europe/London")] {
+            let page = try scale(viewer: viewer, partner: partner)
+            let midnight = try XCTUnwrap(page.midnights.first)
+            let midY = page.y(midnight)
+            for delta in -45...45 {
+                let chip = midY + CGFloat(delta)
+                let label = page.midnightLabel(at: midnight, nowY: chip)
+                let slots = [label.clockY..<(label.clockY + 14), label.dateY..<(label.dateY + 13),
+                             label.weekdayY..<(label.weekdayY + 13)]
+                for (index, slot) in slots.enumerated() {
+                    XCTAssertFalse(slot.overlaps((chip - 9)..<(chip + 9)))
+                    XCTAssertFalse(slots.prefix(index).contains { $0.overlaps(slot) })
+                    for mark in page.marks where mark.instant != midnight {
+                        let y = page.y(mark.instant)
+                        XCTAssertFalse(slot.overlaps((y - 7)..<(y + 7)))
+                    }
+                }
+            }
+        }
+    }
+
+    func testPartnerRangeStaysIdenticalAcrossBothMidnights() throws {
+        let start = try instant("2026-01-13T15:45:00Z")
+        let end = try instant("2026-01-14T00:15:00Z")
+        let strings = ShareCalStrings(language: .chinese)
+        let first = try scale()
+        let second = try scale("2026-01-14T00:15:00Z")
+        let label = first.range(start: start, end: end, partner: true, strings: strings)
+        XCTAssertTrue(label.contains("次日"))
+        XCTAssertEqual(label, second.range(start: start, end: end, partner: true, strings: strings))
+    }
+}

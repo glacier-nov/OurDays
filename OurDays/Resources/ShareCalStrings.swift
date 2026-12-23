@@ -841,6 +841,16 @@ struct ShareCalStrings {
         return text("\(range) · Both free", "\(range) · 双方都空闲")
     }
 
+    var timelineNextDay: String { text("Next day", "次日") }
+    func timelineDayLabel(_ difference: Int) -> String {
+        if abs(difference) > 2 { return text("\(difference) days", "\(difference)天") }
+        if difference < -1 { return text("-2 days", "前两天") }
+        if difference > 1 { return text("+2 days", "后天") }
+        return difference < 0 ? text("Prev day", "前一天") : timelineNextDay
+    }
+    var timelineJump: String { text("Skip", "跳时") }
+    var timelineRollback: String { text("Repeat", "回拨") }
+
     func laneEventCountText(_ count: Int) -> String {
         text("\(count)", "\(count) 项")
     }

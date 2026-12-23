@@ -10,6 +10,8 @@ struct DayTimelineHeader: View {
     let myCount: Int
     let partnerTitle: String
     let partnerCount: Int
+    var zones: DayTimelineZones? = nil
+    var hasRightRail = false
 
     var body: some View {
         HStack(alignment: .center, spacing: railSpacing) {
@@ -21,15 +23,20 @@ struct DayTimelineHeader: View {
                     title: myTitle,
                     count: myCount,
                     identity: .me,
-                    width: laneWidth
+                    width: laneWidth,
+                    city: zones?.showsCities == true ? zones?.viewerCity : nil
                 )
 
                 DayTimelineColumnHeader(
                     title: partnerTitle,
                     count: partnerCount,
                     identity: .partner,
-                    width: laneWidth
+                    width: laneWidth,
+                    city: zones?.showsCities == true ? zones?.partnerCity : nil
                 )
+            }
+            if hasRightRail {
+                Color.clear.frame(width: railWidth, height: 1)
             }
         }
     }
@@ -41,6 +48,7 @@ struct DayTimelineColumnHeader: View {
     let count: Int
     let identity: OurDaysIdentity
     let width: CGFloat
+    var city: String? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -50,15 +58,25 @@ struct DayTimelineColumnHeader: View {
             case .partner:
                 MemberAvatarView(avatar: settings.partnerAvatar, fallbackText: settings.partnerAvatarFallbackText, identity: .partner, size: 28)
             }
-            Text(title)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(OurDaysTheme.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(OurDaysTheme.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+                if let city {
+                    Text(city)
+                        .font(.caption2)
+                        .foregroundStyle(OurDaysTheme.secondaryInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
             Spacer(minLength: 4)
             Text(settings.strings.laneEventCountText(count))
                 .font(.caption.weight(.bold))
                 .foregroundStyle(identity.onTint)
+                .layoutPriority(1)
         }
         .padding(.horizontal, 4)
         .frame(width: width, alignment: .leading)
@@ -97,31 +115,45 @@ struct DayTimelineNowIndicatorOverlay: View {
     let railSpacing: CGFloat
     let contentWidth: CGFloat
 
+    var scale: DayTimelineScale? = nil
+    var referenceNow: Date? = nil
+
+    private func indicator(at instant: Date) -> DayTimelineNowIndicator? {
+        if let scale { return scale.indicator(at: instant) }
+        return DayTimelineNowIndicatorPolicy.indicator(now: instant, dayStart: dayStart, hourHeight: hourHeight)
+    }
+
+    private func chip(_ clock: String) -> some View {
+        Text(clock)
+            .font(.caption2.monospacedDigit().weight(.bold))
+            .foregroundStyle(OurDaysTheme.onInkFill)
+            .lineLimit(1)
+            .minimumScaleFactor(scale == nil ? 0.7 : 0.65)
+            .padding(.horizontal, 4)
+            .frame(width: railWidth + 2, height: 18)
+            .background(OurDaysTheme.inkFill, in: Capsule())
+    }
+
     var body: some View {
         let lineX = railWidth + railSpacing
-
         TimelineView(.everyMinute) { context in
-            if let indicator = DayTimelineNowIndicatorPolicy.indicator(
-                now: context.date,
-                dayStart: dayStart,
-                hourHeight: hourHeight
-            ), indicator.y >= offsetY {
+            if let indicator = indicator(at: referenceNow ?? context.date), indicator.y >= offsetY {
                 let y = indicator.y - offsetY
+                let chipY = scale == nil ? y - 9 : min(max(0, y - 9), visibleHeight - 18)
+                let width = contentWidth - lineX - (scale?.hasRightRail == true ? lineX : 0)
                 ZStack(alignment: .topLeading) {
                     Rectangle()
                         .fill(OurDaysTheme.ink)
-                        .frame(width: max(0, contentWidth - lineX + 4), height: 2)
+                        .frame(width: max(0, width + 4), height: 2)
                         .offset(x: lineX - 4, y: y - 1)
 
-                    Text(indicator.date.formatted(date: .omitted, time: .shortened))
-                        .font(.caption2.monospacedDigit().weight(.bold))
-                        .foregroundStyle(OurDaysTheme.onInkFill)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .padding(.horizontal, 4)
-                        .frame(width: railWidth + 2, height: 18)
-                        .background(OurDaysTheme.inkFill, in: Capsule())
-                        .offset(x: -2, y: y - 9)
+                    let clock = scale.map { DayTimelineScale.clock(indicator.date, in: $0.zones.viewer) }
+                    chip(clock ?? indicator.date.formatted(date: .omitted, time: .shortened))
+                        .offset(x: -2, y: chipY)
+                    if let scale, scale.hasRightRail {
+                        chip(DayTimelineScale.clock(indicator.date, in: scale.zones.partner))
+                            .offset(x: contentWidth - railWidth, y: chipY)
+                    }
                 }
                 .frame(width: contentWidth, height: visibleHeight, alignment: .topLeading)
                 .allowsHitTesting(false)
@@ -149,5 +181,122 @@ struct DayTimelineHourGrid: View {
             }
         }
         .frame(width: contentWidth, height: DayTimelineLayoutPolicy.dayHeight(hourHeight: hourHeight) - offsetY, alignment: .topLeading)
+    }
+}
+
+/// Viewer-hour rules span the lanes. A change of partner date can fall between them.
+struct ZonedDayGrid: View {
+    @Environment(SettingsStore.self) private var settings
+    let scale: DayTimelineScale
+    let railWidth: CGFloat
+    let laneX: CGFloat
+    let laneWidth: CGFloat
+    let laneSpacing: CGFloat
+    let contentWidth: CGFloat
+    let referenceNow: Date?
+
+    private var rightX: CGFloat { contentWidth - railWidth }
+    private var strings: ShareCalStrings { settings.strings }
+
+    var body: some View {
+        TimelineView(.everyMinute) { context in
+            let instant = referenceNow ?? context.date
+            let now = scale.indicator(at: instant)?.y
+            ZStack(alignment: .topLeading) {
+                ForEach(scale.marks, id: \.instant) { mark in
+                    let y = scale.y(mark.instant)
+                    if y > 0 {
+                        Rectangle()
+                            .fill(OurDaysTheme.hairline)
+                            .frame(width: laneWidth * 2 + laneSpacing, height: 1)
+                            .offset(x: laneX, y: y)
+                    }
+                    tick(mark, partner: false, y: y, now: now)
+                    if scale.hasRightRail {
+                        tick(mark, partner: true, y: y, now: now)
+                    }
+                }
+                ForEach(scale.midnights, id: \.self) { instant in
+                    midnight(instant, now: now)
+                }
+            }
+            .frame(width: contentWidth, height: scale.height, alignment: .topLeading)
+            .overlay {
+                // Resolve the current scroll viewport in grid coordinates. A page or
+                // zone change must update the cue even without a scrolling gesture.
+                if scale.hasRightRail {
+                    GeometryReader { proxy in
+                        if let bounds = proxy.bounds(of: .scrollView(axis: .vertical)),
+                           let hint = scale.dateHint(in: bounds, now: instant) {
+                            VStack(spacing: 0) {
+                                caption(strings.timelineDayLabel(scale.partnerDayDifference(hint)))
+                                caption(scale.partnerDate(hint, weekday: false, strings: strings))
+                            }
+                            .foregroundStyle(OurDaysIdentity.partner.onTint)
+                            .offset(x: rightX, y: max(0, scale.y(hint) - 7) + 14)
+                        }
+                    }
+                }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.large)
+        }
+    }
+
+    private func clock(_ instant: Date, partner: Bool) -> some View {
+        Text(DayTimelineScale.clock(instant, in: partner ? scale.zones.partner : scale.zones.viewer))
+            .font(.caption2.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .frame(width: railWidth, alignment: partner ? .leading : .trailing)
+    }
+
+    private func caption(_ title: String, partner: Bool = true) -> some View {
+        Text(title)
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .frame(width: railWidth, height: 13, alignment: partner ? .leading : .trailing)
+    }
+
+    @ViewBuilder
+    private func tick(_ mark: ZonedDayTimeline.Reading, partner: Bool, y: CGFloat, now: CGFloat?) -> some View {
+        let x = partner ? rightX : 0
+        let change = partner ? mark.partner.change : mark.viewer.change
+        let top = max(0, y - 7)
+        let nearChip = now.map { abs(top + 7 - min(scale.height - 9, max(9, $0))) < 16 } ?? false
+        let nearDate = partner && scale.midnights.contains(mark.instant)
+        if !nearChip && !nearDate {
+            clock(mark.instant, partner: partner)
+                .foregroundStyle(OurDaysTheme.secondaryInk)
+                .offset(x: x, y: top)
+        }
+        if let change {
+            let label = change == .forward ? strings.timelineJump : strings.timelineRollback
+            let labelTop = top + (nearDate ? 40 : 14)
+            let chip = now ?? -100
+            let labelY = abs(chip - labelTop - 6) < 16 ? chip + 10 : labelTop
+            caption(label, partner: partner)
+                .foregroundStyle(OurDaysTheme.secondaryInk)
+                .offset(x: x, y: labelY)
+        }
+    }
+
+    private func midnight(_ instant: Date, now: CGFloat?) -> some View {
+        let y = scale.y(instant)
+        let label = scale.midnightLabel(at: instant, nowY: now)
+        return ZStack(alignment: .topLeading) {
+            Path { path in
+                path.move(to: CGPoint(x: laneX + laneWidth + laneSpacing, y: y))
+                path.addLine(to: CGPoint(x: rightX, y: y))
+            }
+            .stroke(OurDaysIdentity.partner.color, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+            clock(instant, partner: true)
+                .offset(x: rightX, y: label.clockY)
+            caption(scale.partnerDate(instant, weekday: false, strings: strings))
+                .offset(x: rightX, y: label.dateY)
+            caption(scale.partnerDate(instant, weekday: true, strings: strings))
+                .offset(x: rightX, y: label.weekdayY)
+        }
+        .foregroundStyle(OurDaysIdentity.partner.onTint)
     }
 }
