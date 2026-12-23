@@ -1,4 +1,4 @@
-name: iOS CI (Intel simulator)
+name: Catalyst regression (Intel)
 
 # Docs-only changes (README, docs/plantree, docs/site, CLAUDE.md) can't break
 # the app, so they don't start a macOS runner at all. A PR that touches both
@@ -7,7 +7,6 @@ on:
   push:
     branches:
       - ci/phase9-baseline
-      - ci/phase9-day-window
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -18,175 +17,34 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-ci-intel-${{ github.ref }}
+  group: catalyst-compare-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
-    name: Build and test
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Show Xcode version
-        run: xcodebuild -version
-
-      # Experiment: on hosted runners xcodebuild has been sitting silent for ~2 min
-      # before printing anything, which matches it waiting on Apple's developer
-      # services endpoint. Builds here are unsigned, so nothing needs that host.
-      - name: Skip Apple developer services lookup
-        run: sudo sh -c 'echo "127.0.0.1 developerservices2.apple.com" >> /etc/hosts'
-
-      # The ARM jobs verified both Catalyst builds and test suites.
-      # Create the simulator in the background. Creating it took 30 s to 3 min,
-      # and nothing in the build needs it: the build targets the generic
-      # simulator platform (x86_64 only, like the device it later runs on).
-      # Booting waits until after the build: a boot running alongside the
-      # compile made the compile itself take minutes longer on the 3-core runner.
-      - name: Start creating the iOS simulator
-        run: |
-          (
-            set -euo pipefail
-
-            # Use the runtime that matches the selected Xcode's simulator SDK. The
-            # image also ships newer runtimes (iOS 26.x next to Xcode 16.4), and
-            # building against a mismatched one made xcodebuild spend minutes
-            # resolving the destination and asking actool for device traits.
-            SDK_VERSION=$(xcrun --sdk iphonesimulator --show-sdk-version)
-            RUNTIME_ID=$(
-              xcrun simctl list runtimes \
-                | awk -F ' - ' -v v="iOS ${SDK_VERSION} " 'index($0, v) == 1 && !/unavailable/ { runtime=$NF } END { print runtime }'
-            )
-            if [[ -z "${RUNTIME_ID}" ]]; then
-              RUNTIME_ID=$(
-                xcrun simctl list runtimes \
-                  | awk -F ' - ' '/iOS/ && !/unavailable/ { runtime=$NF } END { print runtime }'
-              )
-            fi
-
-            # Pick an iPhone the chosen runtime supports (iOS 18 can't run an iPhone 17).
-            DEVICE_TYPE=$(
-              xcrun simctl list runtimes -j | python3 -c '
-          import json, sys
-          rid = sys.argv[1]
-          rt = next((r for r in json.load(sys.stdin)["runtimes"] if r["identifier"] == rid), None)
-          phones = [d for d in (rt or {}).get("supportedDeviceTypes", []) if d.get("productFamily") == "iPhone"]
-          pick = next((d for d in phones if d["name"] == "iPhone 16 Pro"), phones[-1] if phones else None)
-          print(pick["identifier"] if pick else "")
-          ' "${RUNTIME_ID}"
-            )
-            echo "Simulator SDK ${SDK_VERSION}, runtime ${RUNTIME_ID}, device ${DEVICE_TYPE}"
-
-            if [[ -z "${DEVICE_TYPE}" || -z "${RUNTIME_ID}" ]]; then
-              echo "No available iOS simulator device type or runtime found." >&2
-              xcrun simctl list runtimes >&2
-              exit 1
-            fi
-
-            SIMULATOR_UDID=$(xcrun simctl create "OurDays CI iPhone" "${DEVICE_TYPE}" "${RUNTIME_ID}")
-            echo "${SIMULATOR_UDID}" > "${RUNNER_TEMP}/simulator-udid"
-          ) > "${RUNNER_TEMP}/simulator.log" 2>&1 &
-
-      - name: Build for testing
-        run: |
-          set -euo pipefail
-          xcodebuild build-for-testing \
-            -project OurDays.xcodeproj \
-            -scheme OurDays \
-            -destination "generic/platform=iOS Simulator" \
-            -derivedDataPath "${RUNNER_TEMP}/OurDaysDerivedData" \
-            ARCHS=x86_64 \
-            CODE_SIGNING_ALLOWED=NO
-
-      - name: Boot the simulator
-        id: simulator
-        run: |
-          set -euo pipefail
-          for _ in $(seq 1 300); do
-            [[ -s "${RUNNER_TEMP}/simulator-udid" ]] && break
-            sleep 1
-          done
-          cat "${RUNNER_TEMP}/simulator.log"
-          SIMULATOR_UDID=$(cat "${RUNNER_TEMP}/simulator-udid")
-          xcrun simctl boot "${SIMULATOR_UDID}"
-          xcrun simctl bootstatus "${SIMULATOR_UDID}" -b
-          echo "udid=${SIMULATOR_UDID}" >> "${GITHUB_OUTPUT}"
-
-      - name: Run tests
-        run: |
-          set -euo pipefail
-
-          # UI tests drive a simulator on a shared CI runner; when the runner is
-          # overloaded, app.launch() wait-for-idle can balloon (~45s observed) and
-          # short XCUIElement waits expire mid-render, failing a healthy build.
-          # Retry only the tests that fail so a transient slowdown can't sink the run;
-          # a genuinely broken test still fails after exhausting its iterations.
-          #
-          # Parallel testing is off: the unit tests finish in seconds, and turning it
-          # on makes xcodebuild clone the simulator first, which costs more than it saves.
-          xcodebuild test-without-building \
-            -resultBundlePath "${RUNNER_TEMP}/OurDays.xcresult" \
-            -project OurDays.xcodeproj \
-            -scheme OurDays \
-            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
-            -derivedDataPath "${RUNNER_TEMP}/OurDaysDerivedData" \
-            -parallel-testing-enabled NO \
-            -retry-tests-on-failure \
-            -test-iterations 3
-
-      - name: Export simulator screenshots and test counts
-        if: always() && steps.simulator.outcome == 'success'
-        run: |
-          set -euo pipefail
-          result="$RUNNER_TEMP/OurDays.xcresult"
-          mkdir -p evidence
-          xcrun xcresulttool get test-results summary --path "$result" > evidence/summary.json
-          cat evidence/summary.json
-          xcodebuild -version > evidence/platform.txt
-          grep "Simulator SDK" "$RUNNER_TEMP/simulator.log" >> evidence/platform.txt
-          git rev-parse HEAD >> evidence/platform.txt
-          xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/screens"
-          python3 - "$RUNNER_TEMP/screens" <<'PY'
-          import json, pathlib, shutil, sys
-          root = pathlib.Path(sys.argv[1])
-          expected = {"phase0-calendar", "phase0-after-swipe", "phase0-settings", "phase0-synthetic-day", "phase0-overnight"}
-          for case in json.loads((root / "manifest.json").read_text()):
-              for entry in case["attachments"]:
-                  name = entry["suggestedHumanReadableName"]
-                  for label in expected:
-                      if name.startswith(label):
-                          src = root / entry["exportedFileName"]
-                          if not src.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
-                              raise ValueError(name)
-                          dest = pathlib.Path("evidence") / (label + ".png")
-                          if dest.exists():
-                              raise SystemExit(f"Duplicate screenshot: {label}. Inspect retries.")
-                          shutil.copyfile(src, dest)
-          missing = expected - {p.stem for p in pathlib.Path("evidence").glob("*.png")}
-          if missing:
-              raise SystemExit(f"Missing screenshots: {missing}")
-          PY
-
-      - name: Upload simulator evidence
-        if: always() && steps.simulator.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ourdays-simulator-${{ github.run_id }}-${{ github.run_attempt }}
-          path: evidence/
-          if-no-files-found: error
-          retention-days: 3
-
   mac-catalyst:
-    name: Build Mac Catalyst app
-    runs-on: macos-15
+    name: Build Mac Catalyst - ${{ matrix.label }}
+    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Original
+            sha: 8ce4c49dae6802ab3b8c180972fe60010be983f4
+          - label: Day
+            sha: b1b40fe8719942699e6512f8b31aafc2c314c3b9
     timeout-minutes: 30
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+
+      - name: Verify source revision
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+          xcodebuild -version
 
       - name: Skip Apple developer services lookup
         run: sudo sh -c 'echo "127.0.0.1 developerservices2.apple.com" >> /etc/hosts'
@@ -211,7 +69,7 @@ jobs:
           xcodebuild test \
             -project OurDays.xcodeproj \
             -scheme OurDaysTests \
-            -destination "platform=macOS,variant=Mac Catalyst,arch=arm64" \
+            -destination "platform=macOS,variant=Mac Catalyst,arch=x86_64" \
             -derivedDataPath "${RUNNER_TEMP}/OurDaysUnitDerivedData" \
             -resultBundlePath "${RUNNER_TEMP}/UnitTests.xcresult" \
             -parallel-testing-enabled NO \
