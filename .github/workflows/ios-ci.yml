@@ -7,7 +7,8 @@ on:
   push:
     branches:
       - main
-      - ci/phase0-simulator
+      - ci/phase9-baseline
+      - ci/phase9-day-window
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -184,11 +185,14 @@ jobs:
           mkdir -p evidence
           xcrun xcresulttool get test-results summary --path "$result" > evidence/summary.json
           cat evidence/summary.json
+          xcodebuild -version > evidence/platform.txt
+          grep "Simulator SDK" "$RUNNER_TEMP/simulator.log" >> evidence/platform.txt
+          git rev-parse HEAD >> evidence/platform.txt
           xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/screens"
           python3 - "$RUNNER_TEMP/screens" <<'PY'
           import json, pathlib, shutil, sys
           root = pathlib.Path(sys.argv[1])
-          expected = {"phase0-calendar", "phase0-after-swipe", "phase0-settings"}
+          expected = {"phase0-calendar", "phase0-after-swipe", "phase0-settings", "phase0-synthetic-day"}
           for case in json.loads((root / "manifest.json").read_text()):
               for entry in case["attachments"]:
                   name = entry["suggestedHumanReadableName"]
@@ -197,7 +201,10 @@ jobs:
                           src = root / entry["exportedFileName"]
                           if not src.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
                               raise ValueError(name)
-                          shutil.copyfile(src, pathlib.Path("evidence") / (label + ".png"))
+                          dest = pathlib.Path("evidence") / (label + ".png")
+                          if dest.exists():
+                              raise SystemExit(f"Duplicate screenshot: {label}. Inspect retries.")
+                          shutil.copyfile(src, dest)
           missing = expected - {p.stem for p in pathlib.Path("evidence").glob("*.png")}
           if missing:
               raise SystemExit(f"Missing screenshots: {missing}")
@@ -210,7 +217,7 @@ jobs:
           name: ourdays-simulator-${{ github.run_id }}-${{ github.run_attempt }}
           path: evidence/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   # The unit-test job above never compiles the SwiftUI views. This one builds the
   # whole app for Mac Catalyst (unsigned), so iOS-only API slipping into a view
@@ -239,3 +246,22 @@ jobs:
             ARCHS="arm64 x86_64" \
             ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO
+
+      # On these fork-only branches also run the upstream PR test scheme.
+      - name: Run unit tests on Mac Catalyst
+        run: |
+          set -euo pipefail
+          xcodebuild test \
+            -project OurDays.xcodeproj \
+            -scheme OurDaysTests \
+            -destination "platform=macOS,variant=Mac Catalyst,arch=arm64" \
+            -derivedDataPath "${RUNNER_TEMP}/OurDaysUnitDerivedData" \
+            -resultBundlePath "${RUNNER_TEMP}/UnitTests.xcresult" \
+            -parallel-testing-enabled NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      # The job log can lose the tail of xcodebuild's output, so print the
+      # counts from the result bundle as the record of what ran.
+      - name: Summarize unit test results
+        if: always() && !cancelled()
+        run: xcrun xcresulttool get test-results summary --path "${RUNNER_TEMP}/UnitTests.xcresult" --compact

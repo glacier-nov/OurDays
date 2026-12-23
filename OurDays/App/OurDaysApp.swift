@@ -233,18 +233,69 @@ struct OurDaysApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environment(settings)
-                .environment(services)
-                .modelContainer(modelContainer)
-                .task {
-                    await ShareCalLaunchDiagnostics.runIfRequested(
-                        services: services,
-                        settings: settings,
-                        modelContext: modelContainer.mainContext
-                    )
-                    await ShareCalNotificationSetup.configure(services: services, settings: settings)
-                }
+            #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-Phase9TimelineFixture") {
+                SyntheticTimeline().environment(settings)
+            } else {
+                defaultRoot
+            }
+            #else
+            defaultRoot
+            #endif
+        }
+    }
+
+    private var defaultRoot: some View {
+        RootView()
+            .environment(settings)
+            .environment(services)
+            .modelContainer(modelContainer)
+            .task {
+                await ShareCalLaunchDiagnostics.runIfRequested(
+                    services: services,
+                    settings: settings,
+                    modelContext: modelContainer.mainContext
+                )
+                await ShareCalNotificationSetup.configure(services: services, settings: settings)
+            }
+    }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+private struct SyntheticTimeline: View {
+    // No EventKit queries, writes to the model context or network requests.
+    private let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1578916800))
+
+    private func event(_ name: String, start: Int, end: Int) -> EventMirror {
+        let begin = day.addingTimeInterval(Double(start * 60))
+        return EventMirror(
+            id: name, ownerMemberID: name, mirrorKey: name, sourceCalendarID: "sample",
+            sourceCalendarTitle: "Sample", occurrenceStartDate: begin, startDate: begin,
+            endDate: day.addingTimeInterval(Double(end * 60)), isAllDay: false,
+            timeZoneIdentifier: TimeZone.current.identifier, title: name, location: nil,
+            notes: nil, urlString: nil, calendarColorHex: "#476DCE",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil, cloudKitRecordName: nil
+        )
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            DayAlignedTimelineView(
+                dayStart: day, myTitle: "Alex", partnerTitle: "Sam",
+                myEvents: [event("Study", start: 600, end: 615)],
+                jointEvents: [JointScheduleEvent(
+                    id: "shared", title: "Coffee", startDate: day.addingTimeInterval(11 * 3600),
+                    endDate: day.addingTimeInterval(11 * 3600 + 900), isAllDay: false,
+                    location: nil, notes: nil
+                )],
+                focusedJointEventID: nil,
+                partnerEvents: [event("Studio", start: 600, end: 645)],
+                isNightExpanded: .constant(true), availableWidth: geometry.size.width,
+                onSelect: { _ in }, onSelectJoint: { _ in },
+                commentedAnchorKeys: [], persistedMirrorIDByKey: [:]
+            )
         }
     }
 }
+#endif
