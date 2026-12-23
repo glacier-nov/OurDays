@@ -33,6 +33,80 @@ final class OurDaysUITests: XCTestCase {
         }
     }
 
+    private func verifyClocks(_ scene: String) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launchEnvironment["CLOCK_SCENE"] = scene
+        app.launch()
+        let cards = ["Study,", "Studio,", "Talk,"].map { prefix in
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+        }
+        for card in cards {
+            XCTAssertTrue(card.waitForExistence(timeout: Self.transitionTimeout))
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
+        }
+        captureBaseline(scene)
+        for city in ["London", scene == "fractional" ? "New Delhi" : "Shanghai"] {
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", city)).firstMatch.exists)
+        }
+        XCTAssertEqual(cards[0].frame.minY, cards[1].frame.minY, accuracy: 2)
+        XCTAssertEqual(cards[2].frame.minY - cards[1].frame.minY, 60, accuracy: 2)
+        XCTAssertGreaterThan(cards[1].frame.midX, cards[0].frame.midX)
+        if scene == "autumn" {
+            XCTAssertTrue(cards[1].label.contains("8:30"))
+            XCTAssertTrue(cards[2].label.contains("9:30"))
+        }
+    }
+
+    func testLondonSpring() { verifyClocks("spring") }
+    func testLondonAutumn() { verifyClocks("autumn") }
+    func testDelhiMidnight() { verifyClocks("fractional") }
+    func testShanghaiMidnight() { verifyClocks("midnight") }
+
+    func testWidgetCardPreviews() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CLOCK_SCENE"] = "widgets"
+        app.launch()
+        let photography = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Photography")
+        ).firstMatch
+        XCTAssertTrue(photography.waitForExistence(timeout: Self.transitionTimeout))
+        captureBaseline("widgets")
+    }
+
+    func testZoneSwitchFlow() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--sharecal-reset-user-defaults", "-ShareCalSeedProfileName", "Alex",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launch()
+        dismissInitialProfilePromptIfNeeded(in: app)
+        let tab = app.tabBars.buttons.element(boundBy: 3)
+        guard tab.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Settings tab") }
+        tab.tap()
+        let link = app.buttons["settings-dual-zones"].firstMatch
+        guard link.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Settings link") }
+        if !link.isHittable { app.swipeUp() }
+        link.tap()
+        let toggle = app.switches["dual-zones-enabled"].firstMatch
+        guard toggle.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Toggle") }
+        XCTAssertEqual(toggle.value as? String, "0")
+        let point = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+        point.tap()
+        let pick = app.buttons["dual-zones-picker"].firstMatch
+        guard pick.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Zone choice") }
+        captureBaseline("before-zone")
+        pick.tap()
+        let zone = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "dual-zone-")).firstMatch
+        guard zone.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Zone list") }
+        zone.tap()
+        let partner = app.textFields["dual-city-partner"].firstMatch
+        guard partner.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Partner city") }
+        captureBaseline("after-zone")
+        point.tap()
+        XCTAssertTrue(partner.waitForNonExistence(timeout: Self.transitionTimeout))
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
     func testSyntheticDayReference() {
         let app = XCUIApplication()
         app.launchArguments = ["-Phase9TimelineFixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]

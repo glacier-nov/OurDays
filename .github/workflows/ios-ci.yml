@@ -25,7 +25,7 @@ jobs:
   test:
     name: Build and test
     runs-on: macos-15-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Check out repository
@@ -152,7 +152,7 @@ jobs:
           python3 - "$RUNNER_TEMP/screens" <<'PY'
           import json, pathlib, shutil, sys
           root = pathlib.Path(sys.argv[1])
-          expected = {"phase0-calendar", "phase0-after-swipe", "phase0-settings", "phase0-synthetic-day", "phase0-overnight"}
+          expected = {"phase0-calendar", "phase0-after-swipe", "phase0-settings", "phase0-synthetic-day", "phase0-overnight", "phase0-spring", "phase0-autumn", "phase0-midnight", "phase0-fractional", "phase0-before-zone", "phase0-after-zone", "phase0-widgets"}
           for case in json.loads((root / "manifest.json").read_text()):
               for entry in case["attachments"]:
                   name = entry["suggestedHumanReadableName"]

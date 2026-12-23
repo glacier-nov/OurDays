@@ -234,7 +234,28 @@ struct OurDaysApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG && targetEnvironment(simulator)
-            if ProcessInfo.processInfo.arguments.contains("-Phase9TimelineFixture") {
+            if let scene = ProcessInfo.processInfo.environment["CLOCK_SCENE"] {
+                if scene == "widgets" {
+                    VStack(spacing: 18) {
+                        HStack(spacing: 16) {
+                            PartnerAgendaPreview(size: .small, scene: .active, language: .chinese)
+                                .frame(width: 158, height: 158)
+                            PartnerAgendaPreview(size: .small, scene: .longTitle, language: .english)
+                                .frame(width: 158, height: 158)
+                        }
+                        PartnerAgendaPreview(size: .medium, scene: .overlap, language: .chinese)
+                            .frame(width: 338, height: 158)
+                        PartnerAgendaPreview(size: .medium, scene: .overnight, language: .english)
+                            .frame(width: 338, height: 158)
+                        PartnerAgendaPreview(size: .medium, scene: .free, language: .chinese)
+                            .frame(width: 338, height: 158)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.gray.opacity(0.25))
+                } else {
+                    ClockExample(scene: scene).environment(settings)
+                }
+            } else if ProcessInfo.processInfo.arguments.contains("-Phase9TimelineFixture") {
                 SyntheticTimeline().environment(settings)
             } else if ProcessInfo.processInfo.arguments.contains("-Phase94Overnight") {
                 NavigationStack {
@@ -301,6 +322,53 @@ private struct SyntheticTimeline: View {
                 isNightExpanded: .constant(true), availableWidth: geometry.size.width,
                 onSelect: { _ in }, onSelectJoint: { _ in },
                 commentedAnchorKeys: [], persistedMirrorIDByKey: [:]
+            )
+        }
+    }
+}
+#endif
+
+
+#if DEBUG && targetEnvironment(simulator)
+private struct ClockExample: View {
+    let scene: String
+    private var autumn: Bool { scene == "autumn" }
+    private var fractional: Bool { scene == "fractional" }
+    private var transition: Bool { autumn || scene == "spring" }
+    private var day: Date {
+        let date = autumn ? "2026-10-24T23:00:00Z" : (transition ? "2026-03-29T00:00:00Z" : "2026-01-13T00:00:00Z")
+        return ISO8601DateFormatter().date(from: date)!
+    }
+    private var pair: CalendarDisplayZones {
+        CalendarDisplayZones(
+            viewer: TimeZone(identifier: "Europe/London")!,
+            partner: TimeZone(identifier: fractional ? "Asia/Kolkata" : "Asia/Shanghai")!,
+            viewerCity: "London", partnerCity: fractional ? "New Delhi" : "Shanghai"
+        )
+    }
+    private func at(_ minutes: Int) -> Date { day.addingTimeInterval(Double(minutes * 60)) }
+    private func event(_ name: String, _ start: Int, _ end: Int) -> EventMirror {
+        EventMirror(
+            id: name, ownerMemberID: name, mirrorKey: name, sourceCalendarID: "sample",
+            sourceCalendarTitle: "Sample", occurrenceStartDate: at(start), startDate: at(start),
+            endDate: at(end), isAllDay: false, timeZoneIdentifier: pair.viewer.identifier,
+            title: name, location: nil, notes: nil, urlString: nil, calendarColorHex: "#476DCE",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil, cloudKitRecordName: nil
+        )
+    }
+
+    var body: some View {
+        let first = transition ? (autumn ? 90 : 30) : (fractional ? 1080 : 930)
+        GeometryReader { geometry in
+            DayAlignedTimelineView(
+                dayStart: day, myTitle: "Alex", myEvents: [event("Study", first, first + 15)],
+                jointEvents: [], focusedJointEventID: nil, partnerTitle: "Sam",
+                partnerEvents: [event("Studio", first, first + 60), event("Talk", first + 60, first + 90)],
+                isNightExpanded: .constant(false), availableWidth: geometry.size.width,
+                onSelect: { _ in }, onSelectJoint: { _ in },
+                commentedAnchorKeys: [], persistedMirrorIDByKey: [:], zones: pair,
+                referenceNow: at(transition ? 35 : first + 15)
             )
         }
     }
