@@ -7,6 +7,32 @@ final class OurDaysUITests: XCTestCase {
     /// 3s wait straddling such a transition expires mid-render on a healthy app.
     private static let transitionTimeout: TimeInterval = 30
 
+    func testOvernightCalendarPage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-Phase94Overnight", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB",
+                               "-partnerShareOwnerID", "other", "-ShareCalSeedProfileName", "Alex"]
+        app.launch()
+        func cards(_ title: String) -> XCUIElementQuery {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ","))
+        }
+        let study = cards("Study").firstMatch
+        XCTAssertTrue(study.waitForExistence(timeout: Self.transitionTimeout))
+        XCTAssertTrue(study.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
+        let coffee = cards("Coffee").firstMatch
+        XCTAssertTrue(coffee.waitForExistence(timeout: Self.transitionTimeout))
+        captureBaseline("overnight")
+        XCTAssertEqual(cards("Coffee").count, 1)
+        XCTAssertLessThan(coffee.frame.minY, study.frame.minY)
+        let restored = true
+        XCTAssertEqual(cards("Studio").count, restored ? 1 : 0)
+        if restored {
+            let studio = cards("Studio").firstMatch
+            XCTAssertEqual(studio.frame.minY, coffee.frame.minY, accuracy: 2)
+            XCTAssertGreaterThan(studio.frame.midX, coffee.frame.midX)
+            XCTAssertGreaterThan(studio.frame.height, coffee.frame.height)
+        }
+    }
+
     func testSyntheticDayReference() {
         let app = XCUIApplication()
         app.launchArguments = ["-Phase9TimelineFixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
