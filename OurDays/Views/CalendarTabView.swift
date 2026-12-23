@@ -71,12 +71,16 @@ struct CalendarTabView: View {
     }
 
     var visibleMirrors: [EventMirror] {
-        CalendarMirrorVisibilityPolicy.memberMirrors(
+        let interval = visibleInterval
+        return CalendarMirrorVisibilityPolicy.memberMirrors(
             activeMirrors,
             currentMemberID: settings.currentMemberID,
             partnerShareOwnerID: settings.partnerShareOwnerID
         ).filter { mirror in
-            visibleInterval.contains(mirror.startDate)
+            CalendarPagePolicy.includesSharedEvent(
+                start: mirror.startDate, end: mirror.endDate, isAllDay: mirror.isAllDay,
+                in: interval, mode: mode
+            )
         }
     }
 
@@ -89,8 +93,12 @@ struct CalendarTabView: View {
     }
 
     var visibleJointEvents: [JointScheduleEvent] {
-        acceptedJointEvents.filter { jointEvent in
-            visibleInterval.contains(jointEvent.startDate)
+        let interval = visibleInterval
+        return acceptedJointEvents.filter { jointEvent in
+            CalendarPagePolicy.includesSharedEvent(
+                start: jointEvent.startDate, end: jointEvent.endDate, isAllDay: jointEvent.isAllDay,
+                in: interval, mode: mode
+            )
         }
     }
 
@@ -172,6 +180,7 @@ struct CalendarTabView: View {
         let calendar = Calendar.current
         switch mode {
         case .day:
+            if let day = calendar.dateInterval(of: .day, for: selectedDate) { return day }
             let start = selectedDayStart
             let end = calendar.date(byAdding: .day, value: 1, to: start) ?? selectedDate
             return DateInterval(start: start, end: end)
