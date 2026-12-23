@@ -772,7 +772,7 @@ final class ZonedDayScaleTests: XCTestCase {
         viewer: String = "Europe/London",
         partner: String = "Asia/Shanghai"
     ) throws -> DayTimelineScale {
-        let zones = DayTimelineZones(
+        let zones = CalendarDisplayZones(
             viewer: try XCTUnwrap(TimeZone(identifier: viewer)),
             partner: try XCTUnwrap(TimeZone(identifier: partner)),
             viewerCity: viewer, partnerCity: partner
@@ -784,7 +784,7 @@ final class ZonedDayScaleTests: XCTestCase {
         let same = try scale(partner: "Europe/London")
         XCTAssertFalse(same.hasRightRail)
         XCTAssertFalse(same.zones.showsCities)
-        let twoCities = DayTimelineZones(viewer: same.zones.viewer, partner: same.zones.viewer,
+        let twoCities = CalendarDisplayZones(viewer: same.zones.viewer, partner: same.zones.viewer,
                                          viewerCity: "London", partnerCity: "Edinburgh")
         XCTAssertTrue(twoCities.showsCities)
         let winter = try scale(partner: "Atlantic/Reykjavik")
@@ -837,7 +837,7 @@ final class ZonedDayScaleTests: XCTestCase {
             (start, DayTimelineEventFrame(y: 1380, height: 60), DayTimelineBlockStyle.regular),
             (end, DayTimelineEventFrame(y: 0, height: 30), .compact)
         ] {
-            let zones = DayTimelineZones(viewer: london.zones.partner, partner: london.zones.viewer,
+            let zones = CalendarDisplayZones(viewer: london.zones.partner, partner: london.zones.viewer,
                                          viewerCity: "上海", partnerCity: "伦敦")
             let page = try XCTUnwrap(DayTimelineScale(dayStart: date, zones: zones, hourHeight: 60))
             let frame = try XCTUnwrap(page.frame(start: start, end: end))

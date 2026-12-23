@@ -10,7 +10,7 @@ struct DayTimelineHeader: View {
     let myCount: Int
     let partnerTitle: String
     let partnerCount: Int
-    var zones: DayTimelineZones? = nil
+    var zones: CalendarDisplayZones? = nil
     var hasRightRail = false
 
     var body: some View {

@@ -15,7 +15,7 @@ struct DayAlignedTimelineView: View {
     let onSelectJoint: (JointScheduleEvent) -> Void
     let commentedAnchorKeys: Set<String>
     let persistedMirrorIDByKey: [String: String]
-    var zones: DayTimelineZones? = nil
+    var zones: CalendarDisplayZones? = nil
     var referenceNow: Date? = nil
 
     private let hourHeight: CGFloat = 60
@@ -61,7 +61,7 @@ struct DayAlignedTimelineView: View {
     // original collapsed night band. Clock-change days still need real geometry.
     private var usesOriginalScale: Bool {
         guard let zones else { return true }
-        guard zones.viewer == TimeZone.current, !zones.showsCities,
+        guard zones.viewer.identifier == TimeZone.current.identifier, !zones.showsCities,
               let day = ZonedDayTimeline(containing: dayStart, viewer: zones.viewer, partner: zones.partner)
         else { return false }
         return day.duration == 24 * 3600

@@ -1,25 +1,19 @@
 import Foundation
 
-/// Optional presentation input. No calendar record, device setting or stored date is changed.
-struct DayTimelineZones: Equatable {
-    let viewer: TimeZone
-    let partner: TimeZone
-    let viewerCity: String
-    let partnerCity: String
-
-    var showsCities: Bool { viewer != partner || viewerCity != partnerCity }
+extension CalendarDisplayZones {
+    var showsCities: Bool { viewer.identifier != partner.identifier || viewerCity != partnerCity }
 }
 
 /// The page has one distance scale, even when the two clocks disagree.
 struct DayTimelineScale {
-    let zones: DayTimelineZones
+    let zones: CalendarDisplayZones
     let day: ZonedDayTimeline
     let marks: [ZonedDayTimeline.Reading]
     let midnights: [Date]
     let hasRightRail: Bool
     private let hourHeight: CGFloat
 
-    init?(dayStart: Date, zones: DayTimelineZones, hourHeight: CGFloat) {
+    init?(dayStart: Date, zones: CalendarDisplayZones, hourHeight: CGFloat) {
         guard let day = ZonedDayTimeline(containing: dayStart, viewer: zones.viewer, partner: zones.partner) else {
             return nil
         }
@@ -71,7 +65,7 @@ struct DayTimelineScale {
         var local = Calendar(identifier: .gregorian)
         local.timeZone = zone
         let days = local.dateComponents([.day], from: local.startOfDay(for: start), to: local.startOfDay(for: end)).day ?? 0
-        let prefix = partner && zones.viewer != zones.partner && days > 0 ? strings.timelineDayLabel(days) + " " : ""
+        let prefix = partner && zones.viewer.identifier != zones.partner.identifier && days > 0 ? strings.timelineDayLabel(days) + " " : ""
         return "\(Self.clock(start, in: zone)) - \(prefix)\(Self.clock(end, in: zone))"
     }
 
