@@ -151,7 +151,9 @@ struct CalendarTabView: View {
     }
 
     var visiblePartnerMirrors: [EventMirror] {
-        visibleMirrors.filter { $0.ownerMemberID == settings.partnerShareOwnerID }
+        visibleMirrors.filter {
+            $0.ownerMemberID == settings.partnerShareOwnerID && (mode == .week || $0.visibility != .hidden)
+        }
     }
 
     var partnerEvents: [EventMirror] {
