@@ -81,6 +81,17 @@ enum JointSchedulePolicy {
     }
 }
 
+/// Only timed blocks on the day timeline continue onto the next page.
+/// Week rows and all-day items keep their existing start-date selection.
+enum CalendarPagePolicy {
+    static func includesSharedEvent(
+        start: Date, end: Date, isAllDay: Bool, in interval: DateInterval, mode: CalendarMode
+    ) -> Bool {
+        guard mode == .day, !isAllDay else { return interval.contains(start) }
+        return WeekStripPolicy.overlaps(DateInterval(start: start, end: max(start, end)), interval)
+    }
+}
+
 enum WeekAgendaItemKind: Equatable {
     case currentMember
     case partner
