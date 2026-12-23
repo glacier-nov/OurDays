@@ -13,6 +13,12 @@ struct WidgetAgendaTimeline {
         let state: WidgetAgendaPolicy.State
         let header: Header?
 
+        // A provider can render a scheduled entry before its effective date.
+        // Selection still uses isCurrent(at:) with the actual instant.
+        func presentationDate(renderedAt instant: Date) -> Date {
+            max(date, instant)
+        }
+
         /// Never keep rendering an old title if its next boundary is already past.
         func isCurrent(at instant: Date) -> Bool {
             guard instant >= date else { return false }
