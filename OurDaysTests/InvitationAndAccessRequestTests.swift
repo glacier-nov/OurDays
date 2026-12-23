@@ -406,6 +406,100 @@ final class CalendarAccessRequestListPolicyTests: XCTestCase {
 }
 
 final class JointSchedulePolicyTests: XCTestCase {
+    private func accepted(_ localID: String?) -> EventInvitation {
+        EventInvitation(
+            id: "accepted", creatorMemberID: "me", inviteeMemberID: "partner", title: "Dinner",
+            startDate: Date(timeIntervalSince1970: 10_000), endDate: Date(timeIntervalSince1970: 12_000),
+            location: nil, notes: nil, statusRawValue: InvitationStatus.accepted.rawValue,
+            createdLocalEventID: localID
+        )
+    }
+
+    private func ordinaryIDs(_ mirrors: [EventMirror], _ invitation: EventInvitation) -> [String] {
+        let shared = JointSchedulePolicy.jointEvents(
+            from: [invitation], currentMemberID: "me", partnerMemberID: "partner"
+        )
+        return JointSchedulePolicy.ordinaryMirrors(
+            mirrors, excluding: shared, dayInvitations: [invitation]
+        ).map(\.id)
+    }
+
+    private func busy(_ invitation: EventInvitation, id: String = "masked") -> EventMirror {
+        let mirror = eventMirror(
+            id: id, ownerMemberID: "partner", title: "Busy",
+            startDate: invitation.startDate, endDate: invitation.endDate
+        )
+        mirror.visibility = .busyOnly
+        mirror.mirrorKey = EventMirrorKeyPolicy.makeMirrorKey(
+            calendarIdentifier: mirror.sourceCalendarID, eventIdentifier: "local:1",
+            occurrenceStartDate: mirror.occurrenceStartDate, fingerprint: ""
+        )
+        return mirror
+    }
+
+    func testBusyCopyRequiresOneMatchingOccurrence() {
+        let invitation = accepted("local:1")
+        let copy = busy(invitation)
+        let other = busy(invitation, id: "another")
+        other.mirrorKey = "different-key"
+        XCTAssertEqual(ordinaryIDs([other, copy], invitation), ["another"])
+        let ambiguous = busy(invitation, id: "ambiguous")
+        XCTAssertEqual(ordinaryIDs([copy, ambiguous], invitation), ["masked", "ambiguous"])
+        XCTAssertEqual(ordinaryIDs([copy], accepted(nil)), ["masked"])
+        XCTAssertEqual(ordinaryIDs([copy], accepted("")), ["masked"])
+    }
+
+    func testBusyCopyDoesNotSwallowRescheduledOrAdjacentOccurrence() {
+        let invitation = accepted("local:1")
+        let mirror = busy(invitation)
+        mirror.occurrenceStartDate = invitation.startDate.addingTimeInterval(-86_400)
+        XCTAssertEqual(ordinaryIDs([mirror], invitation), ["masked"])
+        mirror.occurrenceStartDate = invitation.startDate
+        mirror.startDate = invitation.endDate
+        mirror.endDate = invitation.endDate.addingTimeInterval(900)
+        XCTAssertEqual(ordinaryIDs([mirror], invitation), ["masked"])
+    }
+
+    func testMatchingFullCopyDoesNotAlsoMaskBusyRecordWithSameLocalID() {
+        let invitation = accepted("local:1")
+        let full = busy(invitation, id: "full")
+        full.visibility = .fullDetails
+        full.title = invitation.title
+        full.sourceCalendarID = "second-calendar"
+        full.mirrorKey = EventMirrorKeyPolicy.makeMirrorKey(
+            calendarIdentifier: full.sourceCalendarID, eventIdentifier: "local:1",
+            occurrenceStartDate: invitation.startDate, fingerprint: ""
+        )
+        XCTAssertEqual(ordinaryIDs([full, busy(invitation)], invitation), ["masked"])
+    }
+
+    func testArchiveDoesNotCancelAndOtherStatusesDoNotHideCopies() {
+        let invitation = accepted("local:1")
+        let copy = busy(invitation)
+        invitation.archivedAt = invitation.endDate
+        XCTAssertTrue(ordinaryIDs([copy], invitation).isEmpty)
+        for status in [InvitationStatus.pending, .declined, .canceled] {
+            invitation.status = status
+            XCTAssertEqual(ordinaryIDs([copy], invitation), ["masked"])
+        }
+    }
+
+    func testSameTitleAndIntervalKeepOriginalRuleAcrossCalendars() {
+        let invitation = accepted(nil)
+        let other = eventMirror(
+            id: "outside", ownerMemberID: "me", title: invitation.title,
+            startDate: invitation.startDate, endDate: invitation.endDate
+        )
+        other.sourceCalendarID = "work"
+        other.sourceCalendarTitle = "Office"
+        XCTAssertTrue(ordinaryIDs([other], invitation).isEmpty)
+        other.title = "Another event"
+        XCTAssertEqual(ordinaryIDs([other], invitation), ["outside"])
+        other.title = invitation.title
+        other.isAllDay = true
+        XCTAssertEqual(ordinaryIDs([other], invitation), ["outside"])
+    }
+
     func testAcceptedInvitationCreatesJointEventForBothMembers() {
         let invitation = EventInvitation(
             id: "invite-1",

@@ -60,13 +60,42 @@ enum JointSchedulePolicy {
 
     static func ordinaryMirrors(
         _ mirrors: [EventMirror],
-        excluding jointEvents: [JointScheduleEvent]
+        excluding jointEvents: [JointScheduleEvent],
+        dayInvitations: [EventInvitation] = []
     ) -> [EventMirror] {
-        mirrors.filter { mirror in
-            !jointEvents.contains { jointEvent in
+        let copies = busyCopies(in: mirrors, jointEvents: jointEvents, invitations: dayInvitations)
+        return mirrors.filter { mirror in
+            !copies.contains(ObjectIdentifier(mirror)) && !jointEvents.contains { jointEvent in
                 representsSameSchedule(mirror, jointEvent)
             }
         }
+    }
+
+    // Busy-only mirrors have lost their original title. Check uniqueness before
+    // the title filter: another calendar may have a full copy with the same local ID.
+    private static func busyCopies(
+        in mirrors: [EventMirror], jointEvents: [JointScheduleEvent], invitations: [EventInvitation]
+    ) -> Set<ObjectIdentifier> {
+        guard !invitations.isEmpty, !jointEvents.isEmpty,
+              mirrors.contains(where: { $0.visibility == .busyOnly }) else { return [] }
+        let visible = Set(jointEvents.filter { !$0.isAllDay }.map(\.id))
+        var copies = Set<ObjectIdentifier>()
+        for invitation in invitations where visible.contains(invitation.id) && invitation.status == .accepted {
+            guard let eventID = invitation.createdLocalEventID, !eventID.isEmpty else { continue }
+            let matches = mirrors.filter { mirror in
+                guard mirror.deletedAt == nil, !mirror.isAllDay, !mirror.sourceCalendarID.isEmpty,
+                      mirror.startDate == invitation.startDate, mirror.endDate == invitation.endDate,
+                      mirror.occurrenceStartDate == invitation.startDate else { return false }
+                return mirror.mirrorKey == EventMirrorKeyPolicy.makeMirrorKey(
+                    calendarIdentifier: mirror.sourceCalendarID, eventIdentifier: eventID,
+                    occurrenceStartDate: mirror.occurrenceStartDate, fingerprint: ""
+                )
+            }
+            if matches.count == 1, let match = matches.first, match.visibility == .busyOnly {
+                copies.insert(ObjectIdentifier(match))
+            }
+        }
+        return copies
     }
 
     private static func representsSameSchedule(
@@ -78,6 +107,17 @@ enum JointSchedulePolicy {
             && mirror.startDate == jointEvent.startDate
             && mirror.endDate == jointEvent.endDate
             && mirror.isAllDay == jointEvent.isAllDay
+    }
+}
+
+/// Only timed blocks on the day timeline continue onto the next page.
+/// Week rows and all-day items keep their existing start-date selection.
+enum CalendarPagePolicy {
+    static func includesSharedEvent(
+        start: Date, end: Date, isAllDay: Bool, in interval: DateInterval, mode: CalendarMode
+    ) -> Bool {
+        guard mode == .day, !isAllDay else { return interval.contains(start) }
+        return WeekStripPolicy.overlaps(DateInterval(start: start, end: max(start, end)), interval)
     }
 }
 

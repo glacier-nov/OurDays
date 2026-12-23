@@ -410,6 +410,56 @@ final class HierarchicalDatePickerPolicyTests: XCTestCase {
     }
 }
 
+final class CalendarPagePolicyTests: XCTestCase {
+    private let day = DateInterval(start: Date(timeIntervalSince1970: 100_000), duration: 86_400)
+
+    private func includes(_ start: TimeInterval, _ end: TimeInterval,
+                          allDay: Bool = false, mode: CalendarMode = .day) -> Bool {
+        CalendarPagePolicy.includesSharedEvent(
+            start: day.start.addingTimeInterval(start), end: day.start.addingTimeInterval(end),
+            isAllDay: allDay, in: day, mode: mode
+        )
+    }
+
+    func testTimedContinuationAndSpanningEventStayVisible() {
+        XCTAssertTrue(includes(-3600, 1800))
+        XCTAssertTrue(includes(-3600, 90_000))
+        XCTAssertTrue(includes(0, 900))
+    }
+
+    func testTouchingThePageDoesNotCreateAPhantomBlock() {
+        XCTAssertFalse(includes(-3600, 0))
+        XCTAssertFalse(includes(86_400, 87_300))
+        XCTAssertTrue(includes(0, 0))
+        XCTAssertFalse(includes(86_400, 86_400))
+    }
+
+    func testAllDayAndWeekKeepStartBasedSelection() {
+        XCTAssertFalse(includes(-3600, 1800, allDay: true))
+        XCTAssertFalse(includes(-3600, 1800, mode: .week))
+        XCTAssertTrue(includes(0, 1800, allDay: true))
+        XCTAssertTrue(includes(0, 1800, mode: .week))
+    }
+
+    func testPageUsesActualSpringAndAutumnBoundaries() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        for (month, date, hours) in [(3, 29, 23), (10, 25, 25)] {
+            let selected = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: month, day: date)))
+            let page = try XCTUnwrap(calendar.dateInterval(of: .day, for: selected))
+            XCTAssertEqual(page.duration, TimeInterval(hours * 3600))
+            XCTAssertTrue(CalendarPagePolicy.includesSharedEvent(
+                start: page.end.addingTimeInterval(-60), end: page.end.addingTimeInterval(60),
+                isAllDay: false, in: page, mode: .day
+            ))
+            XCTAssertFalse(CalendarPagePolicy.includesSharedEvent(
+                start: page.end, end: page.end.addingTimeInterval(60),
+                isAllDay: false, in: page, mode: .day
+            ))
+        }
+    }
+}
+
 final class WeekAgendaPolicyTests: XCTestCase {
     func testBuildsSevenDayAgendaAndSortsMixedItemsByTime() throws {
         var calendar = Calendar(identifier: .gregorian)
