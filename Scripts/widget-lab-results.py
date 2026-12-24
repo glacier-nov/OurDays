@@ -9,10 +9,10 @@ root = Path(sys.argv[1])
 out = Path("evidence")
 for test in json.loads((root / "manifest.json").read_text()):
     for item in test["attachments"]:
-        match = re.match(r"^(lab-[a-z-]+\.(?:png|txt))", item["suggestedHumanReadableName"])
+        match = re.match(r"^(lab-[a-z-]+)(?:_[A-Za-z0-9_-]+)?\.(png|txt)$", item["suggestedHumanReadableName"])
         if not match:
             continue
-        dest = out / match.group(1)
+        dest = out / (match.group(1) + "." + match.group(2))
         src = root / item["exportedFileName"]
         if dest.exists() or src.resolve().parent != root.resolve():
             raise ValueError(dest)

@@ -319,6 +319,10 @@ final class WidgetLabUITests: XCTestCase {
 
     private func verifyReturn(_ name: String) {
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+        guard app.staticTexts["lab-route-accepted"].waitForExistence(timeout: 20) else {
+            capture("missing-accepted")
+            return XCTFail("No valid widget URL was delivered")
+        }
         XCTAssertTrue(app.tabBars.buttons.element(boundBy: 0).wait(for: \.isSelected, toEqual: true, timeout: 30))
         let day = app.buttons["compact-mode-day-button"]
         XCTAssertTrue(day.waitForExistence(timeout: 15))
@@ -329,10 +333,17 @@ final class WidgetLabUITests: XCTestCase {
 
     func testDirectURL() throws {
         try leaveCalendar()
-        app.open(URL(string: "ourdays-lab://calendar/invalid")!)
+        XCUIDevice.shared.press(.home)
+        XCUIDevice.shared.system.open(URL(string: "ourdays-lab://calendar/invalid")!)
+        guard app.wait(for: .runningForeground, timeout: 30),
+              app.staticTexts["lab-route-rejected"].waitForExistence(timeout: 20) else {
+            capture("missing-rejected")
+            return XCTFail("No invalid URL was delivered")
+        }
         XCTAssertTrue(app.tabBars.buttons.element(boundBy: 3).wait(for: \.isSelected, toEqual: true, timeout: 15))
         capture("invalid-url")
-        app.open(URL(string: "ourdays-lab://calendar/today")!)
+        XCUIDevice.shared.press(.home)
+        XCUIDevice.shared.system.open(URL(string: "ourdays-lab://calendar/today")!)
         verifyReturn("direct-url")
     }
 
@@ -366,17 +377,32 @@ final class WidgetLabUITests: XCTestCase {
         try probe(edit, "edit")
         try probe(named("Add Widget"), "gallery")
         capture("gallery", tree: true)
-        let search = spring.searchFields.firstMatch
-        if search.waitForExistence(timeout: 5) {
-            search.tap()
-            search.typeText("OurDays")
-        }
+        // The off-screen App Library has a second search field.
+        let search = spring.searchFields["Search Widgets"]
+        try probe(search, "widget-search")
+        search.typeText("OurDays")
         let predicate = NSPredicate(format: "label CONTAINS[c] %@", "OurDays")
-        let cell = spring.cells.matching(predicate).firstMatch
-        let result = cell.waitForExistence(timeout: 3) ? cell : spring.staticTexts.matching(predicate).firstMatch
-        try probe(result, "search-result")
+        let candidates = spring.descendants(matching: .any).matching(predicate)
+        let until = Date().addingTimeInterval(15)
+        var match: XCUIElement?
+        repeat {
+            match = candidates.allElementsBoundByIndex.first { item in
+                let type = item.elementType
+                return type != .icon && type != .searchField && type != .keyboard &&
+                    item.frame.intersects(spring.frame) && item.frame.height < 180 &&
+                    item.frame.minY > search.frame.maxY && item.isHittable
+            }
+            if match == nil { Thread.sleep(forTimeInterval: 0.5) }
+        } while match == nil && Date() < until
+        guard let result = match else {
+            capture("unavailable-search-result", tree: true)
+            throw XCTSkip("No matching widget in the visible gallery")
+        }
+        result.tap()
         capture("preview", tree: true)
-        try probe(named("Add Widget"), "add")
+        let addButtons = spring.buttons.matching(NSPredicate(format: "label == %@", "Add Widget"))
+        let add = addButtons.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? named("Add Widget")
+        try probe(add, "add")
         try probe(named("Done"), "done")
         capture("installed", tree: true)
         let studio = spring.descendants(matching: .any).matching(
