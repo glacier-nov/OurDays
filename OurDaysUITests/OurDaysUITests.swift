@@ -92,6 +92,32 @@ final class OurDaysUITests: XCTestCase {
     func testDelhiMidnight() { verifyClocks("fractional") }
     func testShanghaiMidnight() { verifyClocks("midnight") }
 
+    func testForegroundAgendaTransfersToRemainingEventAndThenGap() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CLOCK_SCENE"] = "live"
+        app.launch()
+        let start = app.buttons["start-agenda-preview"]
+        guard start.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Start preview") }
+        start.tap()
+
+        // Polling only establishes order, not the precise time of a WidgetKit refresh.
+        func check(_ incoming: [String], replacing outgoing: [String], shot: String) {
+            for label in incoming {
+                XCTAssertTrue(app.staticTexts[label].firstMatch.waitForExistence(timeout: 45), label)
+            }
+            for label in outgoing {
+                XCTAssertFalse(app.staticTexts[label].exists, label)
+            }
+            captureBaseline(shot)
+        }
+        let meeting = ["Meeting", "会议"]
+        let photo = ["Photography", "城市摄影课"]
+        check(meeting, replacing: photo, shot: "live1")
+        check(photo, replacing: meeting, shot: "live2")
+        // The previous item is still allowed in the medium card's history.
+        check(["No current event", "暂无日程"], replacing: ["城市摄影课", "Left", "还剩"], shot: "live3")
+    }
+
     func testWidgetCardPreviews() {
         let app = XCUIApplication()
         app.launchEnvironment["CLOCK_SCENE"] = "widgets"

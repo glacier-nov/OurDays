@@ -235,7 +235,9 @@ struct OurDaysApp: App {
         WindowGroup {
             #if DEBUG && targetEnvironment(simulator)
             if let scene = ProcessInfo.processInfo.environment["CLOCK_SCENE"] {
-                if scene == "widgets" {
+                if scene == "live" {
+                    SyntheticAgendaRun()
+                } else if scene == "widgets" {
                     VStack(spacing: 18) {
                         HStack(spacing: 16) {
                             PartnerAgendaPreview(size: .small, scene: .active, language: .chinese)
@@ -313,6 +315,27 @@ private struct SyntheticTodayEntry: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("fixture-open-today")
             }
+    }
+}
+
+// Keep the clock stopped until the test is ready, even on slow simulators.
+private struct SyntheticAgendaRun: View {
+    @State private var running = false
+
+    var body: some View {
+        if running {
+            VStack(spacing: 20) {
+                PartnerAgendaPreview(size: .small, scene: .live, language: .chinese)
+                    .frame(width: 158, height: 158)
+                PartnerAgendaPreview(size: .medium, scene: .live, language: .english)
+                    .frame(width: 338, height: 158)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.gray.opacity(0.25))
+        } else {
+            Button("Start preview") { running = true }
+                .accessibilityIdentifier("start-agenda-preview")
+        }
     }
 }
 
