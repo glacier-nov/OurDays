@@ -146,16 +146,16 @@ struct DayTimelineEventBlock: View {
 
     /// Title, then the time range on the same line; the title gives way first.
     private var singleLineContent: some View {
-        HStack(spacing: compactClock ? 2 : 6) {
+        HStack(spacing: compactClock ? 1 : 6) {
             Text(event.title)
-                .font(compactClock ? .system(size: 10, weight: .bold) : .caption.weight(.bold))
+                .font(compactClock ? .system(size: 10, weight: .bold).width(.condensed) : .caption.weight(.bold))
                 .foregroundStyle(OurDaysTheme.ink)
                 .lineLimit(1)
             timeLine
                 .fixedSize(horizontal: localTime == nil, vertical: true)
                 .layoutPriority(localTime == nil ? 0 : 1)
         }
-        .padding(.horizontal, compactClock ? 4 : 8)
+        .padding(.horizontal, compactClock ? 3 : 8)
         .padding(.vertical, 1)
     }
 
@@ -192,7 +192,7 @@ struct DayTimelineEventBlock: View {
             calendarDot
             Text(localTime ?? timeText)
                 .font(compactClock && style == .singleLine
-                    ? .system(size: 9, weight: .medium).width(.condensed)
+                    ? .system(size: 9, weight: .medium).width(.compressed)
                     : .caption2.weight(.medium))
                 .foregroundStyle(identity.onTint)
                 .lineLimit(1)
