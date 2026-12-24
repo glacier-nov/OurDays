@@ -1,0 +1,68 @@
+import Foundation
+
+#if !targetEnvironment(simulator) || !DEBUG
+#error("OurDays widget lab requires a debug simulator.")
+#endif
+
+enum WidgetLab {
+    static let destination = URL(string: "ourdays-lab://calendar/today")!
+    static let kind = "OurDaysLabAgenda"
+
+    static func accepts(_ url: URL) -> Bool {
+        url.absoluteString == destination.absoluteString
+    }
+
+    // Both the synthetic driver and reader run inside the lab extension.
+    // No dependency on an App Group, account, calendar, or signing identity.
+    static var store: WidgetAgendaStore {
+        WidgetAgendaStore(directory: FileManager.default.urls(for: .applicationSupportDirectory,
+                                                             in: .userDomainMask)[0]
+            .appendingPathComponent("SyntheticWidgetLab", isDirectory: true))
+    }
+
+    enum Scenario: String, CaseIterable {
+        case start, busy, hide, unpair, replace, cancel
+    }
+
+    enum Failure: Error { case failedPublication }
+
+    static func apply(_ scenario: Scenario, to store: WidgetAgendaStore, at date: Date) throws {
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        let prior = store.read(at: date, viewer: .current, fallback: .english)
+        let edit = scenario == .busy || scenario == .cancel
+        guard !edit || prior.publication != nil else { return }
+        let replacement = scenario == .replace || (edit && prior.timeline.entries.first?.header?.name == "Lake")
+        let writer = try WidgetAgendaStore.Publisher(store: store, reload: {})
+        let level: WidgetAgendaFeed.Access
+        switch scenario {
+        case .hide: level = .restricted
+        case .unpair: level = .unpaired
+        case .busy: level = .busyOnly
+        case .start, .replace, .cancel: level = .titles
+        }
+        var preferences = CalendarDisplayPreferences()
+        let zone = TimeZone(identifier: replacement ? "Asia/Kathmandu" : "Asia/Shanghai")!
+        preferences.selectPartnerZone(zone)
+        preferences[.partner, zone] = replacement ? "Kathmandu" : "Shanghai"
+        let display = WidgetAgendaStore.Display(
+            language: .english, zones: preferences.zones(viewer: .current, locale: AppLanguage.english.locale)
+        )
+        try writer.reset(to: level, display: display)
+        guard level.blocked == nil else { return }
+        let expiry = edit ? prior.timeline.entries.last?.date ?? date : date.addingTimeInterval(180)
+        let start = expiry.addingTimeInterval(-180)
+        let change = start.addingTimeInterval(60)
+        let empty = scenario == .cancel || (edit && prior.timeline.entries.first?.timer == nil)
+        let source = WidgetAgendaPolicy.Snapshot(
+            partnerName: replacement ? "Lake" : "River",
+            coverage: start.addingTimeInterval(-600)..<start.addingTimeInterval(8 * 86400),
+            validUntil: expiry,
+            items: empty ? [] : [
+                .init(title: replacement ? "Trail" : "Studio", start: start.addingTimeInterval(-540), end: change),
+                .init(title: replacement ? "Park" : "Gallery", start: change, end: expiry)
+            ])
+        guard let ticket = writer.begin(),
+              try writer.finish(ticket, with: .verified(source, verifiedAt: date, revision: 1), at: date)
+        else { throw Failure.failedPublication }
+    }
+}
