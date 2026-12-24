@@ -134,6 +134,20 @@ struct DayAlignedTimelineView: View {
                             hourGrid(scale: scale, laneWidth: laneWidth, contentWidth: contentWidth)
                                 .allowsHitTesting(false)
 
+                            // On two rails the chips mark the exact time even where a card covers the line.
+                            DayTimelineNowIndicatorOverlay(
+                                dayStart: dayStart,
+                                hourHeight: hourHeight,
+                                offsetY: offsetY,
+                                visibleHeight: dayHeight,
+                                railWidth: railWidth,
+                                railSpacing: railSpacing,
+                                contentWidth: contentWidth,
+                                scale: scale,
+                                referenceNow: referenceNow
+                            )
+                            .zIndex(split ? 0 : 1)
+
                             HStack(alignment: .top, spacing: railSpacing) {
                                 if scale == nil {
                                     DayTimelineHourRail(hourHeight: hourHeight, startHour: visibleStartHour, width: railWidth)
@@ -215,18 +229,6 @@ struct DayAlignedTimelineView: View {
                                 )
                                 .accessibilityLabel("\(event.title), \(EventTimeRangeTextPolicy.text(for: event, strings: settings.strings)), \(event.calendarTitle), \(settings.strings.jointScheduleLabel)")
                             }
-
-                            DayTimelineNowIndicatorOverlay(
-                                dayStart: dayStart,
-                                hourHeight: hourHeight,
-                                offsetY: offsetY,
-                                visibleHeight: dayHeight,
-                                railWidth: railWidth,
-                                railSpacing: railSpacing,
-                                contentWidth: contentWidth,
-                                scale: scale,
-                                referenceNow: referenceNow
-                            )
                         }
                         .frame(width: contentWidth, height: dayHeight, alignment: .topLeading)
                     }
