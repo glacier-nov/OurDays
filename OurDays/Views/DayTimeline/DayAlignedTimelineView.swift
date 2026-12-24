@@ -155,7 +155,8 @@ struct DayAlignedTimelineView: View {
                                 railSpacing: railSpacing,
                                 contentWidth: contentWidth,
                                 scale: scale,
-                                referenceNow: referenceNow
+                                referenceNow: referenceNow,
+                                openedToday: todayID != nil
                             )
                             .zIndex(split ? 0 : 1)
 

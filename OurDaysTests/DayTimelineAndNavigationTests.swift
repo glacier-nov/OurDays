@@ -970,6 +970,20 @@ final class CalendarTodayNavigationTests: XCTestCase {
         XCTAssertEqual(invitation.startDate, now)
     }
 
+    func testTodayChipStaysInsideTheRailWithoutMovingTheLine() throws {
+        let day = date("2026-01-13T00:00:00Z")
+        for (minute, folded, expected) in [(0, 0, 0), (62, 60, 0), (75, 60, 6), (1439, 480, 942)] {
+            let now = day.addingTimeInterval(Double(minute * 60))
+            let position = try XCTUnwrap(DayTimelineNowIndicatorPolicy.indicator(
+                now: now, dayStart: day, hourHeight: 60, calendar: london
+            ))
+            XCTAssertEqual(position.y, CGFloat(minute))
+            XCTAssertEqual(position.boundedChipTop(
+                offsetY: CGFloat(folded), visibleHeight: CGFloat(1440 - folded), chipHeight: 18
+            ), CGFloat(expected))
+        }
+    }
+
     func testFreshTapOnSameDayCanRepositionEvenWhenTheDayIsEmpty() throws {
         var route = CalendarTodayNavigation()
         let now = date("2026-01-13T01:15:00Z")
