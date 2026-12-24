@@ -53,11 +53,11 @@ private struct AgendaWidget: Widget {
 // A separate simulator-only control widget leaves the whole agenda tappable.
 // It stands in for the host. Neither the provider nor the card writes files.
 extension WidgetLab.Scenario: AppEnum {
-    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Test scenario" }
-    static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
-        [.start: "Start", .busy: "Busy only", .hide: "Hide", .unpair: "Unpair",
-         .replace: "Switch", .cancel: "Cancel"]
-    }
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Test scenario"
+    static let caseDisplayRepresentations: [WidgetLab.Scenario: DisplayRepresentation] = [
+        .start: "Start", .busy: "Busy only", .hide: "Hide", .unpair: "Unpair",
+        .replace: "Switch", .cancel: "Cancel"
+    ]
 }
 
 struct WidgetLabAction: AppIntent {
