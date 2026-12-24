@@ -1,11 +1,305 @@
 import XCTest
 
+// Record the fixture and its measured viewport. Passing here means the intended
+// scene was captured, not that typography or label separation was acceptable.
+final class VisualProbeTests: XCTestCase {
+    private func capture(_ scene: String, viewport: Int? = nil, title: String = "Study") {
+        let app = XCUIApplication()
+        let english = scene == "narrow"
+        app.launchArguments = [
+            "--sharecal-reset-user-defaults", "-appLanguage", english ? "english" : "chinese",
+            "-AppleLanguages", english ? "(en)" : "(zh-Hans)", "-AppleLocale", english ? "en_US" : "zh_CN"
+        ]
+        let city = scene.hasPrefix("city-") || scene.hasPrefix("plain-")
+        if city || scene == "overnight" {
+            app.launchArguments += ["-Phase94Overnight", "-partnerShareOwnerID", "other", "-ShareCalSeedProfileName", "Alex"]
+            if city { app.launchEnvironment["CITY_SCENE"] = scene }
+        } else {
+            app.launchEnvironment["CLOCK_SCENE"] = scene
+        }
+        app.launch()
+        if scene.hasSuffix("-empty") {
+            let empty = app.descendants(matching: .any).matching(identifier: "probe-empty").firstMatch
+            XCTAssertTrue(empty.waitForExistence(timeout: 30), scene)
+            XCTAssertFalse(app.buttons["timeline-night-band"].exists)
+        } else if let viewport {
+            let marker = app.staticTexts["viewport-\(viewport)"].firstMatch
+            XCTAssertTrue(marker.waitForExistence(timeout: 20), scene)
+            print("VisualProbe \(scene) \(marker.exists ? marker.label : "viewport-not-confirmed")")
+        } else {
+            let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 30), scene)
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 30), scene)
+            if card.exists { print("VisualProbe \(scene) \(card.label) \(card.frame)") }
+        }
+        if scene.hasSuffix("-band") {
+            let band = app.buttons["timeline-night-band"].firstMatch
+            XCTAssertTrue(band.waitForExistence(timeout: 30))
+            if !band.isHittable { app.swipeDown() }
+            XCTAssertTrue(band.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        }
+        if scene == "overnight" {
+            for token in ["Coffee", "Studio", "Study"] {
+                XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", token + ",")).count, 1)
+            }
+        }
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(data: image.pngRepresentation, uniformTypeIdentifier: "public.png")
+        attachment.name = "probe-" + scene + ".png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testReference() { capture("rail-reference", viewport: 900) }
+    func testScrolled() { capture("rail-scrolled", viewport: 961) }
+    func testAzores() { capture("azores") }
+    func testNarrow() { capture("narrow", title: "International visual communication seminar") }
+    func testSameZone() { capture("same-zone") }
+    func testChinese() { capture("zh-small", title: "International visual communication seminar") }
+    func testFractional() { capture("fractional") }
+    func testSpring() { capture("spring") }
+    func testAutumn() { capture("autumn") }
+    func testOriginalBand() { capture("plain-band") }
+    func testCityBand() { capture("city-band") }
+    func testOriginalEmpty() { capture("plain-empty") }
+    func testCityEmpty() { capture("city-empty") }
+    func testOvernight() { capture("overnight") }
+}
+
 final class OurDaysUITests: XCTestCase {
     /// Generous wait for an element that appears after an async UI state transition
     /// (e.g. sheet dismiss → root-flow re-evaluation → card render). On a loaded CI
     /// runner, `app.launch()` wait-for-idle alone has been seen to take ~45s, so a
     /// 3s wait straddling such a transition expires mid-render on a healthy app.
     private static let transitionTimeout: TimeInterval = 30
+
+    func testInternalTodayRequestFromAnotherTabAndAfterLeavingToday() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--sharecal-reset-user-defaults", "-Phase94Overnight", "-Phase9Today",
+                               "-ShareCalSeedProfileName", "Alex", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launch()
+        let timeout = Self.transitionTimeout
+        let today = app.buttons["compact-today-button"]
+        let day = app.buttons["compact-mode-day-button"]
+        let week = app.buttons["compact-mode-week-button"]
+        let trigger = app.buttons["fixture-open-today"]
+        let calendar = app.tabBars.buttons.element(boundBy: 0)
+        let settings = app.tabBars.buttons.element(boundBy: 3)
+        guard today.waitForExistence(timeout: timeout), week.waitForExistence(timeout: timeout) else {
+            return XCTFail("Expected the synthetic past day")
+        }
+        week.tap()
+        XCTAssertTrue(week.wait(for: \.isSelected, toEqual: true, timeout: timeout))
+        settings.tap()
+        XCTAssertTrue(settings.wait(for: \.isSelected, toEqual: true, timeout: timeout))
+        trigger.tap()
+        XCTAssertTrue(calendar.wait(for: \.isSelected, toEqual: true, timeout: timeout))
+        XCTAssertTrue(day.waitForExistence(timeout: timeout))
+        XCTAssertTrue(day.wait(for: \.isSelected, toEqual: true, timeout: timeout))
+        XCTAssertTrue(today.waitForNonExistence(timeout: timeout))
+        captureBaseline("today")
+        app.swipeLeft()
+        XCTAssertTrue(today.waitForExistence(timeout: timeout))
+        trigger.tap()
+        XCTAssertTrue(today.waitForNonExistence(timeout: timeout))
+        XCTAssertTrue(day.isSelected)
+    }
+
+    func testOvernightCalendarPage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-Phase94Overnight", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB",
+                               "-partnerShareOwnerID", "other", "-ShareCalSeedProfileName", "Alex"]
+        app.launch()
+        func cards(_ title: String) -> XCUIElementQuery {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ","))
+        }
+        let study = cards("Study").firstMatch
+        XCTAssertTrue(study.waitForExistence(timeout: Self.transitionTimeout))
+        XCTAssertTrue(study.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
+        let coffee = cards("Coffee").firstMatch
+        XCTAssertTrue(coffee.waitForExistence(timeout: Self.transitionTimeout))
+        captureBaseline("overnight")
+        XCTAssertEqual(cards("Coffee").count, 1)
+        XCTAssertLessThan(coffee.frame.minY, study.frame.minY)
+        XCTAssertEqual(cards("Studio").count, 1)
+        let studio = cards("Studio").firstMatch
+        XCTAssertEqual(studio.frame.minY, coffee.frame.minY, accuracy: 2)
+        XCTAssertGreaterThan(studio.frame.midX, coffee.frame.midX)
+        XCTAssertGreaterThan(studio.frame.height, coffee.frame.height)
+    }
+
+    private func verifyClocks(_ scene: String) {
+        let app = XCUIApplication()
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launchEnvironment["CLOCK_SCENE"] = scene
+        app.launch()
+        let cards = ["Study,", "Studio,", "Talk,"].map { prefix in
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+        }
+        for card in cards {
+            XCTAssertTrue(card.waitForExistence(timeout: Self.transitionTimeout))
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
+        }
+        captureBaseline(scene)
+        for city in ["London", scene == "fractional" ? "New Delhi" : "Shanghai"] {
+            XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", city)).firstMatch.exists)
+        }
+        XCTAssertEqual(cards[0].frame.minY, cards[1].frame.minY, accuracy: 2)
+        XCTAssertEqual(cards[2].frame.minY - cards[1].frame.minY, 60, accuracy: 2)
+        XCTAssertGreaterThan(cards[1].frame.midX, cards[0].frame.midX)
+        if scene == "autumn" {
+            XCTAssertTrue(cards[1].label.contains("8:30"))
+            XCTAssertTrue(cards[2].label.contains("9:30"))
+        }
+    }
+
+    func testLondonSpring() { verifyClocks("spring") }
+    func testLondonAutumn() { verifyClocks("autumn") }
+    func testDelhiMidnight() { verifyClocks("fractional") }
+    func testShanghaiMidnight() { verifyClocks("midnight") }
+
+    func testForegroundAgendaTransfersToRemainingEventAndThenGap() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CLOCK_SCENE"] = "live"
+        app.launch()
+        let start = app.buttons["start-agenda-preview"]
+        guard start.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Start preview") }
+        start.tap()
+
+        // Polling only establishes order, not the precise time of a WidgetKit refresh.
+        func check(_ incoming: [String], replacing outgoing: [String], shot: String) {
+            for label in incoming {
+                XCTAssertTrue(app.staticTexts[label].firstMatch.waitForExistence(timeout: 45), label)
+            }
+            for label in outgoing {
+                XCTAssertFalse(app.staticTexts[label].exists, label)
+            }
+            captureBaseline(shot)
+        }
+        let meeting = ["Meeting", "会议"]
+        let photo = ["Photography", "城市摄影课"]
+        check(meeting, replacing: photo, shot: "live1")
+        check(photo, replacing: meeting, shot: "live2")
+        // The previous item is still allowed in the medium card's history.
+        check(["No current event", "暂无日程"], replacing: ["城市摄影课", "Left", "还剩"], shot: "live3")
+    }
+
+    func testWidgetCardPreviews() {
+        let app = XCUIApplication()
+        app.launchEnvironment["CLOCK_SCENE"] = "widgets"
+        app.launch()
+        let photography = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Photography")
+        ).firstMatch
+        XCTAssertTrue(photography.waitForExistence(timeout: Self.transitionTimeout))
+        captureBaseline("widgets")
+    }
+
+    func testZoneSwitchFlow() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--sharecal-reset-user-defaults", "-ShareCalSeedProfileName", "Alex",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launch()
+        dismissInitialProfilePromptIfNeeded(in: app)
+        let tab = app.tabBars.buttons.element(boundBy: 3)
+        guard tab.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Settings tab") }
+        tab.tap()
+        // A SwiftUI List may expose a NavigationLink as a cell, a button
+        // or a text child. Keep the real tap, independent of the AX role.
+        let all = app.descendants(matching: .any)
+        let timeout = Self.transitionTimeout
+        func row(_ id: String, _ title: String) -> XCUIElement {
+            all.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", id, title)).firstMatch
+        }
+        func tap(_ element: XCUIElement, _ label: String) -> Bool {
+            guard element.waitForExistence(timeout: timeout) else {
+                print(app.debugDescription.prefix(6000))
+                XCTFail("Missing \(label)")
+                return false
+            }
+            if !element.isHittable { app.swipeUp() }
+            element.tap()
+            return true
+        }
+        // The unpaired settings guide fills more than one screen. List
+        // does not create the navigation row until the user scrolls to it.
+        let link = row("settings-dual-zones", "Dual time zones")
+        guard tab.wait(for: \.isSelected, toEqual: true, timeout: timeout) else {
+            return XCTFail("Settings did not open")
+        }
+        for _ in 0..<5 {
+            if link.exists && link.isHittable { break }
+            app.swipeUp()
+        }
+        guard tap(link, "settings link") else { return }
+        let toggle = app.switches.firstMatch
+        guard toggle.waitForExistence(timeout: timeout) else { return XCTFail("Toggle") }
+        let pick = row("dual-zones-picker", "Time zone")
+        XCTAssertFalse(pick.exists)
+        XCTAssertEqual(toggle.value as? String, "0")
+        func flip() {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        flip()
+        guard pick.waitForExistence(timeout: timeout) else {
+            print(app.debugDescription.prefix(6000))
+            return XCTFail("Zone choice")
+        }
+        XCTAssertEqual(app.textFields.count, 1)
+        captureBaseline("before-zone")
+        pick.tap()
+        let region = all.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ OR label CONTAINS %@", "dual-zone-", "Africa/"
+        )).firstMatch
+        guard tap(region, "region") else { return }
+        let partner = app.textFields.element(boundBy: 1)
+        guard partner.waitForExistence(timeout: timeout) else {
+            print(app.debugDescription.prefix(6000))
+            return XCTFail("Partner city")
+        }
+        XCTAssertEqual(toggle.value as? String, "1")
+        captureBaseline("after-zone")
+        flip()
+        XCTAssertTrue(partner.waitForNonExistence(timeout: timeout))
+        XCTAssertTrue(app.textFields.firstMatch.waitForNonExistence(timeout: timeout))
+        XCTAssertEqual(toggle.value as? String, "0")
+    }
+
+    func testFoldedHourReference() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-Phase9TimelineFixture", "-Phase9Early", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launch()
+        let hour = app.staticTexts["02:00"].firstMatch
+        guard hour.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("First full hour") }
+        XCTAssertTrue(app.frame.intersects(hour.frame))
+        captureBaseline("early")
+    }
+
+    func testSyntheticDayReference() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-Phase9TimelineFixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launch()
+        let cards = ["Study,", "Studio,", "Coffee,"].map { prefix in
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+        }
+        for card in cards {
+            XCTAssertTrue(card.waitForExistence(timeout: Self.transitionTimeout))
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
+        }
+        XCTAssertEqual(cards[0].frame.minY, cards[1].frame.minY, accuracy: 2)
+        XCTAssertGreaterThan(cards[1].frame.height, cards[0].frame.height)
+        XCTAssertGreaterThan(cards[2].frame.width, cards[0].frame.width)
+        XCTAssertGreaterThan(cards[2].frame.minY, cards[1].frame.minY)
+        captureBaseline("synthetic-day")
+    }
+
+    private func captureBaseline(_ name: String) {
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(data: image.pngRepresentation, uniformTypeIdentifier: "public.png")
+        attachment.name = "phase0-" + name + ".png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 
     func testLaunches() {
         let app = XCUIApplication()
@@ -15,6 +309,7 @@ final class OurDaysUITests: XCTestCase {
         XCTAssertTrue(app.buttons["compact-date-picker-button"].waitForExistence(timeout: Self.transitionTimeout))
         XCTAssertTrue(app.buttons["compact-create-invite-button"].exists)
         XCTAssertFalse(app.buttons["compact-sync-button"].exists)
+        captureBaseline("calendar")
     }
 
     func testSwipingContentAreaChangesSelectedDate() {
@@ -29,6 +324,7 @@ final class OurDaysUITests: XCTestCase {
         app.swipeLeft()
 
         XCTAssertNotEqual(datePickerButton.value as? String, initialTitle)
+        captureBaseline("after-swipe")
     }
 
     func testFirstLaunchGuidanceNavigatesToCalendarSettings() {
@@ -46,6 +342,7 @@ final class OurDaysUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["settings-calendar-access-button"].waitForExistence(timeout: Self.transitionTimeout))
         XCTAssertTrue(app.staticTexts["Calendars to Share"].exists || app.staticTexts["要共享的日历"].exists)
+        captureBaseline("settings")
     }
 
     /// End-to-end UI assertion for the two-simulator pairing smoke test

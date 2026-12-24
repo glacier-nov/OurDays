@@ -233,18 +233,264 @@ struct OurDaysApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            #if DEBUG && targetEnvironment(simulator)
+            if let scene = ProcessInfo.processInfo.environment["CLOCK_SCENE"] {
+                if scene.hasPrefix("rail-") {
+                    RailViewport(scrolled: scene == "rail-scrolled").environment(settings)
+                } else if scene == "live" {
+                    SyntheticAgendaRun()
+                } else if scene == "widgets" {
+                    VStack(spacing: 18) {
+                        HStack(spacing: 16) {
+                            PartnerAgendaPreview(size: .small, scene: .active, language: .chinese)
+                                .frame(width: 158, height: 158)
+                            PartnerAgendaPreview(size: .small, scene: .longTitle, language: .english)
+                                .frame(width: 158, height: 158)
+                        }
+                        PartnerAgendaPreview(size: .medium, scene: .overlap, language: .chinese)
+                            .frame(width: 338, height: 158)
+                        PartnerAgendaPreview(size: .medium, scene: .overnight, language: .english)
+                            .frame(width: 338, height: 158)
+                        PartnerAgendaPreview(size: .medium, scene: .free, language: .chinese)
+                            .frame(width: 338, height: 158)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.gray.opacity(0.25))
+                } else {
+                    ClockExample(scene: scene).environment(settings)
+                }
+            } else if ProcessInfo.processInfo.arguments.contains("-Phase9TimelineFixture") {
+                SyntheticTimeline().environment(settings)
+            } else if ProcessInfo.processInfo.arguments.contains("-Phase9Today") {
+                SyntheticTodayEntry()
+                    .environment(settings)
+                    .environment(services)
+                    .modelContainer(modelContainer)
+            } else if ProcessInfo.processInfo.arguments.contains("-Phase94Overnight") {
+                NavigationStack {
+                    CalendarTabView(
+                        focusRequest: .constant(nil),
+                        todayNavigation: .constant(CalendarTodayNavigation()),
+                        todayID: nil,
+                        onOpenSettings: { _ in }
+                    )
+                }
                 .environment(settings)
                 .environment(services)
                 .modelContainer(modelContainer)
-                .task {
-                    await ShareCalLaunchDiagnostics.runIfRequested(
-                        services: services,
-                        settings: settings,
-                        modelContext: modelContainer.mainContext
-                    )
-                    await ShareCalNotificationSetup.configure(services: services, settings: settings)
+            } else {
+                defaultRoot
+            }
+            #else
+            defaultRoot
+            #endif
+        }
+    }
+
+    private var defaultRoot: some View {
+        RootView()
+            .environment(settings)
+            .environment(services)
+            .modelContainer(modelContainer)
+            .task {
+                await ShareCalLaunchDiagnostics.runIfRequested(
+                    services: services,
+                    settings: settings,
+                    modelContext: modelContainer.mainContext
+                )
+                await ShareCalNotificationSetup.configure(services: services, settings: settings)
+            }
+    }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+// The trigger stands in for an external tap. Everything below RootView is the app flow.
+private struct SyntheticTodayEntry: View {
+    @State private var request: CalendarTodayRequest?
+
+    var body: some View {
+        RootView(todayRequest: request)
+            .safeAreaInset(edge: .bottom) {
+                Button("Simulate widget tap") {
+                    request = CalendarTodayRequest(action: "calendar.today")
                 }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("fixture-open-today")
+            }
+    }
+}
+
+// Keep the clock stopped until the test is ready, even on slow simulators.
+private struct SyntheticAgendaRun: View {
+    @State private var running = false
+
+    var body: some View {
+        if running {
+            VStack(spacing: 20) {
+                PartnerAgendaPreview(size: .small, scene: .live, language: .chinese)
+                    .frame(width: 158, height: 158)
+                PartnerAgendaPreview(size: .medium, scene: .live, language: .english)
+                    .frame(width: 338, height: 158)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.gray.opacity(0.25))
+        } else {
+            Button("Start preview") { running = true }
+                .accessibilityIdentifier("start-agenda-preview")
         }
     }
 }
+
+private struct SyntheticTimeline: View {
+    private let early = ProcessInfo.processInfo.arguments.contains("-Phase9Early")
+    private let requestID = UUID()
+
+    // No EventKit queries, writes to the model context or network requests.
+    private let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1578916800))
+
+    private func event(_ name: String, start: Int, end: Int) -> EventMirror {
+        let begin = day.addingTimeInterval(Double(start * 60))
+        return EventMirror(
+            id: name, ownerMemberID: name, mirrorKey: name, sourceCalendarID: "sample",
+            sourceCalendarTitle: "Sample", occurrenceStartDate: begin, startDate: begin,
+            endDate: day.addingTimeInterval(Double(end * 60)), isAllDay: false,
+            timeZoneIdentifier: TimeZone.current.identifier, title: name, location: nil,
+            notes: nil, urlString: nil, calendarColorHex: "#476DCE",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil, cloudKitRecordName: nil
+        )
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            DayAlignedTimelineView(
+                dayStart: day, myTitle: "Alex",
+                myEvents: [event("Study", start: 600, end: 615)],
+                jointEvents: [JointScheduleEvent(
+                    id: "shared", title: "Coffee", startDate: day.addingTimeInterval(11 * 3600),
+                    endDate: day.addingTimeInterval(11 * 3600 + 900), isAllDay: false,
+                    location: nil, notes: nil
+                )],
+                focusedJointEventID: nil, partnerTitle: "Sam",
+                partnerEvents: [event("Studio", start: 600, end: 645)],
+                isNightExpanded: .constant(!early), availableWidth: geometry.size.width,
+                onSelect: { _ in }, onSelectJoint: { _ in },
+                commentedAnchorKeys: [], persistedMirrorIDByKey: [:],
+                referenceNow: early ? day.addingTimeInterval(62 * 60) : nil,
+                todayID: early ? requestID : nil
+            )
+        }
+    }
+}
+#endif
+
+
+#if DEBUG && targetEnvironment(simulator)
+// The real grid needs a vertical scroll ancestor for its viewport-dependent date hint.
+// Bottom anchoring puts the viewport edge immediately below midnight, or one hour before it.
+private struct RailViewport: View {
+    let scrolled: Bool
+    @State private var measuredY = -1
+
+    var body: some View {
+        let now = ISO8601DateFormatter().date(from: "2026-01-13T16:20:00Z")!
+        let zones = CalendarDisplayZones(
+            viewer: TimeZone(identifier: "Europe/London")!, partner: TimeZone(identifier: "Asia/Shanghai")!,
+            viewerCity: "伦敦", partnerCity: "上海"
+        )
+        let scale = DayTimelineScale(dayStart: now, zones: zones, hourHeight: 60)!
+        VStack(spacing: 8) {
+            DayTimelineHeader(
+                railWidth: 40, railSpacing: 6, laneSpacing: 6, laneWidth: 134,
+                myTitle: "Alex", myCount: 0, partnerTitle: "Sam", partnerCount: 0,
+                zones: zones, hasRightRail: true
+            )
+            ScrollView(.vertical) {
+                ZStack(alignment: .topLeading) {
+                    ZonedDayGrid(
+                        scale: scale, railWidth: 40, laneX: 46, laneWidth: 134,
+                        laneSpacing: 6, contentWidth: 366, referenceNow: now
+                    )
+                    .onGeometryChange(for: Int.self) { proxy in
+                        guard let bounds = proxy.bounds(of: .scrollView(axis: .vertical)) else { return -1 }
+                        return Int(bounds.minY.rounded())
+                    } action: { measuredY = $0 }
+                    DayTimelineNowIndicatorOverlay(
+                        dayStart: scale.day.start, hourHeight: 60, offsetY: 0, visibleHeight: scale.height,
+                        railWidth: 40, railSpacing: 6, contentWidth: 366, scale: scale, referenceNow: now
+                    )
+                }
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollIndicators(.hidden)
+            .frame(width: 366, height: scrolled ? 479 : 540)
+            Text("viewport-\(measuredY)").font(.caption.monospacedDigit())
+        }
+    }
+}
+
+private struct ClockExample: View {
+    let scene: String
+    private var azores: Bool { scene == "azores" }
+    private var narrow: Bool { scene == "narrow" || scene == "zh-small" }
+    private var same: Bool { scene == "same-zone" }
+    private var autumn: Bool { scene == "autumn" }
+    private var fractional: Bool { scene == "fractional" }
+    private var transition: Bool { autumn || scene == "spring" }
+    private var day: Date {
+        if azores { return ISO8601DateFormatter().date(from: "2026-03-28T16:00:00Z")! }
+        let date = autumn ? "2026-10-24T23:00:00Z" : (transition ? "2026-03-29T00:00:00Z" : "2026-01-13T00:00:00Z")
+        return ISO8601DateFormatter().date(from: date)!
+    }
+    private var pair: CalendarDisplayZones {
+        if azores {
+            return CalendarDisplayZones(
+                viewer: TimeZone(identifier: "Asia/Shanghai")!, partner: TimeZone(identifier: "Atlantic/Azores")!,
+                viewerCity: "上海", partnerCity: "蓬塔德尔加达"
+            )
+        }
+        if same || narrow {
+            return CalendarDisplayZones(
+                viewer: TimeZone(identifier: "Europe/London")!,
+                partner: TimeZone(identifier: same ? "Europe/London" : "Asia/Kathmandu")!,
+                viewerCity: same ? "伦敦" : "Newcastle upon Tyne",
+                partnerCity: same ? "爱丁堡" : "Kathmandu"
+            )
+        }
+        return CalendarDisplayZones(
+            viewer: TimeZone(identifier: "Europe/London")!,
+            partner: TimeZone(identifier: fractional ? "Asia/Kolkata" : "Asia/Shanghai")!,
+            viewerCity: "London", partnerCity: fractional ? "New Delhi" : "Shanghai"
+        )
+    }
+    private func at(_ minutes: Int) -> Date { day.addingTimeInterval(Double(minutes * 60)) }
+    private func event(_ name: String, _ start: Int, _ end: Int) -> EventMirror {
+        EventMirror(
+            id: name, ownerMemberID: name, mirrorKey: name, sourceCalendarID: "sample",
+            sourceCalendarTitle: "Sample", occurrenceStartDate: at(start), startDate: at(start),
+            endDate: at(end), isAllDay: false, timeZoneIdentifier: pair.viewer.identifier,
+            title: name, location: nil, notes: nil, urlString: nil, calendarColorHex: "#476DCE",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil, cloudKitRecordName: nil
+        )
+    }
+
+    var body: some View {
+        let first = azores ? 540 : (transition ? (autumn ? 90 : 30) : (fractional ? 1080 : 930))
+        let study = narrow ? "International visual communication seminar" : "Study"
+        let studio = narrow ? "Independent creative writing workshop" : "Studio"
+        GeometryReader { geometry in
+            DayAlignedTimelineView(
+                dayStart: day, myTitle: "Alex", myEvents: [event(study, first, first + 15)],
+                jointEvents: [], focusedJointEventID: nil, partnerTitle: "Sam",
+                partnerEvents: [event(studio, first, first + 60), event("Talk", first + 60, first + 90)],
+                isNightExpanded: .constant(false), availableWidth: geometry.size.width,
+                onSelect: { _ in }, onSelectJoint: { _ in },
+                commentedAnchorKeys: [], persistedMirrorIDByKey: [:], zones: pair,
+                referenceNow: at(azores ? 560 : (transition ? 35 : first + 15))
+            )
+        }
+        .frame(width: narrow ? 320 : nil)
+    }
+}
+#endif
