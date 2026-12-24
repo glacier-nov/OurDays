@@ -894,6 +894,16 @@ final class ZonedDayScaleTests: XCTestCase {
         }
     }
 
+    func testNarrowCardsKeepMinutesAndOnlyShareMatchingDayPeriods() {
+        let range = DayTimelineScale.compactRange
+        XCTAssertEqual(range("3:30\u{202F}PM", "3:45\u{202F}PM", 0), "3:30–3:45\u{202F}PM")
+        XCTAssertEqual(range("上午9:15", "上午10:15", 0), "上午9:15–10:15")
+        XCTAssertEqual(range("11:55 AM", "12:10 PM", 0), "11:55 AM–12:10 PM")
+        XCTAssertEqual(range("20:45", "21:15", 0), "20:45–21:15")
+        XCTAssertEqual(range("11:45 PM", "1:15 AM", 1), "11:45 PM–1:15 AM +1")
+        XCTAssertEqual(range("01:15", "02:30", 2), "01:15–02:30 +2")
+    }
+
     func testBlockStylesUseVisibleMinutesAtEachBoundary() throws {
         let page = try scale()
         for (minutes, style) in [(15, DayTimelineBlockStyle.singleLine), (29, .singleLine),

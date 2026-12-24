@@ -60,13 +60,38 @@ struct DayTimelineScale {
     }
 
     /// Compare original endpoints, including a partner midnight on another page.
-    func range(start: Date, end: Date, partner: Bool, strings: ShareCalStrings) -> String {
+    func range(start: Date, end: Date, partner: Bool, strings: ShareCalStrings, compact: Bool = false) -> String {
         let zone = partner ? zones.partner : zones.viewer
         var local = Calendar(identifier: .gregorian)
         local.timeZone = zone
         let days = local.dateComponents([.day], from: local.startOfDay(for: start), to: local.startOfDay(for: end)).day ?? 0
-        let prefix = partner && zones.viewer.identifier != zones.partner.identifier && days > 0 ? strings.timelineDayLabel(days) + " " : ""
-        return "\(Self.clock(start, in: zone)) - \(prefix)\(Self.clock(end, in: zone))"
+        let first = Self.clock(start, in: zone)
+        let last = Self.clock(end, in: zone)
+        let offset = partner && zones.viewer.identifier != zones.partner.identifier ? max(0, days) : 0
+        if compact { return Self.compactRange(first, last, days: offset) }
+        let prefix = offset > 0 ? strings.timelineDayLabel(offset) + " " : ""
+        return "\(first) - \(prefix)\(last)"
+    }
+
+    /// Keep the clock strings in the system time format. Share an identical day
+    /// period only when both endpoints are on the same day, in the same period.
+    static func compactRange(_ first: String, _ last: String, days: Int) -> String {
+        if days > 0 { return "\(first)–\(last) +\(days)" }
+        if let i = first.lastIndex(where: { $0.isNumber }),
+           let j = last.lastIndex(where: { $0.isNumber }) {
+            let suffix = first[first.index(after: i)...]
+            if suffix.contains(where: { $0.isLetter }), suffix == last[last.index(after: j)...] {
+                return "\(first[...i])–\(last)"
+            }
+        }
+        if let i = first.firstIndex(where: { $0.isNumber }),
+           let j = last.firstIndex(where: { $0.isNumber }) {
+            let prefix = first[..<i]
+            if prefix.contains(where: { $0.isLetter }), prefix == last[..<j] {
+                return "\(first)–\(last[j...])"
+            }
+        }
+        return "\(first)–\(last)"
     }
 
     func partnerDate(_ instant: Date, weekday: Bool, strings: ShareCalStrings) -> String {

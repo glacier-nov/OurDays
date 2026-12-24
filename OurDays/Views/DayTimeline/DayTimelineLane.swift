@@ -36,6 +36,8 @@ struct DayTimelineLane: View {
             Color.clear
 
             ForEach(events) { event in
+                let isNarrowed = narrowedEventIDs.contains(event.id)
+                let cardWidth = blockWidth(isNarrowed: isNarrowed)
                 let time = event.isAllDay ? nil : scale?.range(
                     start: event.startDate, end: event.endDate,
                     partner: identity == .partner, strings: settings.strings
@@ -43,7 +45,8 @@ struct DayTimelineLane: View {
                 let frame = frame(for: event)
                 let eventHeight = DayTimelineLayoutPolicy.blockHeight(frameHeight: frame.height, availableHeight: dayHeight)
                 let eventY = min(frame.y, max(0, dayHeight - eventHeight))
-                let isNarrowed = narrowedEventIDs.contains(event.id)
+                let style = DayTimelineLayoutPolicy.blockStyle(height: eventHeight)
+                let compactClock = time != nil && cardWidth < (style == .singleLine ? 164 : 128)
 
                 Button {
                     onSelect(event)
@@ -51,17 +54,21 @@ struct DayTimelineLane: View {
                     DayTimelineEventBlock(
                         event: event,
                         identity: identity,
-                        style: DayTimelineLayoutPolicy.blockStyle(height: eventHeight),
+                        style: style,
                         hasComments: EventCommentIndicatorPolicy.hasComments(
                             mirror: event,
                             commentedKeys: commentedAnchorKeys,
                             persistedIDByMirrorKey: persistedMirrorIDByKey
                         ),
-                        localTime: time
+                        localTime: compactClock ? scale?.range(
+                            start: event.startDate, end: event.endDate,
+                            partner: identity == .partner, strings: settings.strings, compact: true
+                        ) : time,
+                        compactClock: compactClock
                     )
                 }
                 .buttonStyle(.plain)
-                .frame(width: blockWidth(isNarrowed: isNarrowed), height: eventHeight, alignment: .top)
+                .frame(width: cardWidth, height: eventHeight, alignment: .top)
                 .offset(x: blockX(isNarrowed: isNarrowed), y: eventY)
                 .accessibilityLabel("\(event.title), \(time ?? EventTimeRangeTextPolicy.text(for: event, strings: settings.strings))")
             }
@@ -112,6 +119,7 @@ struct DayTimelineEventBlock: View {
     var style: DayTimelineBlockStyle = .regular
     var hasComments: Bool = false
     var localTime: String? = nil
+    var compactClock = false
 
     var body: some View {
         content
@@ -138,16 +146,16 @@ struct DayTimelineEventBlock: View {
 
     /// Title, then the time range on the same line; the title gives way first.
     private var singleLineContent: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: compactClock ? 2 : 6) {
             Text(event.title)
-                .font(.caption.weight(.bold))
+                .font(compactClock ? .system(size: 10, weight: .bold) : .caption.weight(.bold))
                 .foregroundStyle(OurDaysTheme.ink)
                 .lineLimit(1)
             timeLine
                 .fixedSize(horizontal: localTime == nil, vertical: true)
                 .layoutPriority(localTime == nil ? 0 : 1)
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, compactClock ? 4 : 8)
         .padding(.vertical, 1)
     }
 
@@ -161,7 +169,7 @@ struct DayTimelineEventBlock: View {
                 .lineLimit(1)
             timeLine
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, compactClock ? 4 : 8)
         .padding(.vertical, 1)
     }
 
@@ -175,15 +183,17 @@ struct DayTimelineEventBlock: View {
 
             timeLine
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, compactClock ? 4 : 8)
         .padding(.vertical, 6)
     }
 
     private var timeLine: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: compactClock ? 2 : 4) {
             calendarDot
             Text(localTime ?? timeText)
-                .font(.caption2.weight(.medium))
+                .font(compactClock && style == .singleLine
+                    ? .system(size: 9, weight: .medium).width(.condensed)
+                    : .caption2.weight(.medium))
                 .foregroundStyle(identity.onTint)
                 .lineLimit(1)
                 .minimumScaleFactor(localTime == nil ? 0.8 : 0.65)
