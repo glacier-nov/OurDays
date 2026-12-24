@@ -138,27 +138,54 @@ final class OurDaysUITests: XCTestCase {
         let tab = app.tabBars.buttons.element(boundBy: 3)
         guard tab.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Settings tab") }
         tab.tap()
-        let link = app.buttons["settings-dual-zones"].firstMatch
-        guard link.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Settings link") }
-        if !link.isHittable { app.swipeUp() }
-        link.tap()
-        let toggle = app.switches["dual-zones-enabled"].firstMatch
-        guard toggle.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Toggle") }
+        // A SwiftUI List may expose a NavigationLink as a cell, a button
+        // or a text child. Keep the real tap, independent of the AX role.
+        let all = app.descendants(matching: .any)
+        let timeout = Self.transitionTimeout
+        func row(_ id: String, _ title: String) -> XCUIElement {
+            all.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", id, title)).firstMatch
+        }
+        func tap(_ element: XCUIElement, _ label: String) -> Bool {
+            guard element.waitForExistence(timeout: timeout) else {
+                print(app.debugDescription.prefix(6000))
+                XCTFail("Missing \(label)")
+                return false
+            }
+            if !element.isHittable { app.swipeUp() }
+            element.tap()
+            return true
+        }
+        guard tap(row("settings-dual-zones", "Dual time zones"), "settings link") else { return }
+        let toggle = app.switches.firstMatch
+        guard toggle.waitForExistence(timeout: timeout) else { return XCTFail("Toggle") }
+        let pick = row("dual-zones-picker", "Time zone")
+        XCTAssertFalse(pick.exists)
         XCTAssertEqual(toggle.value as? String, "0")
-        let point = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
-        point.tap()
-        let pick = app.buttons["dual-zones-picker"].firstMatch
-        guard pick.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Zone choice") }
+        func flip() {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        flip()
+        guard pick.waitForExistence(timeout: timeout) else {
+            print(app.debugDescription.prefix(6000))
+            return XCTFail("Zone choice")
+        }
+        XCTAssertEqual(app.textFields.count, 1)
         captureBaseline("before-zone")
         pick.tap()
-        let zone = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "dual-zone-")).firstMatch
-        guard zone.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Zone list") }
-        zone.tap()
-        let partner = app.textFields["dual-city-partner"].firstMatch
-        guard partner.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("Partner city") }
+        let region = all.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ OR label CONTAINS %@", "dual-zone-", "Africa/"
+        )).firstMatch
+        guard tap(region, "region") else { return }
+        let partner = app.textFields.element(boundBy: 1)
+        guard partner.waitForExistence(timeout: timeout) else {
+            print(app.debugDescription.prefix(6000))
+            return XCTFail("Partner city")
+        }
+        XCTAssertEqual(toggle.value as? String, "1")
         captureBaseline("after-zone")
-        point.tap()
-        XCTAssertTrue(partner.waitForNonExistence(timeout: Self.transitionTimeout))
+        flip()
+        XCTAssertTrue(partner.waitForNonExistence(timeout: timeout))
+        XCTAssertTrue(app.textFields.firstMatch.waitForNonExistence(timeout: timeout))
         XCTAssertEqual(toggle.value as? String, "0")
     }
 

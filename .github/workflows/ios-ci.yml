@@ -153,6 +153,7 @@ jobs:
           import json, pathlib, shutil, sys
           root = pathlib.Path(sys.argv[1])
           expected = {"phase0-calendar", "phase0-after-swipe", "phase0-settings", "phase0-synthetic-day", "phase0-overnight", "phase0-spring", "phase0-autumn", "phase0-midnight", "phase0-fractional", "phase0-before-zone", "phase0-after-zone", "phase0-widgets", "phase0-today", "phase0-live1", "phase0-live2", "phase0-live3"}
+          duplicates = set()
           for case in json.loads((root / "manifest.json").read_text()):
               for entry in case["attachments"]:
                   name = entry["suggestedHumanReadableName"]
@@ -163,9 +164,12 @@ jobs:
                               raise ValueError(name)
                           dest = pathlib.Path("evidence") / (label + ".png")
                           if dest.exists():
-                              raise SystemExit(f"Duplicate screenshot: {label}. Inspect retries.")
+                              duplicates.add(label)
+                              continue
                           shutil.copyfile(src, dest)
           missing = expected - {p.stem for p in pathlib.Path("evidence").glob("*.png")}
+          if duplicates:
+              raise SystemExit(f"Duplicate screenshots: {duplicates}, missing: {missing}. Inspect retries.")
           if missing:
               raise SystemExit(f"Missing screenshots: {missing}")
           PY
