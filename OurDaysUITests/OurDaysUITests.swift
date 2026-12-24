@@ -289,6 +289,7 @@ final class WidgetLabUITests: XCTestCase {
 
     private func capture(_ name: String, tree: Bool = false) {
         let image = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+        print("WidgetLab capture \(name) \(Date().timeIntervalSince1970)")
         image.name = "lab-" + name + ".png"
         image.lifetime = .keepAlways
         add(image)
@@ -298,7 +299,6 @@ final class WidgetLabUITests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
-        print("WidgetLab capture \(name) \(Date().timeIntervalSince1970)")
     }
 
     private func leaveCalendar() throws {
@@ -409,51 +409,67 @@ final class WidgetLabUITests: XCTestCase {
         }
         capture("choice", tree: true)
         result.tap()
-        let button = spring.buttons["Add Widget"]
-        _ = button.waitForExistence(timeout: 15)
+        // An icon glyph is represented by leading whitespace on iOS 18.5.
+        let add = spring.buttons.matching(
+            NSPredicate(format: "label ENDSWITH %@", "Add Widget")
+        ).firstMatch
+        _ = add.waitForExistence(timeout: 15)
         capture("preview", tree: true)
-        let addButtons = spring.buttons.matching(NSPredicate(format: "label == %@", "Add Widget"))
-        let add = addButtons.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? named("Add Widget")
         try probe(add, "add")
+        let origin = Date()
+        _ = add.waitForNonExistence(timeout: 8)
         let done = spring.buttons["Done"]
         if done.waitForExistence(timeout: 5), done.isHittable { done.tap() }
         capture("installed", tree: true)
-        // Widget labels can be combined or hidden by SpringBoard. Preserve a
-        // second pair of frames even when the accessibility check is inconclusive.
+        // Some SpringBoard versions expose only the widget name. Never treat
+        // that as evidence for either event. Keep timed images for human review.
         func visible(_ title: String, excluding old: String? = nil) -> XCUIElement? {
             spring.descendants(matching: .any).matching(
-                NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", title, title)
+                NSPredicate(format: "label CONTAINS[c] %@", title)
             ).allElementsBoundByIndex.first { e in
                 let box = e.frame
-                let text = e.label + " " + (e.value as? String ?? "")
                 return box.height > 0 && screen.contains(CGPoint(x: box.midX, y: box.midY)) &&
-                    (old.map { !text.contains($0) } ?? true)
+                    (old.map { !e.label.contains($0) } ?? true)
             }
         }
-        let firstLimit = Date().addingTimeInterval(21)
+        let firstLimit = origin.addingTimeInterval(23)
         var studio = visible("Studio")
         while studio == nil && Date() < firstLimit {
             Thread.sleep(forTimeInterval: 1)
             studio = visible("Studio")
         }
         capture(studio == nil ? "no-first-entry" : "studio", tree: true)
-        let deadline = Date().addingTimeInterval(studio == nil ? 68 : 115)
+        let deadline = origin.addingTimeInterval(101)
         var second: XCUIElement?
+        var samples = [(44.0, "before"), (58.0, "near"), (65.0, "after"), (80.0, "later")]
         repeat {
-            Thread.sleep(forTimeInterval: 2)
+            Thread.sleep(forTimeInterval: 1.5)
+            if let sample = samples.first, Date().timeIntervalSince(origin) >= sample.0 {
+                capture(sample.1)
+                samples.removeFirst()
+            }
             if visible("Studio") == nil { second = visible("Gallery", excluding: "Studio") }
         } while second == nil && Date() < deadline
         capture(second == nil ? "no-transition" : "gallery-entry", tree: true)
         if let item = second, item.isHittable {
             item.tap()
         } else {
-            // Only tap the named widget if the system exposes its bounds.
-            let widgets = spring.descendants(matching: .any).matching(predicate)
-            guard let tile = widgets.allElementsBoundByIndex.first(where: {
+            // A widget-sized icon can be tapped even when its content is opaque.
+            let widgets = spring.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS[c] %@ OR identifier CONTAINS[c] %@", "OurDays", "ourdays.lab")
+            )
+            let tile = widgets.allElementsBoundByIndex.first {
                 $0.frame.width > 130 && $0.frame.height > 130 &&
-                    $0.frame.height < 260 && screen.contains($0.frame) && $0.isHittable
-            }) else { throw XCTSkip("No identifiable tappable widget bounds") }
-            tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                    $0.frame.height < 260 && screen.contains($0.frame)
+            }
+            if let tile {
+                tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            } else {
+                // Clean simulator only. A new small tile is inserted top left.
+                // A miss cannot pass the accepted URL and destination assertions.
+                capture("slot", tree: true)
+                spring.coordinate(withNormalizedOffset: CGVector(dx: 0.26, dy: 0.18)).tap()
+            }
         }
         verifyReturn("widget-tap")
         if studio == nil || second == nil {
