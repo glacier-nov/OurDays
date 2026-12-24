@@ -214,9 +214,9 @@ struct ZonedDayGrid: View {
                             .frame(width: laneWidth * 2 + laneSpacing, height: 1)
                             .offset(x: laneX, y: y)
                     }
-                    tick(mark, partner: false, y: y, now: now)
+                    tick(mark, partner: false, now: now)
                     if scale.hasRightRail {
-                        tick(mark, partner: true, y: y, now: now)
+                        tick(mark, partner: true, now: now)
                     }
                 }
                 ForEach(scale.midnights, id: \.self) { instant in
@@ -236,7 +236,7 @@ struct ZonedDayGrid: View {
                                 caption(scale.partnerDate(hint, weekday: false, strings: strings))
                             }
                             .foregroundStyle(OurDaysIdentity.partner.onTint)
-                            .offset(x: rightX, y: max(0, scale.y(hint) - 7) + 14)
+                            .offset(x: rightX, y: scale.clockTop(at: hint) + 14)
                         }
                     }
                 }
@@ -262,10 +262,10 @@ struct ZonedDayGrid: View {
     }
 
     @ViewBuilder
-    private func tick(_ mark: ZonedDayTimeline.Reading, partner: Bool, y: CGFloat, now: CGFloat?) -> some View {
+    private func tick(_ mark: ZonedDayTimeline.Reading, partner: Bool, now: CGFloat?) -> some View {
         let x = partner ? rightX : 0
         let change = partner ? mark.partner.change : mark.viewer.change
-        let top = max(0, y - 7)
+        let top = scale.clockTop(at: mark.instant)
         let nearChip = now.map { abs(top + 7 - min(scale.height - 9, max(9, $0))) < 16 } ?? false
         let nearDate = partner && scale.midnights.contains(mark.instant)
         if !nearChip && !nearDate {
@@ -275,9 +275,7 @@ struct ZonedDayGrid: View {
         }
         if let change {
             let label = change == .forward ? strings.timelineJump : strings.timelineRollback
-            let labelTop = top + (nearDate ? 40 : 14)
-            let chip = now ?? -100
-            let labelY = abs(chip - labelTop - 6) < 16 ? chip + 10 : labelTop
+            let labelY = scale.changeLabelTop(at: mark.instant, nowY: now)
             caption(label, partner: partner)
                 .foregroundStyle(OurDaysTheme.secondaryInk)
                 .offset(x: x, y: labelY)

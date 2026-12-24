@@ -85,6 +85,21 @@ struct DayTimelineScale {
         return ordinal(zones.partner) - ordinal(zones.viewer)
     }
 
+    /// Use the same clock and caption bounds for layout and drawing on both rails.
+    func clockTop(at instant: Date) -> CGFloat { max(0, y(instant) - 7) }
+
+    private func chipBounds(_ nowY: CGFloat) -> Range<CGFloat> {
+        let top = min(height - 18, max(0, nowY - 9))
+        return top..<(top + 18)
+    }
+
+    func changeLabelTop(at instant: Date, nowY: CGFloat?) -> CGFloat {
+        let start = clockTop(at: instant) + 14
+        guard let nowY else { return start }
+        let chip = chipBounds(nowY)
+        return chip.overlaps(start..<(start + 13)) ? chip.upperBound : start
+    }
+
     struct MidnightLabel {
         let clockY: CGFloat
         let dateY: CGFloat
@@ -99,9 +114,10 @@ struct DayTimelineScale {
             let top = max(0, y(mark.instant) - 7)
             return top..<(top + 14)
         }
-        if let nowY {
-            let top = min(height - 18, max(0, nowY - 9))
-            occupied.append(top..<(top + 18))
+        if let nowY { occupied.append(chipBounds(nowY)) }
+        for mark in marks where mark.partner.change != nil {
+            let top = changeLabelTop(at: mark.instant, nowY: nowY)
+            occupied.append(top..<(top + 13))
         }
 
         // A free position is either the preferred one or flush against a
@@ -127,9 +143,12 @@ struct DayTimelineScale {
     func dateHint(in visible: CGRect, now: Date) -> Date? {
         guard hasRightRail else { return nil }
         let chip = indicator(at: now)?.y
+        let labels = midnights.map { midnightLabel(at: $0, nowY: chip) }
         for mark in marks {
             let top = y(mark.instant)
-            guard top >= visible.minY, top + 38 <= visible.maxY else { continue }
+            let start = clockTop(at: mark.instant) + 14
+            let cue = start..<(start + 26)
+            guard top >= visible.minY, cue.upperBound <= visible.maxY else { continue }
             guard partnerDayDifference(mark.instant) != 0 else { return nil }
             guard mark.partner.change == nil,
                   !midnights.contains(where: { boundary in
@@ -137,6 +156,17 @@ struct DayTimelineScale {
                       return abs(mid - top) <= 38 || (mid >= visible.minY && mid <= top)
                   }),
                   chip.map({ abs($0 - (top + 14)) > 25 }) ?? true else { continue }
+            // A displaced date can remain readable after its dashed line has
+            // scrolled off screen. Do not repeat it or cover the remaining weekday.
+            for (boundary, label) in zip(midnights, labels) {
+                if boundary <= mark.instant && label.dateY >= visible.minY &&
+                    label.dateY + 13 <= visible.maxY { return nil }
+            }
+            guard !labels.contains(where: { label in
+                cue.overlaps(label.clockY..<(label.clockY + 14)) ||
+                cue.overlaps(label.dateY..<(label.dateY + 13)) ||
+                cue.overlaps(label.weekdayY..<(label.weekdayY + 13))
+            }) else { continue }
             return mark.instant
         }
         return nil

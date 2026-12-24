@@ -834,6 +834,40 @@ final class ZonedDayScaleTests: XCTestCase {
         XCTAssertEqual(reverse.partnerDayDifference(early), -1)
     }
 
+    func testScrolledMidnightCaptionsDoNotRepeatTheDate() throws {
+        let page = try scale()
+        let midnight = try XCTUnwrap(page.midnights.first)
+        let now = midnight.addingTimeInterval(20 * 60)
+        let viewport = CGRect(x: 0, y: 961, width: 366, height: 479)
+        XCTAssertEqual(page.y(midnight), 960)
+        XCTAssertNil(page.dateHint(in: viewport, now: now))
+        let later = viewport.offsetBy(dx: 0, dy: 100)
+        let cue = try XCTUnwrap(page.dateHint(in: later, now: now))
+        XCTAssertEqual(page.partnerDayDifference(cue), 1)
+        XCTAssertNil(page.dateHint(in: viewport, now: now))
+    }
+
+    func testAzoresDateChangeAndJumpShareTheRailWithoutOverlapping() throws {
+        let page = try scale("2026-03-29T01:20:00Z", viewer: "Asia/Shanghai", partner: "Atlantic/Azores")
+        let edge = try XCTUnwrap(page.midnights.first)
+        let mark = try XCTUnwrap(page.marks.first { $0.instant == edge })
+        XCTAssertEqual(mark.partner.change, .forward)
+        XCTAssertEqual(page.y(edge), 540)
+        for minute in -60...60 {
+            let chip = page.y(edge) + CGFloat(minute)
+            let label = page.midnightLabel(at: edge, nowY: chip)
+            let jump = page.changeLabelTop(at: edge, nowY: chip)
+            let slots = [label.clockY..<(label.clockY + 14), label.dateY..<(label.dateY + 13),
+                         label.weekdayY..<(label.weekdayY + 13), jump..<(jump + 13)]
+            for (index, slot) in slots.enumerated() {
+                XCTAssertFalse(slot.overlaps((chip - 9)..<(chip + 9)))
+                XCTAssertFalse(slots.prefix(index).contains { $0.overlaps(slot) })
+                XCTAssertGreaterThanOrEqual(slot.lowerBound, 0)
+                XCTAssertLessThanOrEqual(slot.upperBound, page.height)
+            }
+        }
+    }
+
     func testContinuousCardAndPagedCardKeepTheirRealEndpoints() throws {
         let london = try scale()
         let start = try instant("2026-01-13T15:00:00Z")
