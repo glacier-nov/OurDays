@@ -82,7 +82,8 @@ struct PartnerAgendaCard: View {
             HStack(spacing: 3) {
                 name(header)
                 Spacer(minLength: 0)
-                digits(clock)
+                // Let the clock scale before squeezing out a short name in AM/PM locales.
+                digits(clock).frame(maxWidth: 70, alignment: .trailing)
             }
             HStack(spacing: 4) {
                 Text(header.city ?? text("Local", "本地时间"))
