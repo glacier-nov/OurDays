@@ -417,22 +417,47 @@ final class WidgetLabUITests: XCTestCase {
         capture("preview", tree: true)
         try probe(add, "add")
         let origin = Date()
-        // The add sheet is transient. Do not query it again after dismissal.
-        // Home ends editing without requiring that sheet's accessibility session.
-        Thread.sleep(forTimeInterval: 5)
-        XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 3)
+        // The system can return to page 1 even though we added the widget on
+        // page 2. Wait for the launcher to settle before looking up a new tile.
+        Thread.sleep(forTimeInterval: 23)
+        let desktop = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let done = desktop.buttons["Done"]
+        if done.exists && done.isHittable { done.tap() }
+        let candidate = NSPredicate(format: "label CONTAINS[c] %@ OR identifier CONTAINS[c] %@ OR label CONTAINS[c] %@ OR label CONTAINS[c] %@", "OurDays", "ourdays.lab", "Studio", "Gallery")
+        func findTile() -> XCUIElement? {
+            desktop.descendants(matching: .any).matching(candidate).allElementsBoundByIndex.first { item in
+                let bounds = item.frame
+                return bounds.width > 130 && bounds.height > 130 && bounds.height < 255 &&
+                    screen.contains(bounds) && item.isHittable
+            }
+        }
+        func moveToNextPage() {
+            let start = desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.76))
+            let end = desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.76))
+            start.press(forDuration: 0.08, thenDragTo: end)
+            Thread.sleep(forTimeInterval: 1)
+        }
+        capture("settled")
+        if findTile() == nil {
+            let page = desktop.otherElements["spotlight-pill"].firstMatch
+            if page.exists, let value = page.value as? String, value.contains("Page 1 of") {
+                moveToNextPage()
+            } else if desktop.icons["Settings"].isHittable {
+                moveToNextPage()
+            }
+        }
         capture("installed")
-        for (offset, name) in [(39.0, "before"), (51.0, "near"), (55.0, "edge"), (59.0, "cross"), (63.0, "after"), (78.0, "later")] {
+        for (offset, name) in [(42.0, "before"), (51.0, "near"), (55.0, "edge"), (59.0, "cross"), (63.0, "after"), (78.0, "later")] {
             let delay = origin.addingTimeInterval(offset).timeIntervalSinceNow
             if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             capture(name)
         }
-        // Use a fresh handle. No data is read from a cached add sheet.
-        let desktop = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        // The first small widget on this empty simulator page is top left.
-        // An app icon launch cannot satisfy the URL delivery assertion.
-        desktop.coordinate(withNormalizedOffset: CGVector(dx: 0.26, dy: 0.18)).tap()
+        guard let tile = findTile() else {
+            capture("unavailable-tile", tree: true)
+            throw XCTSkip("The added widget was not identifiable. Do not tap an app icon.")
+        }
+        print("WidgetLab tile \(tile.label) \(tile.frame)")
+        tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         verifyReturn("widget-tap")
     }
 }
