@@ -155,7 +155,17 @@ final class OurDaysUITests: XCTestCase {
             element.tap()
             return true
         }
-        guard tap(row("settings-dual-zones", "Dual time zones"), "settings link") else { return }
+        // The unpaired settings guide fills more than one screen. List
+        // does not create the navigation row until the user scrolls to it.
+        let link = row("settings-dual-zones", "Dual time zones")
+        guard tab.wait(for: \.isSelected, toEqual: true, timeout: timeout) else {
+            return XCTFail("Settings did not open")
+        }
+        for _ in 0..<5 {
+            if link.exists && link.isHittable { break }
+            app.swipeUp()
+        }
+        guard tap(link, "settings link") else { return }
         let toggle = app.switches.firstMatch
         guard toggle.waitForExistence(timeout: timeout) else { return XCTFail("Toggle") }
         let pick = row("dual-zones-picker", "Time zone")
