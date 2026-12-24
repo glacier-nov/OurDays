@@ -19,7 +19,7 @@ enum WidgetAgendaPolicy {
         let items: [Item]
     }
 
-    enum Unavailable: Equatable {
+    enum Unavailable: String, Codable {
         case unpaired, restricted, waiting, expired, missingCoverage
     }
 

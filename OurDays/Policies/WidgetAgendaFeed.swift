@@ -5,7 +5,7 @@ import Foundation
 final class WidgetAgendaFeed {
     typealias Agenda = WidgetAgendaPolicy
 
-    enum Access {
+    enum Access: String, Codable {
         case unpaired, restricted, busyOnly, titles
 
         var blocked: Agenda.Unavailable? {
@@ -110,6 +110,14 @@ final class WidgetAgendaFeed {
         }
     }
 
+    /// The host exports the already filtered value, never its original input.
+    func publishedRecord() -> Record? {
+        lock.withLock {
+            guard let published else { return nil }
+            return try? JSONDecoder().decode(Record.self, from: published.data)
+        }
+    }
+
     /// Explicit allowlist. Store bounds separately so corrupt ranges can be
     /// rejected before constructing a Swift Range. Keep the actual event ends.
     struct Record: Codable {
@@ -141,8 +149,14 @@ final class WidgetAgendaFeed {
 
         static func read(_ data: Data, ticket: Ticket, access: Access, at now: Date) -> Agenda.Input {
             if let reason = access.blocked { return .unavailable(reason) }
-            guard let record = try? JSONDecoder().decode(Self.self, from: data),
-                  record.version == 1, record.ticket == ticket,
+            guard let record = try? JSONDecoder().decode(Self.self, from: data) else { return .unavailable(.waiting) }
+            return record.input(ticket: ticket, access: access, at: now)
+        }
+
+        func input(ticket: Ticket, access: Access, at now: Date) -> Agenda.Input {
+            if let reason = access.blocked { return .unavailable(reason) }
+            let record = self
+            guard record.version == 1, record.ticket == ticket,
                   record.from >= .distantPast, record.until <= .distantFuture,
                   record.verifiedAt >= .distantPast, record.validUntil <= .distantFuture,
                   record.verifiedAt <= now, record.verifiedAt < record.validUntil
