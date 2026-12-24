@@ -27,7 +27,13 @@ jobs:
           git rev-parse HEAD > evidence/commit.txt
           xcodebuild -version > evidence/platform.txt
           python3 Scripts/prepare-widget-lab.py
-      - name: Start the clean simulator while the project builds
+      - name: Build app, embedded extension and tests
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project OurDaysWidgetLab.xcodeproj -scheme OurDays \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/DD" \
+            ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO
+      - name: Start the clean simulator after the build
         run: |
           set -euo pipefail
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
@@ -37,12 +43,6 @@ jobs:
           udid=$(xcrun simctl create "OurDays Lab" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro "$runtime")
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
-      - name: Build app, embedded extension and tests
-        run: |
-          set -euo pipefail
-          xcodebuild build-for-testing -project OurDaysWidgetLab.xcodeproj -scheme OurDays \
-            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/DD" \
-            ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO
       - name: Install on a new iPhone simulator and inspect the embedded bundle
         run: |
           set -euo pipefail
