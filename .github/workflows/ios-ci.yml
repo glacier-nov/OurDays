@@ -20,8 +20,8 @@ jobs:
       - name: Verify the candidate and generate the simulator project
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "c78843f24754738649d558d54e90d2b9069c84f6"
-          git switch --detach "c78843f24754738649d558d54e90d2b9069c84f6"
+          test "$(git rev-parse HEAD^2)" = "e95a401bda4957983f2bc39bd71433121d16b81e"
+          git switch --detach "e95a401bda4957983f2bc39bd71433121d16b81e"
           xcodebuild -version
           python3 Scripts/prepare-widget-lab.py
           plutil -lint OurDaysWidgetLab.xcodeproj/project.pbxproj
