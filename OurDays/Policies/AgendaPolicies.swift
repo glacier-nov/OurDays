@@ -113,6 +113,17 @@ enum JointSchedulePolicy {
 /// Only timed blocks on the day timeline continue onto the next page.
 /// Week rows and all-day items keep their existing start-date selection.
 enum CalendarPagePolicy {
+    static func includesPartner(visibilityRawValue: String, mode: CalendarMode) -> Bool {
+        guard mode == .day else { return true }
+        // The model's compatibility fallback treats an unknown value as full details.
+        switch EventVisibility(rawValue: visibilityRawValue) {
+        case .busyOnly, .titleAndLocation, .fullDetails:
+            return true
+        case .hidden, nil:
+            return false
+        }
+    }
+
     static func includesSharedEvent(
         start: Date, end: Date, isAllDay: Bool, in interval: DateInterval, mode: CalendarMode
     ) -> Bool {
