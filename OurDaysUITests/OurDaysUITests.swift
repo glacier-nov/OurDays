@@ -342,7 +342,7 @@ final class CardProbeTests: XCTestCase {
         XCTAssertTrue(found, "23:00 should move the end to minute 1440 of this day")
         print("CardProbe binding minutes-1380-1440 observed=\(found)")
 
-        // Optional gesture on the original compact end-time picker. Keep the binding
+        // Exercise the original compact end-time picker. Keep the binding
         // result and the initial screenshot even when iOS exposes different controls.
         let end = app.datePickers.element(boundBy: 2)
         let midnight = app.buttons["00:00"].firstMatch
@@ -351,7 +351,7 @@ final class CardProbeTests: XCTestCase {
         } else if end.exists && end.isHittable {
             end.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
         } else {
-            print("CardProbe picker unavailable")
+            XCTFail("CardProbe picker unavailable")
             return
         }
         capture("picker")
@@ -360,7 +360,7 @@ final class CardProbeTests: XCTestCase {
         guard minute.waitForExistence(timeout: 3), app.pickerWheels.count == 2,
               hour.isHittable, minute.isHittable, hour.frame.height > 90,
               minute.frame.height > 90 else {
-            print("CardProbe wheel gesture unavailable")
+            XCTFail("CardProbe wheel gesture unavailable")
             return
         }
         print("CardProbe before gesture \(String(describing: hour.value)) \(String(describing: minute.value))")
@@ -368,19 +368,30 @@ final class CardProbeTests: XCTestCase {
         hour.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .withOffset(CGVector(dx: 0, dy: -36)).tap()
         guard minute.exists, minute.isHittable else { return }
-        if let value = minute.value as? String, Int(value) == 0 {
-            minute.adjust(toPickerWheelValue: "15")
+        // Wheel values include localized units, e.g. "00 minutes". Move by
+        // the observed row spacing on this fixed simulator and verify progress.
+        func currentMinute() -> Int? {
+            guard let label = minute.value as? String else { return nil }
+            return Int(label.prefix(while: { $0.isNumber }))
         }
+        for _ in 0..<20 {
+            guard let n = currentMinute(), n != 15 else { break }
+            minute.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .withOffset(CGVector(dx: 0, dy: n < 15 ? 36 : -36)).tap()
+        }
+        let currentMinuteAtDismissal = currentMinute()
         capture("changed")
         print("CardProbe after gesture \(String(describing: hour.value)) \(String(describing: minute.value))")
         // Tap the dimmed area near the sheet's top edge, away from any action.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
         capture("closed")
+        XCTAssertEqual(currentMinuteAtDismissal, 15)
         let range = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'minutes-'")).firstMatch
         if range.exists {
             print("CardProbe after dismiss \(range.identifier)")
+            XCTAssertTrue(["minutes-1380-2835", "minutes-1380-1395"].contains(range.identifier))
         } else {
-            print("CardProbe final range unavailable")
+            XCTFail("CardProbe final range unavailable")
         }
     }
 }

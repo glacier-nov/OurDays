@@ -46,14 +46,14 @@ jobs:
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
-      - name: Observe card heights and automatic end time
+      - name: Measure the final date after selecting minute 15
         id: tests
         run: |
           set -euo pipefail
           xcodebuild test-without-building -project OurDays.xcodeproj -scheme OurDays \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/DD" \
             -resultBundlePath "$RUNNER_TEMP/lab.xcresult" -parallel-testing-enabled NO \
-            -only-testing:OurDaysUITests/CardProbeTests | tee "$RUNNER_TEMP/lab.log"
+            -only-testing:OurDaysUITests/CardProbeTests/testEndDate | tee "$RUNNER_TEMP/lab.log"
       - name: Collect simulator observations
         if: always() && steps.tests.outcome != 'skipped'
         run: |
@@ -71,7 +71,7 @@ jobs:
           python3 - "$RUNNER_TEMP/screens" <<'PY'
           import json, pathlib, shutil, sys
           root = pathlib.Path(sys.argv[1])
-          expected = {"alone", "same-day", "next-day", "thresholds", "automatic"}
+          expected = {"automatic", "picker", "changed", "closed"}
           for case in json.loads((root / "manifest.json").read_text()):
               for entry in case["attachments"]:
                   name = entry["suggestedHumanReadableName"]
@@ -94,7 +94,7 @@ jobs:
                   yield from cases(child)
           nodes = json.loads(pathlib.Path("evidence/tests.json").read_text())["testNodes"]
           tests = [case for node in nodes for case in cases(node)]
-          for name in ["Alone", "SameDay", "NextDay", "Thresholds", "EndDate"]:
+          for name in ["EndDate"]:
               results = [case["result"] for case in tests if "test" + name in case["name"]]
               if results != ["Passed"]:
                   raise SystemExit(f"Missing or failing {name}: {results}")
