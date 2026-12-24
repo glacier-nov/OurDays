@@ -20,7 +20,7 @@ enum WidgetLab {
             .appendingPathComponent("SyntheticWidgetLab", isDirectory: true))
     }
 
-    enum Scenario: String, CaseIterable, Sendable {
+    enum Scenario: String, Sendable {
         case start, busy, hide, unpair, replace, cancel
     }
 
