@@ -790,6 +790,31 @@ final class ZonedDayScaleTests: XCTestCase {
         return try XCTUnwrap(DayTimelineScale(dayStart: instant(date), zones: zones, hourHeight: 60))
     }
 
+    func testChangingOnlyTheCityKeepsTheNightBandAndEmptyPage() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let day = try instant("2026-01-13T00:00:00Z")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        for city in ["London", "Edinburgh"] {
+            let zones = CalendarDisplayZones(viewer: zone, partner: zone, viewerCity: "London", partnerCity: city)
+            XCTAssertEqual(zones.showsCities, city != "London")
+            XCTAssertTrue(zones.usesOriginalDay(on: day, device: zone))
+            for starts in [[], [day.addingTimeInterval(10 * 3600)]] {
+                let startHour = DayTimelineCollapsePolicy.visibleStartHour(
+                    eventStartDates: starts, dayStart: day, now: day.addingTimeInterval(-1),
+                    isExpanded: false, calendar: calendar
+                )
+                XCTAssertEqual(startHour, 8)
+            }
+            for transition in ["2026-03-29T12:00:00Z", "2026-10-25T12:00:00Z"] {
+                XCTAssertFalse(zones.usesOriginalDay(on: try instant(transition), device: zone))
+            }
+        }
+        let winter = try scale(partner: "Atlantic/Reykjavik")
+        XCTAssertFalse(winter.hasRightRail)
+        XCTAssertFalse(winter.zones.usesOriginalDay(on: day, device: zone))
+    }
+
     func testMergedScaleAndCitiesAreIndependent() throws {
         let same = try scale(partner: "Europe/London")
         XCTAssertFalse(same.hasRightRail)

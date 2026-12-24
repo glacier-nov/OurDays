@@ -68,14 +68,8 @@ struct DayAlignedTimelineView: View {
         return CalendarDisplayZones(viewer: viewer, partner: viewer, viewerCity: "", partnerCity: "")
     }
 
-    // With the same zone, same city and a normal device day retain the
-    // original collapsed night band. Clock-change days still need real geometry.
     private var usesOriginalScale: Bool {
-        guard let zones = displayZones else { return true }
-        guard zones.viewer.identifier == TimeZone.current.identifier, !zones.showsCities,
-              let day = ZonedDayTimeline(containing: dayStart, viewer: zones.viewer, partner: zones.partner)
-        else { return false }
-        return day.duration == 24 * 3600
+        displayZones?.usesOriginalDay(on: dayStart) ?? true
     }
 
     var visibleStartHour: Int { usesOriginalScale ? startHour(isExpanded: isNightExpanded) : 0 }

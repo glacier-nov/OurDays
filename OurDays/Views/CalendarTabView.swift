@@ -280,7 +280,9 @@ struct CalendarTabView: View {
                     }
                     .padding(.horizontal)
                     .frame(maxHeight: .infinity, alignment: .center)
-                } else if currentTodayID == nil && zones?.showsCities != true && visibleLocalDisplayMirrors.isEmpty && visiblePartnerMirrors.isEmpty && visibleJointEvents.isEmpty {
+                } else if currentTodayID == nil && visibleLocalDisplayMirrors.isEmpty &&
+                            visiblePartnerMirrors.isEmpty && visibleJointEvents.isEmpty &&
+                            (zones?.usesOriginalDay(on: selectedDayStart) ?? true) {
                     ScrollView {
                         ShareCalEmptyState()
                             .padding(.horizontal)
