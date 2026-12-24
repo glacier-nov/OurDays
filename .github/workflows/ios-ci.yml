@@ -15,7 +15,7 @@ concurrency:
 jobs:
   lab:
     if: github.repository == 'glacier-nov/OurDays'
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 38
     steps:
       - uses: actions/checkout@v6
@@ -26,17 +26,20 @@ jobs:
           mkdir evidence
           git rev-parse HEAD > evidence/commit.txt
           xcodebuild -version > evidence/platform.txt
+          uname -m >> evidence/platform.txt
+          test "$(uname -m)" = arm64
           python3 Scripts/prepare-widget-lab.py
       - name: Build app, embedded extension and tests
         run: |
           set -euo pipefail
           xcodebuild build-for-testing -project OurDaysWidgetLab.xcodeproj -scheme OurDays \
             -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/DD" \
-            ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
       - name: Start the clean simulator after the build
         run: |
           set -euo pipefail
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          test "$sdk" = 18.5
           runtime=$(xcrun simctl list runtimes | awk -F ' - ' -v v="iOS $sdk " 'index($0,v)==1 && !/unavailable/ {id=$NF} END {print id}')
           test -n "$runtime"
           echo "iPhone 16 Pro $runtime" >> evidence/platform.txt
