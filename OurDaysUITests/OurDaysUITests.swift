@@ -278,3 +278,125 @@ final class OurDaysUITests: XCTestCase {
         }
     }
 }
+
+// Only the generated, unsigned lab project has this URL and the fixture widget.
+// The Home Screen probe may skip when SpringBoard does not expose a control.
+// A successful direct URL open is not a substitute for a real widget tap.
+#if targetEnvironment(simulator)
+final class WidgetLabUITests: XCTestCase {
+    private let spring = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private let app = XCUIApplication()
+
+    private func capture(_ name: String, tree: Bool = false) {
+        let image = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+        image.name = "lab-" + name + ".png"
+        image.lifetime = .keepAlways
+        add(image)
+        if tree {
+            let attachment = XCTAttachment(string: spring.debugDescription)
+            attachment.name = "lab-" + name + ".txt"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        print("WidgetLab capture \(name) \(Date().timeIntervalSince1970)")
+    }
+
+    private func leaveCalendar() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["--sharecal-reset-user-defaults", "-ShareCalSeedProfileName", "Alex",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        XCTAssertTrue(app.buttons["compact-mode-day-button"].waitForExistence(timeout: 30))
+        app.swipeLeft()
+        XCTAssertTrue(app.buttons["compact-today-button"].waitForExistence(timeout: 15))
+        let week = app.buttons["compact-mode-week-button"]
+        week.tap()
+        XCTAssertTrue(week.wait(for: \.isSelected, toEqual: true, timeout: 15))
+        let settings = app.tabBars.buttons.element(boundBy: 3)
+        settings.tap()
+        XCTAssertTrue(settings.wait(for: \.isSelected, toEqual: true, timeout: 15))
+    }
+
+    private func verifyReturn(_ name: String) {
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+        XCTAssertTrue(app.tabBars.buttons.element(boundBy: 0).wait(for: \.isSelected, toEqual: true, timeout: 30))
+        let day = app.buttons["compact-mode-day-button"]
+        XCTAssertTrue(day.waitForExistence(timeout: 15))
+        XCTAssertTrue(day.wait(for: \.isSelected, toEqual: true, timeout: 15))
+        XCTAssertTrue(app.buttons["compact-today-button"].waitForNonExistence(timeout: 15))
+        capture(name)
+    }
+
+    func testDirectURL() throws {
+        try leaveCalendar()
+        app.open(URL(string: "ourdays-lab://calendar/invalid")!)
+        XCTAssertTrue(app.tabBars.buttons.element(boundBy: 3).wait(for: \.isSelected, toEqual: true, timeout: 15))
+        capture("invalid-url")
+        app.open(URL(string: "ourdays-lab://calendar/today")!)
+        verifyReturn("direct-url")
+    }
+
+    private func named(_ title: String) -> XCUIElement {
+        spring.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+    }
+
+    private func probe(_ element: XCUIElement, _ name: String, wait: TimeInterval = 8) throws {
+        guard element.waitForExistence(timeout: wait), element.isHittable else {
+            capture("unavailable-" + name, tree: true)
+            throw XCTSkip("SpringBoard did not expose " + name)
+        }
+        element.tap()
+    }
+
+    func testHomeWidget() throws {
+        try leaveCalendar()
+        XCUIDevice.shared.press(.home)
+        _ = spring.icons.firstMatch.waitForExistence(timeout: 15)
+        capture("home", tree: true)
+        // A clean simulator has plenty of blank space immediately above the dock.
+        spring.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.82)).press(forDuration: 1.7)
+        let edit = named("Edit")
+        if !edit.waitForExistence(timeout: 5) {
+            let settings = spring.icons["Settings"]
+            if settings.isHittable {
+                settings.press(forDuration: 1.0)
+                try probe(named("Edit Home Screen"), "edit-menu")
+            }
+        }
+        try probe(edit, "edit")
+        try probe(named("Add Widget"), "gallery")
+        capture("gallery", tree: true)
+        let search = spring.searchFields.firstMatch
+        if search.waitForExistence(timeout: 5) {
+            search.tap()
+            search.typeText("OurDays")
+        }
+        let predicate = NSPredicate(format: "label CONTAINS[c] %@", "OurDays")
+        let cell = spring.cells.matching(predicate).firstMatch
+        let result = cell.waitForExistence(timeout: 3) ? cell : spring.staticTexts.matching(predicate).firstMatch
+        try probe(result, "search-result")
+        capture("preview", tree: true)
+        try probe(named("Add Widget"), "add")
+        try probe(named("Done"), "done")
+        capture("installed", tree: true)
+        let studio = spring.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] %@", "Studio")
+        ).firstMatch
+        guard studio.waitForExistence(timeout: 25) else {
+            capture("no-first-entry", tree: true)
+            throw XCTSkip("Unable to identify the first timeline entry on the Home Screen")
+        }
+        capture("studio", tree: true)
+        let gallery = spring.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS[c] %@ AND NOT (label CONTAINS[c] %@)", "Gallery", "Studio")
+        ).firstMatch
+        guard studio.waitForNonExistence(timeout: 120), gallery.waitForExistence(timeout: 10) else {
+            capture("no-transition", tree: true)
+            return XCTFail("No second entry within the observation window")
+        }
+        capture("gallery-entry", tree: true)
+        try probe(gallery, "tap")
+        verifyReturn("widget-tap")
+    }
+}
+#endif
