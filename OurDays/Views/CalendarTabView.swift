@@ -24,10 +24,50 @@ struct CalendarTabView: View {
     let todayID: UUID?
     @State private var todayTarget: CalendarTodayNavigation.Target?
     let onOpenSettings: (SettingsFocusTarget) -> Void
-    @Query(sort: \EventMirror.startDate) private var mirrors: [EventMirror]
-    @Query(sort: \EventInvitation.startDate) private var invitations: [EventInvitation]
+    @Query(sort: \EventMirror.startDate) private var storedMirrors: [EventMirror]
+    private var mirrors: [EventMirror] {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["CITY_SCENE"] != nil { return [] }
+        if Self.overnight { return [sample("Studio", "other", -30, 45)] }
+        #endif
+        return storedMirrors
+    }
+    @Query(sort: \EventInvitation.startDate) private var storedInvitations: [EventInvitation]
+    private var invitations: [EventInvitation] {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["CITY_SCENE"] != nil { return [] }
+        if Self.overnight {
+            return [EventInvitation(
+                id: "joint", creatorMemberID: settings.currentMemberID, inviteeMemberID: "other",
+                title: "Coffee", startDate: Self.fixtureDay.addingTimeInterval(-3600),
+                endDate: Self.fixtureDay.addingTimeInterval(1800), location: nil, notes: nil,
+                statusRawValue: InvitationStatus.accepted.rawValue
+            )]
+        }
+        #endif
+        return storedInvitations
+    }
     @Query(sort: \EventComment.createdAt) private var comments: [EventComment]
+    #if DEBUG && targetEnvironment(simulator)
+    private static let overnight = ProcessInfo.processInfo.arguments.contains("-Phase94Overnight")
+    private static let fixtureDay = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1578916800))
+    @State private var selectedDate = CalendarTabView.overnight ? CalendarTabView.fixtureDay : Date()
+
+    private func sample(_ name: String, _ owner: String, _ start: Int, _ end: Int) -> EventMirror {
+        let begin = Self.fixtureDay.addingTimeInterval(Double(start * 60))
+        return EventMirror(
+            id: name, ownerMemberID: owner, mirrorKey: name, sourceCalendarID: "sample",
+            sourceCalendarTitle: "Sample", occurrenceStartDate: begin, startDate: begin,
+            endDate: Self.fixtureDay.addingTimeInterval(Double(end * 60)), isAllDay: false,
+            timeZoneIdentifier: TimeZone.current.identifier, title: name, location: nil,
+            notes: nil, urlString: nil, calendarColorHex: "#476DCE",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil, cloudKitRecordName: nil
+        )
+    }
+    #else
     @State private var selectedDate = Date()
+    #endif
     @State private var mode: CalendarMode = .day
     @State private var selectedEvent: EventMirror?
     @State private var selectedJointEvent: JointScheduleEvent?
@@ -205,7 +245,10 @@ struct CalendarTabView: View {
     }
 
     var setupGuidanceStep: CalendarSetupGuidanceStep? {
-        CalendarSetupGuidancePolicy.step(
+        #if DEBUG && targetEnvironment(simulator)
+        if Self.overnight { return nil }
+        #endif
+        return CalendarSetupGuidancePolicy.step(
             hasCompletedInitialProfilePrompt: settings.hasCompletedInitialProfilePrompt,
             currentDisplayName: settings.currentDisplayName,
             authorizationState: authorizationState,
@@ -235,7 +278,15 @@ struct CalendarTabView: View {
 
     var body: some View {
         let strings = settings.strings
-        let zones = mode == .day ? settings.calendarDisplayZones(viewer: systemTimeZone) : nil
+        let zones: CalendarDisplayZones? = {
+            #if DEBUG && targetEnvironment(simulator)
+            if let city = ProcessInfo.processInfo.environment["CITY_SCENE"] {
+                guard city.hasPrefix("city-") else { return nil }
+                return CalendarDisplayZones(viewer: .current, partner: .current, viewerCity: "甲城", partnerCity: "乙城")
+            }
+            #endif
+            return mode == .day ? settings.calendarDisplayZones(viewer: systemTimeZone) : nil
+        }()
 
         VStack(spacing: 10) {
             CompactCalendarTopBar(
@@ -285,6 +336,8 @@ struct CalendarTabView: View {
                             (zones?.usesOriginalDay(on: selectedDayStart) ?? true) {
                     ScrollView {
                         ShareCalEmptyState()
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("probe-empty")
                             .padding(.horizontal)
                             .containerRelativeFrame(.vertical)
                     }
@@ -435,6 +488,19 @@ struct CalendarTabView: View {
     }
 
     private func refreshLocalDisplayMirrors() {
+        #if DEBUG && targetEnvironment(simulator)
+        if let city = ProcessInfo.processInfo.environment["CITY_SCENE"] {
+            localDisplayMirrors = city.hasSuffix("-empty") ? [] : [sample("Study", settings.currentMemberID, 495, 555)]
+            return
+        }
+        if Self.overnight {
+            localDisplayMirrors = [
+                sample("Coffee", settings.currentMemberID, -60, 30),
+                sample("Study", settings.currentMemberID, 60, 75)
+            ]
+            return
+        }
+        #endif
         let sourceEvents = services.calendarAccess.authorizedEvents(
             from: weekInterval.start,
             to: weekInterval.end
