@@ -52,27 +52,19 @@ private struct AgendaWidget: Widget {
 
 // A separate simulator-only control widget leaves the whole agenda tappable.
 // It stands in for the host. Neither the provider nor the card writes files.
-extension WidgetLab.Scenario: AppEnum {
-    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Test scenario"
-    static let caseDisplayRepresentations: [WidgetLab.Scenario: DisplayRepresentation] = [
-        .start: "Start", .busy: "Busy only", .hide: "Hide", .unpair: "Unpair",
-        .replace: "Switch", .cancel: "Cancel"
-    ]
-}
-
 struct WidgetLabAction: AppIntent {
-    static var title: LocalizedStringResource { "Change synthetic agenda" }
-    @Parameter(title: "Scenario") var scenario: WidgetLab.Scenario
+    static var title: LocalizedStringResource = "Change synthetic agenda"
+    @Parameter(title: "Scenario") var scenarioID: String
 
     init() {}
-    init(_ value: WidgetLab.Scenario) { scenario = value }
+    init(_ value: WidgetLab.Scenario) { scenarioID = value.rawValue }
 
     @MainActor
     func perform() async throws -> some IntentResult {
         let logger = Logger(subsystem: "org.ourdays.lab", category: "WidgetLab")
         defer { WidgetCenter.shared.reloadTimelines(ofKind: WidgetLab.kind) }
         let now = Date()
-        let action = scenario
+        guard let action = WidgetLab.Scenario(rawValue: scenarioID) else { return .result() }
         try WidgetLab.apply(action, to: WidgetLab.store, at: now)
         logger.notice("Synthetic action \(action.rawValue, privacy: .public) at \(now.timeIntervalSince1970, privacy: .public)")
         return .result()
