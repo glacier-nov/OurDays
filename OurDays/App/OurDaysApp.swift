@@ -340,6 +340,9 @@ private struct SyntheticAgendaRun: View {
 }
 
 private struct SyntheticTimeline: View {
+    private let early = ProcessInfo.processInfo.arguments.contains("-Phase9Early")
+    private let requestID = UUID()
+
     // No EventKit queries, writes to the model context or network requests.
     private let day = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1578916800))
 
@@ -368,9 +371,11 @@ private struct SyntheticTimeline: View {
                 )],
                 focusedJointEventID: nil, partnerTitle: "Sam",
                 partnerEvents: [event("Studio", start: 600, end: 645)],
-                isNightExpanded: .constant(true), availableWidth: geometry.size.width,
+                isNightExpanded: .constant(!early), availableWidth: geometry.size.width,
                 onSelect: { _ in }, onSelectJoint: { _ in },
-                commentedAnchorKeys: [], persistedMirrorIDByKey: [:]
+                commentedAnchorKeys: [], persistedMirrorIDByKey: [:],
+                referenceNow: early ? day.addingTimeInterval(62 * 60) : nil,
+                todayID: early ? requestID : nil
             )
         }
     }

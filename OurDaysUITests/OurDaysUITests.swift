@@ -199,6 +199,16 @@ final class OurDaysUITests: XCTestCase {
         XCTAssertEqual(toggle.value as? String, "0")
     }
 
+    func testFoldedHourReference() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-Phase9TimelineFixture", "-Phase9Early", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launch()
+        let hour = app.staticTexts["02:00"].firstMatch
+        guard hour.waitForExistence(timeout: Self.transitionTimeout) else { return XCTFail("First full hour") }
+        XCTAssertTrue(app.frame.intersects(hour.frame))
+        captureBaseline("early")
+    }
+
     func testSyntheticDayReference() {
         let app = XCUIApplication()
         app.launchArguments = ["-Phase9TimelineFixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
