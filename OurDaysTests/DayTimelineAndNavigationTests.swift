@@ -882,6 +882,12 @@ final class ZonedDayScaleTests: XCTestCase {
             let chip = page.y(edge) + CGFloat(minute)
             let label = page.midnightLabel(at: edge, nowY: chip)
             let jump = page.changeLabelTop(at: edge, nowY: chip)
+            if minute == 20 {
+                // Opening scroll puts the top ten minutes before this boundary.
+                XCTAssertGreaterThanOrEqual(label.dateY, jump + 13)
+                XCTAssertEqual(label.weekdayY, label.dateY + 13)
+                XCTAssertLessThanOrEqual(label.weekdayY + 13, page.y(edge) + 120)
+            }
             let slots = [label.clockY..<(label.clockY + 14), label.dateY..<(label.dateY + 13),
                          label.weekdayY..<(label.weekdayY + 13), jump..<(jump + 13)]
             for (index, slot) in slots.enumerated() {

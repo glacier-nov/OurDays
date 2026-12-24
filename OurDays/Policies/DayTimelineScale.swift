@@ -167,6 +167,13 @@ struct DayTimelineScale {
         }
 
         let clock = reserve(14, near: mid - 7)
+        // A skipped midnight can open just below the top of the viewport.
+        // Keep the date together on the new day's side of the jump when possible.
+        if marks.contains(where: { $0.instant == instant && $0.partner.change != nil }) {
+            let afterJump = max(clock + 14, changeLabelTop(at: instant, nowY: nowY) + 13)
+            let date = reserve(26, near: afterJump)
+            return MidnightLabel(clockY: clock, dateY: date, weekdayY: date + 13)
+        }
         let first = reserve(13, near: clock + 14)
         let second = reserve(13, near: first + 13)
         return MidnightLabel(clockY: clock, dateY: min(first, second), weekdayY: max(first, second))
