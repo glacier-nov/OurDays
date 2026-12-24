@@ -61,17 +61,24 @@ jobs:
         id: tests
         run: |
           set -euo pipefail
+          python3 Scripts/widget-lab-sampling.py observe &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          status=0
           xcodebuild test-without-building -project OurDaysWidgetLab.xcodeproj -scheme OurDays \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/DD" \
             -resultBundlePath "$RUNNER_TEMP/lab.xcresult" -parallel-testing-enabled NO \
             -only-testing:OurDaysTests/WidgetLabTests -only-testing:OurDaysUITests/WidgetLabUITests \
-            | tee "$RUNNER_TEMP/lab.log"
+            | tee "$RUNNER_TEMP/lab.log" || status=$?
+          if [ "$status" -ne 0 ]; then sleep 85; fi
+          exit "$status"
       - name: Collect lab-specific log markers
         if: always() && steps.tests.outcome != 'skipped'
         run: |
           grep 'WidgetLab capture' "$RUNNER_TEMP/lab.log" > evidence/observations.txt || true
           xcrun simctl spawn "$UDID" log show --last 30m --style compact --info \
             --predicate 'subsystem == "org.ourdays.lab" AND category == "WidgetLab"' > evidence/markers.txt
+          python3 Scripts/widget-lab-sampling.py collect
       - name: Export attachments and separate skips from passes
         if: always() && steps.tests.outcome != 'skipped'
         run: |

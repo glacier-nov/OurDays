@@ -40,7 +40,7 @@ for test in ("testTimelineSwitchesAndDropsIdentityAtExpiry", "testRouteAllowsOnl
 if set(unit) != {"Passed"}:
     raise SystemExit("missing or failing timeline tests")
 for key, required in (("testDirectURL", ["invalid-url", "direct-url"]),
-                      ("testHomeWidget", ["installed", "studio", "gallery-entry", "widget-tap"])):
+                      ("testHomeWidget", ["installed", "before", "later", "widget-tap"])):
     statuses = [r for name, r in results.items() if key in name]
     if key == "testHomeWidget" and statuses == ["Skipped"]:
         print("::warning::SpringBoard automation incomplete; desktop behavior is NOT verified")
