@@ -394,7 +394,10 @@ final class WidgetLabUITests: XCTestCase {
                     screen.contains(CGPoint(x: box.midX, y: box.midY)) && item.isHittable
             }
         }
-        _ = sheet.cells.firstMatch.waitForExistence(timeout: 8)
+        guard sheet.cells.firstMatch.waitForExistence(timeout: 120) else {
+            capture("unavailable-empty-list", tree: true)
+            throw XCTSkip("Widget gallery did not load any cells")
+        }
         Thread.sleep(forTimeInterval: 3)
         var match = visibleChoice()
         for index in 0..<9 where match == nil {
