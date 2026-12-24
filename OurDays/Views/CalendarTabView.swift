@@ -23,42 +23,41 @@ struct CalendarTabView: View {
     @Query(sort: \EventMirror.startDate) private var storedMirrors: [EventMirror]
     private var mirrors: [EventMirror] {
         #if DEBUG && targetEnvironment(simulator)
-        if Self.overnight { return [sample("Studio", "other", -30, 45)] }
+        if Self.measuringCards { return [] }
         #endif
         return storedMirrors
     }
     @Query(sort: \EventInvitation.startDate) private var storedInvitations: [EventInvitation]
     private var invitations: [EventInvitation] {
         #if DEBUG && targetEnvironment(simulator)
-        if Self.overnight {
-            return [EventInvitation(
-                id: "joint", creatorMemberID: settings.currentMemberID, inviteeMemberID: "other",
-                title: "Coffee", startDate: Self.fixtureDay.addingTimeInterval(-3600),
-                endDate: Self.fixtureDay.addingTimeInterval(1800), location: nil, notes: nil,
-                statusRawValue: InvitationStatus.accepted.rawValue
-            )]
+        if Self.measuringCards {
+            func item(_ name: String, _ hour: Int, _ minutes: Int) -> EventInvitation {
+                let start = Self.fixtureDay.addingTimeInterval(Double(hour * 3600))
+                return EventInvitation(
+                    id: name, creatorMemberID: settings.currentMemberID, inviteeMemberID: "other",
+                    title: name, startDate: start, endDate: start.addingTimeInterval(Double(minutes * 60)),
+                    location: nil, notes: nil, statusRawValue: InvitationStatus.accepted.rawValue
+                )
+            }
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-DurationMatrix") {
+                return [15, 30, 43, 44, 50, 60].enumerated().map { offset, duration in
+                    item("Length " + String(duration), 11 + offset, duration)
+                }
+            }
+            let first = item("Reading", 22, 50)
+            if args.contains("-OnlyFirst") { return [first] }
+            let duration = args.contains("-NextDay") ? 1455 : 15
+            return [first, item("Call", 23, duration)]
         }
         #endif
         return storedInvitations
     }
     @Query(sort: \EventComment.createdAt) private var comments: [EventComment]
     #if DEBUG && targetEnvironment(simulator)
-    private static let overnight = ProcessInfo.processInfo.arguments.contains("-Phase94Overnight")
+    private static let measuringCards = ProcessInfo.processInfo.arguments.contains("-MeasureCards")
     private static let fixtureDay = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: 1578916800))
-    @State private var selectedDate = CalendarTabView.overnight ? CalendarTabView.fixtureDay : Date()
-
-    private func sample(_ name: String, _ owner: String, _ start: Int, _ end: Int) -> EventMirror {
-        let begin = Self.fixtureDay.addingTimeInterval(Double(start * 60))
-        return EventMirror(
-            id: name, ownerMemberID: owner, mirrorKey: name, sourceCalendarID: "sample",
-            sourceCalendarTitle: "Sample", occurrenceStartDate: begin, startDate: begin,
-            endDate: Self.fixtureDay.addingTimeInterval(Double(end * 60)), isAllDay: false,
-            timeZoneIdentifier: TimeZone.current.identifier, title: name, location: nil,
-            notes: nil, urlString: nil, calendarColorHex: "#476DCE",
-            visibilityRawValue: EventVisibility.fullDetails.rawValue,
-            deletedAt: nil, cloudKitRecordName: nil
-        )
-    }
+    @State private var selectedDate = CalendarTabView.measuringCards ? CalendarTabView.fixtureDay : Date()
     #else
     @State private var selectedDate = Date()
     #endif
@@ -227,7 +226,7 @@ struct CalendarTabView: View {
 
     var setupGuidanceStep: CalendarSetupGuidanceStep? {
         #if DEBUG && targetEnvironment(simulator)
-        if Self.overnight { return nil }
+        if Self.measuringCards { return nil }
         #endif
         return CalendarSetupGuidancePolicy.step(
             hasCompletedInitialProfilePrompt: settings.hasCompletedInitialProfilePrompt,
@@ -431,11 +430,8 @@ struct CalendarTabView: View {
 
     private func refreshLocalDisplayMirrors() {
         #if DEBUG && targetEnvironment(simulator)
-        if Self.overnight {
-            localDisplayMirrors = [
-                sample("Coffee", settings.currentMemberID, -60, 30),
-                sample("Study", settings.currentMemberID, 60, 75)
-            ]
+        if Self.measuringCards {
+            localDisplayMirrors = []
             return
         }
         #endif

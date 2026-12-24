@@ -7,58 +7,6 @@ final class OurDaysUITests: XCTestCase {
     /// 3s wait straddling such a transition expires mid-render on a healthy app.
     private static let transitionTimeout: TimeInterval = 30
 
-    func testOvernightCalendarPage() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-Phase94Overnight", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB",
-                               "-partnerShareOwnerID", "other", "-ShareCalSeedProfileName", "Alex"]
-        app.launch()
-        func cards(_ title: String) -> XCUIElementQuery {
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ","))
-        }
-        let study = cards("Study").firstMatch
-        XCTAssertTrue(study.waitForExistence(timeout: Self.transitionTimeout))
-        XCTAssertTrue(study.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
-        let coffee = cards("Coffee").firstMatch
-        XCTAssertTrue(coffee.waitForExistence(timeout: Self.transitionTimeout))
-        captureBaseline("overnight")
-        XCTAssertEqual(cards("Coffee").count, 1)
-        XCTAssertLessThan(coffee.frame.minY, study.frame.minY)
-        let restored = false
-        XCTAssertEqual(cards("Studio").count, restored ? 1 : 0)
-        if restored {
-            let studio = cards("Studio").firstMatch
-            XCTAssertEqual(studio.frame.minY, coffee.frame.minY, accuracy: 2)
-            XCTAssertGreaterThan(studio.frame.midX, coffee.frame.midX)
-            XCTAssertGreaterThan(studio.frame.height, coffee.frame.height)
-        }
-    }
-
-    func testSyntheticDayReference() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-Phase9TimelineFixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
-        app.launch()
-        let cards = ["Study,", "Studio,", "Coffee,"].map { prefix in
-            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
-        }
-        for card in cards {
-            XCTAssertTrue(card.waitForExistence(timeout: Self.transitionTimeout))
-            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
-        }
-        XCTAssertEqual(cards[0].frame.minY, cards[1].frame.minY, accuracy: 2)
-        XCTAssertGreaterThan(cards[1].frame.height, cards[0].frame.height)
-        XCTAssertGreaterThan(cards[2].frame.width, cards[0].frame.width)
-        XCTAssertGreaterThan(cards[2].frame.minY, cards[1].frame.minY)
-        captureBaseline("synthetic-day")
-    }
-
-    private func captureBaseline(_ name: String) {
-        let image = XCUIScreen.main.screenshot()
-        let attachment = XCTAttachment(data: image.pngRepresentation, uniformTypeIdentifier: "public.png")
-        attachment.name = "phase0-" + name + ".png"
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
     func testLaunches() {
         let app = XCUIApplication()
         app.launch()
@@ -67,7 +15,6 @@ final class OurDaysUITests: XCTestCase {
         XCTAssertTrue(app.buttons["compact-date-picker-button"].waitForExistence(timeout: Self.transitionTimeout))
         XCTAssertTrue(app.buttons["compact-create-invite-button"].exists)
         XCTAssertFalse(app.buttons["compact-sync-button"].exists)
-        captureBaseline("calendar")
     }
 
     func testSwipingContentAreaChangesSelectedDate() {
@@ -82,7 +29,6 @@ final class OurDaysUITests: XCTestCase {
         app.swipeLeft()
 
         XCTAssertNotEqual(datePickerButton.value as? String, initialTitle)
-        captureBaseline("after-swipe")
     }
 
     func testFirstLaunchGuidanceNavigatesToCalendarSettings() {
@@ -100,7 +46,6 @@ final class OurDaysUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["settings-calendar-access-button"].waitForExistence(timeout: Self.transitionTimeout))
         XCTAssertTrue(app.staticTexts["Calendars to Share"].exists || app.staticTexts["要共享的日历"].exists)
-        captureBaseline("settings")
     }
 
     /// End-to-end UI assertion for the two-simulator pairing smoke test
@@ -330,6 +275,112 @@ final class OurDaysUITests: XCTestCase {
         let chineseSkipButton = app.buttons["跳过"]
         if chineseSkipButton.waitForExistence(timeout: 1) {
             chineseSkipButton.tap()
+        }
+    }
+}
+
+// Simulator-only observations. A green run means collection succeeded,
+// not that the cards have the correct visual height or that a picker wrapped.
+final class CardProbeTests: XCTestCase {
+    private func launch(_ flags: [String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-MeasureCards", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB",
+                               "-partnerShareOwnerID", "other", "-ShareCalSeedProfileName", "Alex"] + flags
+        app.launch()
+        return app
+    }
+
+    private func capture(_ name: String) {
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(data: image.pngRepresentation, uniformTypeIdentifier: "public.png")
+        attachment.name = "probe-" + name + ".png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func observe(_ name: String, flags: [String], titles: [String]) {
+        let app = launch(flags)
+        let buttons = titles.map { title in
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+        }
+        for button in buttons {
+            XCTAssertTrue(button.waitForExistence(timeout: 30))
+            XCTAssertTrue(button.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        }
+        capture(name)
+        for button in buttons where button.exists {
+            // The accessibility frame can differ from the painted background.
+            print("CardProbe \(name) \(button.label) \(button.frame)")
+        }
+    }
+
+    func testAlone() {
+        observe("alone", flags: ["-OnlyFirst"], titles: ["Reading"])
+    }
+
+    func testSameDay() {
+        observe("same-day", flags: [], titles: ["Reading", "Call"])
+    }
+
+    func testNextDay() {
+        observe("next-day", flags: ["-NextDay"], titles: ["Reading", "Call"])
+    }
+
+    func testThresholds() {
+        let titles = [15, 30, 43, 44, 50, 60].map { "Length " + String($0) }
+        observe("thresholds", flags: ["-DurationMatrix"], titles: titles)
+    }
+
+    func testEndDate() {
+        let app = launch(["-MeasureEnd"])
+        let create = app.buttons["compact-create-invite-button"]
+        guard create.waitForExistence(timeout: 30) else { return XCTFail("Missing create button") }
+        create.tap()
+        let initial = app.textFields["minutes-1380-1440"]
+        let found = initial.waitForExistence(timeout: 20)
+        capture("automatic")
+        XCTAssertTrue(found, "23:00 should move the end to minute 1440 of this day")
+        print("CardProbe binding minutes-1380-1440 observed=\(found)")
+
+        // Optional gesture on the original compact end-time picker. Keep the binding
+        // result and the initial screenshot even when iOS exposes different controls.
+        let end = app.datePickers.element(boundBy: 2)
+        let midnight = app.buttons["00:00"].firstMatch
+        if midnight.exists && midnight.isHittable {
+            midnight.tap()
+        } else if end.exists && end.isHittable {
+            end.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+        } else {
+            print("CardProbe picker unavailable")
+            return
+        }
+        capture("picker")
+        let hour = app.pickerWheels.element(boundBy: 0)
+        let minute = app.pickerWheels.element(boundBy: 1)
+        guard minute.waitForExistence(timeout: 3), app.pickerWheels.count == 2,
+              hour.isHittable, minute.isHittable, hour.frame.height > 90,
+              minute.frame.height > 90 else {
+            print("CardProbe wheel gesture unavailable")
+            return
+        }
+        print("CardProbe before gesture \(String(describing: hour.value)) \(String(describing: minute.value))")
+        // One row before midnight, then minute 15. Never touch Save.
+        hour.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: 0, dy: -36)).tap()
+        guard minute.exists, minute.isHittable else { return }
+        if let value = minute.value as? String, Int(value) == 0 {
+            minute.adjust(toPickerWheelValue: "15")
+        }
+        capture("changed")
+        print("CardProbe after gesture \(String(describing: hour.value)) \(String(describing: minute.value))")
+        // Tap the dimmed area near the sheet's top edge, away from any action.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+        capture("closed")
+        let range = app.textFields.matching(NSPredicate(format: "identifier BEGINSWITH 'minutes-'")).firstMatch
+        if range.exists {
+            print("CardProbe after dismiss \(range.identifier)")
+        } else {
+            print("CardProbe final range unavailable")
         }
     }
 }

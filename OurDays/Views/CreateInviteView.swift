@@ -43,6 +43,9 @@ struct CreateInviteView: View {
             Form {
                 Section(strings.createInviteSection) {
                     TextField(strings.titleLabel, text: $title)
+                        #if DEBUG && targetEnvironment(simulator)
+                        .accessibilityIdentifier(probeRange)
+                        #endif
 
                     DatePicker(
                         strings.dateLabel,
@@ -148,6 +151,17 @@ struct CreateInviteView: View {
                 .background(OurDaysTheme.paper)
             }
             .onAppear(perform: loadCalendarChoices)
+            #if DEBUG && targetEnvironment(simulator)
+            .onAppear {
+                // Exercise the production binding directly. No event is saved or sent.
+                guard ProcessInfo.processInfo.arguments.contains("-MeasureEnd") else { return }
+                let midnight = Calendar.current.startOfDay(for: startDate)
+                startTimeBinding.wrappedValue = midnight.addingTimeInterval(23 * 3600)
+            }
+            .onChange(of: probeRange) { _, value in
+                if !value.isEmpty { NSLog("CardProbe range %@", value) }
+            }
+            #endif
             .overlay {
                 if isSending {
                     ProgressView()
@@ -171,6 +185,16 @@ struct CreateInviteView: View {
             }
         }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var probeRange: String {
+        guard ProcessInfo.processInfo.arguments.contains("-MeasureEnd") else { return "" }
+        let origin = Calendar.current.startOfDay(for: selectedDate)
+        let start = Int(startDate.timeIntervalSince(origin) / 60)
+        let end = Int(endDate.timeIntervalSince(origin) / 60)
+        return "minutes-\(start)-\(end)"
+    }
+    #endif
 
     private var isPaired: Bool {
         settings.partnerShareOwnerID != nil
