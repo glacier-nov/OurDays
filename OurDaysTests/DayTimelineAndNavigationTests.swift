@@ -421,6 +421,16 @@ final class CalendarPagePolicyTests: XCTestCase {
         )
     }
 
+    func testPartnerDayRequiresKnownVisibleSharingLevel() {
+        for level in [EventVisibility.busyOnly, .titleAndLocation, .fullDetails] {
+            XCTAssertTrue(CalendarPagePolicy.includesPartner(visibilityRawValue: level.rawValue, mode: .day))
+        }
+        for raw in [EventVisibility.hidden.rawValue, "", "unrecognized"] {
+            XCTAssertFalse(CalendarPagePolicy.includesPartner(visibilityRawValue: raw, mode: .day))
+            XCTAssertTrue(CalendarPagePolicy.includesPartner(visibilityRawValue: raw, mode: .week))
+        }
+    }
+
     func testTimedContinuationAndSpanningEventStayVisible() {
         XCTAssertTrue(includes(-3600, 1800))
         XCTAssertTrue(includes(-3600, 90_000))
