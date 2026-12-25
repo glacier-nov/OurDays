@@ -2550,3 +2550,122 @@ private final class CloudKitRequestAccessErrors: @unchecked Sendable {
     }
 }
 #endif
+
+/// A request-local pair of full, merged zone snapshots. Never persist these
+/// records in the widget store or reconstruct coverage from a change token.
+struct WidgetZoneBatch {
+    typealias Scope = WidgetAgendaHost.Scope
+    enum Failure: Error { case incompleteRead, ambiguousRecord }
+
+    struct Evidence {
+        let batchID: UUID
+        let scope: Scope
+        let revision: UInt64
+        let verifiedAt: Date
+        let validUntil: Date
+        let mirrorCoverage: Range<Date>
+        let invitationCoverage: Range<Date>
+        // Only aliases independently bound to this pairing and this read.
+        let confirmedLegacyInvitationIDs: Set<String>
+    }
+
+    let id = UUID()
+    let scope: Scope
+    let personal: ZoneChangeFeed.Read
+    let shared: ZoneChangeFeed.Read
+
+    init(scope: Scope, personal: ZoneChangeFeed.Read, shared: ZoneChangeFeed.Read) throws {
+        let name = CloudKitCoupleSpaceService.zoneName
+        guard scope.isValid,
+              personal.zoneID == CKRecordZone.ID(zoneName: name),
+              shared.zoneID == CKRecordZone.ID(zoneName: name, ownerName: scope.partner),
+              personal.quality.isComplete(account: scope.viewer, expected: .personal),
+              shared.quality.isComplete(account: scope.viewer, expected: .shared(owner: scope.partner)),
+              personal.records.allSatisfy({ $0.recordID.zoneID == personal.zoneID }),
+              shared.records.allSatisfy({ $0.recordID.zoneID == shared.zoneID })
+        else { throw Failure.incompleteRead }
+        self.scope = scope
+        self.personal = personal
+        self.shared = shared
+    }
+
+    private func mirrors(_ read: ZoneChangeFeed.Read) throws -> [EventMirror] {
+        try read.records.filter { $0.recordType == EventMirrorRecordMapper.recordType }
+            .map { try EventMirrorRecordMapper.eventMirror(from: $0) }
+    }
+
+    private func invitations(_ read: ZoneChangeFeed.Read) throws -> [EventInvitation] {
+        try read.records.filter {
+            $0.recordType == InvitationRecordMapper.recordType && !CalendarAccessRequestRecordMapper.isTransportRecord($0)
+        }.map { try InvitationRecordMapper.invitation(from: $0) }
+    }
+
+    func importSharedMirrors() throws -> [EventMirror] {
+        CloudKitSharedDatabaseImportPolicy.identifiedMirrors(
+            try mirrors(shared), sharedOwnerID: shared.zoneID.ownerName
+        )
+    }
+
+    func importInvitations() throws -> [EventInvitation] {
+        try invitations(personal) + invitations(shared)
+    }
+
+    // Decode again from the exact same records, never from mutable objects
+    // handed to the importer. Zone ownership alone cannot identify an ex.
+    func publication(
+        evidence: Evidence?, partnerName: String, localInvitations: [EventInvitation]
+    ) throws -> WidgetAgendaHost.Read {
+        guard let evidence else { return .noSource }
+        guard evidence.batchID == id, evidence.scope == scope else { return .incomplete }
+        var events: [EventMirror] = []
+        let ownInvites = try invitations(personal)
+        let invites = ownInvites + (try invitations(shared))
+        var aliases = evidence.confirmedLegacyInvitationIDs
+        for (read, creator) in [(personal, scope.viewer), (shared, scope.partner)] {
+            for record in read.records where record.recordType == EventMirrorRecordMapper.recordType {
+                typealias Key = EventMirrorRecordMapper.Key
+                guard record[Key.isAllDay] is NSNumber,
+                      record[Key.deletedAt] == nil || record[Key.deletedAt] is Date
+                else { throw Failure.ambiguousRecord }
+            }
+            let zoneEvents = try mirrors(read)
+            guard zoneEvents.allSatisfy({ $0.ownerMemberID == creator }) else { return .incomplete }
+            events += zoneEvents
+        }
+        guard WidgetInvitationReconciliation.agrees(cloud: invites, local: localInvitations) else {
+            return .incomplete
+        }
+        for (index, invite) in invites.enumerated() {
+            let fromViewer = index < ownInvites.count
+            let creator = fromViewer ? scope.viewer : scope.partner
+            let recipient = fromViewer ? scope.partner : scope.viewer
+            if invite.creatorMemberID == creator && invite.inviteeMemberID == recipient { continue }
+            guard aliases.remove(invite.id) != nil,
+                  [creator, MemberIDPolicy.unsyncedMemberID].contains(invite.creatorMemberID),
+                  [recipient, MemberIDPolicy.unknownPartnerID].contains(invite.inviteeMemberID)
+            else { return .incomplete }
+            invite.creatorMemberID = creator
+            invite.inviteeMemberID = recipient
+        }
+        guard aliases.isEmpty else { return .incomplete }
+        return .complete(.init(
+            scope: scope, revision: evidence.revision, verifiedAt: evidence.verifiedAt,
+            validUntil: evidence.validUntil, partnerName: partnerName,
+            personalRead: personal.quality, sharedRead: shared.quality,
+            mirrorCoverage: evidence.mirrorCoverage, invitationCoverage: evidence.invitationCoverage,
+            mirrors: events, invitations: invites
+        ))
+    }
+}
+
+extension CloudKitCoupleSpaceService {
+    func fetchWidgetZones(scope: WidgetAgendaHost.Scope?, sharedZoneIDs: [CKRecordZone.ID]) async throws -> WidgetZoneBatch? {
+        guard let scope else { return nil }
+        guard sharedZoneIDs.count == 1, let sharedID = sharedZoneIDs.first,
+              sharedID.zoneName == Self.zoneName, sharedID.ownerName == scope.partner
+        else { throw WidgetZoneBatch.Failure.incompleteRead }
+        async let own = zoneChanges.read(in: zoneID, database: privateDatabase)
+        async let partner = zoneChanges.read(in: sharedID, database: sharedDatabase)
+        return try await WidgetZoneBatch(scope: scope, personal: own, shared: partner)
+    }
+}

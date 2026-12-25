@@ -2365,3 +2365,192 @@ final class CloudKitShareAccessRequestPolicyTests: XCTestCase {
         XCTAssertEqual(CloudKitShareAccessRequestPolicy.logDescription([]), "count=0 requesters=[]")
     }
 }
+
+final class WidgetAgendaCloudTests: XCTestCase {
+    typealias Batch = WidgetZoneBatch
+    typealias Host = WidgetAgendaHost
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let own = CKRecordZone.ID(zoneName: "CoupleSpace")
+    let other = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_other")
+
+    private func pair() -> Host.Scope {
+        .init(viewer: "_me", partner: "_other", epoch: UUID(),
+              outgoingParticipants: ["_other"], incomingOwners: ["_other"], hasConflict: false,
+              calendars: ["work"], occurrenceWindows: [now.addingTimeInterval(-3600)..<now.addingTimeInterval(7200)],
+              busyOnly: false)
+    }
+
+    private func read(_ zone: CKRecordZone.ID, _ records: [CKRecord] = [], account: String = "_me",
+                      failures: Int = 0, end: Bool = true) -> ZoneChangeFeed.Read {
+        .init(zoneID: zone, records: records, quality: .init(
+            accountID: account, source: zone == own ? .personal : .shared(owner: zone.ownerName),
+            failedRecordCount: failures, reachedEnd: end
+        ))
+    }
+
+    private func proof(_ batch: Batch, revision: UInt64 = 1, aliases: Set<String> = []) -> Batch.Evidence {
+        let window = batch.scope.occurrenceWindows[0]
+        return .init(batchID: batch.id, scope: batch.scope, revision: revision, verifiedAt: now,
+                     validUntil: now.addingTimeInterval(900), mirrorCoverage: window,
+                     invitationCoverage: window, confirmedLegacyInvitationIDs: aliases)
+    }
+
+    private func event(deleted: Bool = false) -> CKRecord {
+        let value = EventMirror(
+            ownerMemberID: "_other", mirrorKey: "key", sourceCalendarID: "work", sourceCalendarTitle: "Work",
+            occurrenceStartDate: now, startDate: now, endDate: now.addingTimeInterval(600), isAllDay: false,
+            timeZoneIdentifier: "Europe/London", title: "Planning", location: nil, notes: nil, urlString: nil,
+            calendarColorHex: "#3A86FF", visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: deleted ? now : nil, cloudKitRecordName: "mirror"
+        )
+        return EventMirrorRecordMapper.record(from: value, zoneID: other)
+    }
+
+    private func invite(creator: String = "_me", recipient: String = "_other") -> CKRecord {
+        let value = EventInvitation(
+            id: "invite", creatorMemberID: creator, inviteeMemberID: recipient, title: "Call",
+            startDate: now, endDate: now.addingTimeInterval(600), location: nil, notes: nil,
+            statusRawValue: InvitationStatus.accepted.rawValue
+        )
+        return InvitationRecordMapper.record(from: value, zoneID: own)
+    }
+
+    func testRejectsPartialAndMisdirectedReadsEvenWhenEmpty() {
+        let scope = pair()
+        for invalid in [read(own, failures: 1), read(own, end: false), read(own, account: "_old")] {
+            XCTAssertThrowsError(try Batch(scope: scope, personal: invalid, shared: read(other)))
+        }
+        for invalid in [read(other, failures: 1), read(other, end: false), read(other, account: "_old"),
+                        read(.init(zoneName: "Other", ownerName: "_other")),
+                        read(.init(zoneName: "CoupleSpace", ownerName: "_old")), read(other, [invite()])] {
+            XCTAssertThrowsError(try Batch(scope: scope, personal: read(own), shared: invalid))
+        }
+    }
+
+    func testRequiresProofForThisSpecificPairOfReads() throws {
+        let scope = pair()
+        let first = try Batch(scope: scope, personal: read(own), shared: read(other))
+        let second = try Batch(scope: scope, personal: read(own), shared: read(other))
+        guard case .noSource = try first.publication(evidence: nil, partnerName: "Lake", localInvitations: []),
+              case .incomplete = try second.publication(evidence: proof(first), partnerName: "Lake", localInvitations: [])
+        else { return XCTFail("absent or mismatched evidence") }
+    }
+
+    func testLegacyIdentityNeedsIndependentBindingAndNeverChangesImporter() throws {
+        let legacy = invite(creator: "local-user", recipient: "partner")
+        let batch = try Batch(scope: pair(), personal: read(own, [legacy]), shared: read(other))
+        let local = try batch.importInvitations()
+        guard case .incomplete = try batch.publication(evidence: proof(batch), partnerName: "Lake", localInvitations: local),
+              case .complete(let result) = try batch.publication(
+                evidence: proof(batch, aliases: ["invite"]), partnerName: "Lake", localInvitations: local
+              ) else { return XCTFail("unexpected alias decision") }
+        XCTAssertEqual(result.invitations.first?.creatorMemberID, "_me")
+        XCTAssertEqual(result.invitations.first?.inviteeMemberID, "_other")
+        XCTAssertEqual(local.first?.inviteeMemberID, "partner")
+    }
+
+    func testNeverReassignsForeignOrReversedInvitations() throws {
+        for record in [invite(recipient: "_old"), invite(creator: "_other", recipient: "_me")] {
+            let batch = try Batch(scope: pair(), personal: read(own, [record]), shared: read(other))
+            guard case .incomplete = try batch.publication(
+                evidence: proof(batch, aliases: ["invite"]), partnerName: "Lake",
+                localInvitations: batch.importInvitations()
+            ) else { return XCTFail("invalid owner") }
+        }
+    }
+
+    func testSameReadExcludesTransportAndSeesLocalCancellation() throws {
+        let transport = CKRecord(recordType: "EventInvitation",
+                                 recordID: .init(recordName: "history-access-request:1", zoneID: other))
+        let batch = try Batch(scope: pair(), personal: read(own, [invite()]), shared: read(other, [event(), transport]))
+        XCTAssertEqual(try batch.importSharedMirrors().first?.title, "Planning")
+        let local = try batch.importInvitations()
+        XCTAssertEqual(local.count, 1)
+        local.first?.status = .canceled
+        guard case .incomplete = try batch.publication(
+            evidence: proof(batch), partnerName: "Lake", localInvitations: local
+        ) else { return XCTFail("local cancellation lost") }
+        XCTAssertEqual(try batch.importInvitations().first?.status, .accepted)
+    }
+
+    func testRejectsAmbiguousMirrorBeforePublishing() throws {
+        let record = event()
+        record[EventMirrorRecordMapper.Key.isAllDay] = nil
+        let batch = try Batch(scope: pair(), personal: read(own), shared: read(other, [record]))
+        XCTAssertThrowsError(try batch.publication(evidence: proof(batch), partnerName: "Lake", localInvitations: []))
+    }
+
+    @MainActor
+    private func withSync(_ body: (WidgetAgendaSync, SettingsStore, WidgetAgendaStore, Host.Scope) throws -> Void) throws {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.iCloudSharingEnabled = true
+        settings.currentMemberID = "_me"
+        settings.partnerShareOwnerID = "_other"
+        settings.outgoingShareParticipantIDs = ["_other"]
+        settings.partnerNoteName = "Lake"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = WidgetAgendaStore(directory: url)
+        let host = try Host(store: store, reload: {})
+        let scope = pair()
+        var revision: UInt64 = 0
+        let sync = WidgetAgendaSync(host: host, authority: { .paired(scope) }, verify: {
+            revision += 1
+            return self.proof($0, revision: revision)
+        })
+        try body(sync, settings, store, scope)
+    }
+
+    private func state(_ store: WidgetAgendaStore) -> WidgetAgendaPolicy.State {
+        store.read(at: now, viewer: .current, fallback: .english).timeline.entries[0].state
+    }
+
+    @MainActor
+    func testPublishesFromZoneRecordsThenRemovesTombstoneAndDeletedRecord() async throws {
+        try withSync { sync, settings, store, scope in
+            for records in [[event()], [event(deleted: true)], [event()], []] {
+                let request = try XCTUnwrap(sync.begin(settings))
+                let batch = try Batch(scope: scope, personal: read(own), shared: read(other, records))
+                sync.finish(request, settings: settings, batch: batch, account: "_me", at: now) { [] }
+                guard case .ready(let agenda) = state(store) else { return XCTFail("missing agenda") }
+                let live = records.first.map { $0[EventMirrorRecordMapper.Key.deletedAt] == nil } ?? false
+                XCTAssertEqual(agenda.current?.title, live ? "Planning" : nil)
+            }
+        }
+    }
+
+    @MainActor
+    func testAccountChangeAndRepairInvalidateEvenWithSamePartner() async throws {
+        try withSync { sync, settings, store, scope in
+            let batch = try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))
+            let first = try XCTUnwrap(sync.begin(settings))
+            sync.finish(first, settings: settings, batch: batch, account: "_otherAccount", at: now) { [] }
+            XCTAssertEqual(state(store), .unavailable(.restricted))
+            let second = try XCTUnwrap(sync.begin(settings))
+            settings.localPairingChangeCount += 1
+            sync.finish(second, settings: settings, batch: batch, account: "_me", at: now) { [] }
+            XCTAssertEqual(state(store), .unavailable(.restricted))
+            settings.iCloudSharingEnabled = false
+            XCTAssertNil(sync.begin(settings))
+        }
+    }
+
+    @MainActor
+    func testAbortedReadCannotClearSuccessorButCurrentFailureHidesContent() async throws {
+        try withSync { sync, settings, store, scope in
+            let old = try XCTUnwrap(sync.begin(settings))
+            let request = try XCTUnwrap(sync.begin(settings))
+            let batch = try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))
+            sync.finish(request, settings: settings, batch: batch, account: "_me", at: now) { [] }
+            sync.finish(old, settings: settings, batch: nil, account: nil, at: now) { [] }
+            guard case .ready = state(store) else { return XCTFail("late completion cleared successor") }
+            let failed = try XCTUnwrap(sync.begin(settings))
+            sync.finish(failed, settings: settings, batch: nil, account: nil, at: now) { [] }
+            XCTAssertEqual(state(store), .unavailable(.missingCoverage))
+        }
+    }
+}

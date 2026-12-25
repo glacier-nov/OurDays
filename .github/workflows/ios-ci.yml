@@ -20,8 +20,8 @@ jobs:
       - name: Verify the candidate and generate the simulator project
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "38d06ecd9e517e7c05c668cfc00b80b0b0aa9bb6"
-          git switch --detach "38d06ecd9e517e7c05c668cfc00b80b0b0aa9bb6"
+          test "$(git rev-parse HEAD^2)" = "35e1dee016f2a1e3c40da54a01a1cfe26eed91c3"
+          git switch --detach "35e1dee016f2a1e3c40da54a01a1cfe26eed91c3"
           xcodebuild -version
           python3 Scripts/prepare-widget-lab.py
           plutil -lint OurDaysWidgetLab.xcodeproj/project.pbxproj
@@ -95,11 +95,11 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/widget.xcresult" -parallel-testing-enabled NO \
             -only-testing:OurDaysTests/CardRenderingTests -only-testing:OurDaysTests/WidgetLabTests -only-testing:OurDaysTests/WidgetAgendaStoreTests \
             -only-testing:OurDaysTests/WidgetAgendaPolicyTests -only-testing:OurDaysTests/WidgetAgendaFeedTests \
-            -only-testing:OurDaysTests/ZoneChangeCachePolicyTests -only-testing:OurDaysTests/ZoneChangeSnapshotStoreTests \
+            -only-testing:OurDaysTests/WidgetAgendaCloudTests -only-testing:OurDaysTests/ZoneChangeCachePolicyTests -only-testing:OurDaysTests/ZoneChangeSnapshotStoreTests \
             -only-testing:OurDaysTests/WidgetAgendaTimelineTests -only-testing:OurDaysTests/CalendarTodayNavigationTests
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/widget.xcresult" > "$RUNNER_TEMP/summary.json"
           cat "$RUNNER_TEMP/summary.json"
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["passedTests"] >= 67 and not d["skippedTests"] and not d["failedTests"]' "$RUNNER_TEMP/summary.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["passedTests"] >= 80 and not d["skippedTests"] and not d["failedTests"]' "$RUNNER_TEMP/summary.json"
       - name: Collect only synthetic card renders
         run: |
           set -euo pipefail
