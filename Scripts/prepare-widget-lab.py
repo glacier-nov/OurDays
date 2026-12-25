@@ -97,10 +97,11 @@ add_source("WidgetLab/Host.swift", 20, [0])
 add_source("WidgetLab/Fixture.swift", 21, [0, 1, 2])
 add_source("WidgetLab/WidgetLabTests.swift", 22, [1])
 add_source("WidgetLab/AgendaWidget.swift", 23, [2])
+add_source("WidgetLab/CardRenderingTests.swift", 27, [1])
 for index, file in enumerate(("Theme", "Language", "Card"), 24):
-    add_source(f"{project.name}/Fixture/{file}.swift", index, [2])
+    add_source(f"{project.name}/Fixture/{file}.swift", index, [2] if file == "Language" else [1, 2])
 section("PBXGroup", f"""{uid(11)} = {{
-    isa = PBXGroup; children = ({', '.join(uid(n) for n in range(20, 27))},);
+    isa = PBXGroup; children = ({', '.join(uid(n) for n in range(20, 28))},);
     name = WidgetLab; sourceTree = "<group>";
 }};""")
 insert("11A000250000000000000001 /* Products */,", uid(11) + ",")

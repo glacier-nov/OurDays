@@ -12,6 +12,28 @@ enum WidgetLab {
         url.absoluteString == destination.absoluteString
     }
 
+    // The extension renders the city clock as text. Fill the three-minute
+    // experiment with wall-minute entries, without requesting more reloads.
+    // Keep every structural boundary, including subsecond expiry and midnight.
+    static func frames(for plan: WidgetAgendaStore.Plan) -> [WidgetAgendaStore.Frame] {
+        let boundaries = plan.frames
+        guard let start = boundaries.first?.date, plan.publication != nil else { return boundaries }
+        let horizon = start.addingTimeInterval(180)
+        var result: [WidgetAgendaStore.Frame] = []
+        for (index, frame) in boundaries.enumerated() {
+            result.append(frame)
+            guard let publication = frame.publication, index + 1 < boundaries.count else { continue }
+            let end = min(boundaries[index + 1].date, horizon)
+            let minute = (frame.date.timeIntervalSinceReferenceDate / 60).rounded(.down)
+            var tick = Date(timeIntervalSinceReferenceDate: (minute + 1) * 60)
+            while tick < end {
+                result.append(.init(date: tick, publication: publication, reason: nil))
+                tick = tick.addingTimeInterval(60)
+            }
+        }
+        return result
+    }
+
     // Both the synthetic driver and reader run inside the lab extension.
     // No dependency on an App Group, account, calendar, or signing identity.
     static var store: WidgetAgendaStore {

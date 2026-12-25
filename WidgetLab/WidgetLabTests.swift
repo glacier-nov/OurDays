@@ -52,6 +52,58 @@ final class WidgetLabTests: XCTestCase {
         }
     }
 
+    func testWallClockFramesKeepFractionalBoundariesAndRecheckAccess() throws {
+        let store = try temporaryStore()
+        let minute = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = minute.addingTimeInterval(17.25)
+        try WidgetLab.apply(.start, to: store, at: start)
+        let plan = store.read(at: start, viewer: .current, fallback: .english)
+        let frames = WidgetLab.frames(for: plan)
+        XCTAssertEqual(frames.map { $0.date.timeIntervalSince(minute) },
+                       [17.25, 60, 77.25, 120, 180, 197.25])
+        XCTAssertNil(frames.last?.publication)
+        XCTAssertEqual(frames.last?.reason, .expired)
+        for frame in frames.dropLast() {
+            XCTAssertEqual(frame.publication, plan.publication)
+            let entry = frame.resolve(in: store, renderedAt: start, viewer: .current, fallback: .english).entry
+            guard case .ready(let agenda) = entry.state else { return XCTFail("Missing event") }
+            let first = frame.date < start.addingTimeInterval(60)
+            XCTAssertEqual(entry.date, frame.date)
+            XCTAssertEqual(agenda.current?.title, first ? "Studio" : "Gallery")
+            XCTAssertEqual(entry.timer?.upperBound, start.addingTimeInterval(first ? 60 : 180))
+        }
+        try WidgetLab.apply(.busy, to: store, at: start)
+        for frame in frames {
+            let entry = frame.resolve(in: store, renderedAt: start, viewer: .current, fallback: .english).entry
+            XCTAssertNil(entry.header)
+            XCTAssertNil(entry.timer)
+        }
+        let busy = store.read(at: start, viewer: .current, fallback: .english)
+        for frame in WidgetLab.frames(for: busy) where frame.publication != nil {
+            let entry = frame.resolve(in: store, renderedAt: start, viewer: .current, fallback: .english).entry
+            guard case .ready(let agenda) = entry.state else { return XCTFail("Missing busy event") }
+            XCTAssertNotNil(agenda.current)
+            XCTAssertNil(agenda.current?.title)
+            if case .event(let next) = agenda.upcoming { XCTAssertNil(next.title) }
+        }
+    }
+
+    func testClockCoalescesMidnightAndStopsAtExpiryOrWithdrawal() throws {
+        let store = try temporaryStore()
+        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-24T18:14:00Z"))
+        func frames(_ offset: Double) -> [WidgetAgendaStore.Frame] {
+            WidgetLab.frames(for: store.read(at: start.addingTimeInterval(offset), viewer: .current, fallback: .english))
+        }
+        try WidgetLab.apply(.replace, to: store, at: start)
+        XCTAssertEqual(frames(0).map { $0.date.timeIntervalSince(start) }, [0, 60, 120, 180])
+        XCTAssertEqual(frames(61).map { $0.date.timeIntervalSince(start) }, [61, 120, 180])
+        XCTAssertEqual(frames(180).count, 1)
+        XCTAssertEqual(frames(180).first?.reason, .expired)
+        try WidgetLab.apply(.hide, to: store, at: start)
+        XCTAssertEqual(frames(0).count, 1)
+        XCTAssertEqual(frames(0).first?.reason, .restricted)
+    }
+
     func testRouteAllowsOnlyFixedTodayAction() throws {
         XCTAssertTrue(WidgetLab.accepts(WidgetLab.destination))
         for other in ["?id=42", "#other", "/", "/../today", "?"] {
