@@ -104,6 +104,33 @@ final class WidgetLabTests: XCTestCase {
         XCTAssertEqual(frames(0).first?.reason, .restricted)
     }
 
+    func testFramesKeepOneDeadlineAcrossMinuteTicksAndLateRenders() throws {
+        let store = try temporaryStore()
+        let start = Date(timeIntervalSince1970: 1_800_000_015.459132)
+        try WidgetLab.apply(.start, to: store, at: start)
+        let plan = store.read(at: start, viewer: .current, fallback: .english)
+        let frames = WidgetLab.frames(for: plan)
+        let first = try XCTUnwrap(frames.first)
+        let tick = try XCTUnwrap(frames.dropFirst().first)
+        XCTAssertLessThan(tick.date, start.addingTimeInterval(60))
+        for offset in [0.0, 0.6, 1.1, 45, 59.999, 60, 60.9, 120, 179.999, 180, 181] {
+            let instant = start.addingTimeInterval(offset)
+            let current = try XCTUnwrap(frames.last { $0.date <= instant })
+            // Compare a delayed render of the original frame with the latest scheduled one.
+            for frame in [first, current] {
+                let entry = frame.resolve(in: store, renderedAt: instant, viewer: .current, fallback: .english).entry
+                if offset >= 180 {
+                    XCTAssertNil(entry.header)
+                    XCTAssertNil(entry.timer)
+                } else {
+                    let end = start.addingTimeInterval(offset < 60 ? 60 : 180)
+                    XCTAssertEqual(entry.timer?.upperBound, end)
+                    XCTAssertGreaterThan(end, instant)
+                }
+            }
+        }
+    }
+
     func testRouteAllowsOnlyFixedTodayAction() throws {
         XCTAssertTrue(WidgetLab.accepts(WidgetLab.destination))
         for other in ["?id=42", "#other", "/", "/../today", "?"] {

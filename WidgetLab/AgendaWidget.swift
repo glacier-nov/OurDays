@@ -31,7 +31,13 @@ private struct AgendaView: View {
 
     var body: some View {
         let content = frame.resolve(in: WidgetLab.store, renderedAt: Date(), viewer: .current, fallback: .english)
-        PartnerAgendaCard(entry: content.entry, size: family == .systemSmall ? .small : .medium,
+        // Log stages, never the displayed data. A render can precede display.
+        let isSmall = family == .systemSmall
+        let scheduled = frame.date.timeIntervalSince1970
+        let _ = Logger(subsystem: "org.ourdays.lab", category: "WidgetLab").info(
+            "WidgetLab render small=\(isSmall, privacy: .public) hidden=\(content.entry.header == nil, privacy: .public) scheduled=\(scheduled, privacy: .public)"
+        )
+        PartnerAgendaCard(entry: content.entry, size: isSmall ? .small : .medium,
                           language: content.language)
             .privacySensitive()
             .containerBackground(for: .widget) { OurDaysTheme.paper }
@@ -62,7 +68,10 @@ struct WidgetLabAction: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let logger = Logger(subsystem: "org.ourdays.lab", category: "WidgetLab")
-        defer { WidgetCenter.shared.reloadTimelines(ofKind: WidgetLab.kind) }
+        defer {
+            logger.notice("WidgetLab reload requested")
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetLab.kind)
+        }
         let now = Date()
         guard let action = WidgetLab.Scenario(rawValue: scenarioID) else { return .result() }
         try WidgetLab.apply(action, to: WidgetLab.store, at: now)
