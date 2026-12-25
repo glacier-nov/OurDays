@@ -25,6 +25,45 @@ jobs:
           xcodebuild -version
           python3 Scripts/prepare-widget-lab.py
           plutil -lint OurDaysWidgetLab.xcodeproj/project.pbxproj
+      - name: Add the lab-only URL test to the UI test target
+        run: |
+          set -euo pipefail
+          cat >> OurDaysUITests/OurDaysUITests.swift <<'SWIFT'
+
+          final class WidgetLabRouteTests: XCTestCase {
+              @MainActor
+              func testTodayFromColdAndBackground() throws {
+                  continueAfterFailure = false
+                  let app = XCUIApplication()
+                  let week = app.buttons["compact-mode-week-button"]
+                  let day = app.buttons["compact-mode-day-button"]
+                  let today = app.buttons["compact-today-button"]
+                  let link = try XCTUnwrap(URL(string: "ourdays-lab://calendar/today"))
+                  func verifyStart() {
+                      XCTAssertTrue(week.waitForExistence(timeout: 45))
+                      XCTAssertTrue(week.wait(for: \.isSelected, toEqual: true, timeout: 15))
+                      XCTAssertTrue(today.waitForExistence(timeout: 15))
+                  }
+                  func verifyURL() {
+                      XCUIDevice.shared.system.open(link)
+                      XCTAssertTrue(app.wait(for: .runningForeground, timeout: 45))
+                      XCTAssertTrue(day.waitForExistence(timeout: 30))
+                      XCTAssertTrue(day.wait(for: \.isSelected, toEqual: true, timeout: 30))
+                      XCTAssertTrue(today.waitForNonExistence(timeout: 15))
+                      XCTAssertFalse(app.buttons["calendar-setup-guidance-button"].exists)
+                  }
+                  app.launch()
+                  verifyStart()
+                  app.terminate()
+                  verifyURL()
+                  app.terminate()
+                  app.launch()
+                  verifyStart()
+                  XCUIDevice.shared.press(.home)
+                  verifyURL()
+              }
+          }
+          SWIFT
       - name: Build embedded WidgetKit extension and tests
         run: |
           set -euo pipefail
@@ -90,23 +129,19 @@ jobs:
           path: cards/*.png
           if-no-files-found: error
           retention-days: 5
-
-      - name: Check cold URL delivery and calendar selection in the simulator lab
+      - name: Verify calendar state after cold and background URL opens
         run: |
           set -euo pipefail
-          log="$RUNNER_TEMP/route.log"
-          xcrun simctl spawn "$UDID" log stream --style compact --level info \
-            --predicate 'subsystem == "org.ourdays.lab" AND category == "WidgetLab"' > "$log" 2>&1 &
-          listener=$!
-          trap 'kill "$listener" 2>/dev/null || true' EXIT
-          sleep 2
-          xcrun simctl openurl "$UDID" 'ourdays-lab://calendar/today'
-          for i in {1..45}; do
-            if grep -Fq 'WidgetLab route accepted' "$log" && grep -Fq 'WidgetLab today day selected' "$log"; then
-              echo "Lab URL accepted and today's day mode selected"
-              exit 0
-            fi
-            sleep 1
-          done
-          grep -E 'WidgetLab (route|today)' "$log" || true
-          exit 1
+          xcodebuild test-without-building -project OurDaysWidgetLab.xcodeproj -scheme OurDays \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/DD" \
+            -resultBundlePath "$RUNNER_TEMP/route.xcresult" -parallel-testing-enabled NO \
+            -only-testing:OurDaysUITests/WidgetLabRouteTests
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/route.xcresult" > "$RUNNER_TEMP/route.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["passedTests"] == 1 and not d["skippedTests"] and not d["failedTests"]' "$RUNNER_TEMP/route.json"
+      - name: Report only the lab route markers
+        if: always() && env.UDID != ''
+        run: |
+          set -eo pipefail
+          xcrun simctl spawn "$UDID" log show --last 30m --style compact --info \
+            --predicate 'subsystem == "org.ourdays.lab" AND category == "WidgetLab"' |
+            grep -E 'WidgetLab (route|today)' || echo "No retained route markers"
