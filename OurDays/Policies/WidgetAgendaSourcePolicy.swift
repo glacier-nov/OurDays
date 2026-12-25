@@ -42,3 +42,195 @@ enum WidgetAgendaSourcePolicy {
         return result
     }
 }
+
+/// One instance per app process. Reconcile on every identity or permission
+/// change, before starting a read and again after the last suspension point.
+/// No SwiftData objects or authority identifiers cross into the extension.
+@MainActor
+final class WidgetAgendaHost {
+    typealias Store = WidgetAgendaStore
+    typealias Ticket = WidgetAgendaFeed.Ticket
+
+    /// Supplied by the paired source, never inferred from the viewer's own
+    /// sharing preferences. Change epoch on re-pair or source replacement.
+    struct Scope: Equatable {
+        let viewer: String
+        let partner: String
+        let epoch: UUID
+        let outgoingParticipants: Set<String>
+        let incomingOwners: Set<String>
+        let hasConflict: Bool
+        let calendars: Set<String>
+        let occurrenceWindows: [Range<Date>]
+        let busyOnly: Bool
+
+        var isValid: Bool {
+            func known(_ id: String) -> Bool {
+                MemberIDPolicy.normalized(id) == id && id.hasPrefix("_") && id.count > 1
+            }
+            return known(viewer) && known(partner) && viewer != partner
+                && !hasConflict && outgoingParticipants == [partner] && incomingOwners == [partner]
+                && !calendars.isEmpty && calendars.allSatisfy { MemberIDPolicy.normalized($0) == $0 }
+                && !occurrenceWindows.isEmpty && occurrenceWindows.allSatisfy { !$0.isEmpty }
+        }
+    }
+
+    enum Authority: Equatable {
+        case unpaired, restricted, unknown
+        /// Requires both directions of the resolved pairing and no conflict.
+        case paired(Scope)
+    }
+
+    /// Only a reconciled replacement can carry coverage. Both intervals
+    /// include events already running at their lower bound. Never pass the
+    /// enclosing interval of disjoint windows, a UI day or a raw zone delta.
+    struct Replacement {
+        let scope: Scope
+        let revision: UInt64
+        let verifiedAt: Date
+        let validUntil: Date
+        let partnerName: String
+        let personalRead: ZoneReadQuality
+        let sharedRead: ZoneReadQuality
+        let mirrorCoverage: Range<Date>
+        let invitationCoverage: Range<Date>
+        let mirrors: [EventMirror]
+        let invitations: [EventInvitation]
+    }
+
+    enum Read {
+        case offline, noSource, incomplete
+        case complete(Replacement)
+    }
+
+    private let writer: Store.Publisher
+    private var authority: Authority?
+    private var pending: Ticket?
+    private var latestRevision: UInt64?
+
+    init(store: Store, reload: @escaping () -> Void) throws {
+        writer = try Store.Publisher(store: store, reload: reload)
+    }
+
+    /// No implicit renewal on a retry or presentation change.
+    func reconcile(_ newValue: Authority, display: Store.Display) throws {
+        guard newValue != authority else { return }
+        authority = nil
+        pending = nil
+        latestRevision = nil
+        switch newValue {
+        case .unpaired: try writer.reset(to: .unpaired, display: nil)
+        case .restricted: try writer.reset(to: .restricted, display: nil)
+        case .paired(let scope) where scope.isValid:
+            try writer.reset(to: scope.busyOnly ? .busyOnly : .titles, display: display)
+        case .unknown, .paired:
+            try writer.reset(to: .busyOnly, display: nil)
+        }
+        authority = newValue
+    }
+
+    func redisplay(_ display: Store.Display, at now: Date, viewer: TimeZone) throws {
+        guard case .paired(let scope) = authority, scope.isValid else { return }
+        try writer.redisplay(display, at: now, viewer: viewer)
+    }
+
+    func begin() -> Ticket? {
+        guard case .paired(let scope) = authority, scope.isValid else { return nil }
+        pending = writer.begin()
+        return pending
+    }
+
+    @discardableResult
+    func finish(_ ticket: Ticket, with result: Read, current: Authority, at now: Date) throws -> Bool {
+        guard pending == ticket, case .paired(let scope) = authority else { return false }
+        guard authority == current else {
+            // Invalidate even if the change notification has not arrived yet.
+            authority = nil
+            pending = nil
+            try writer.reset(to: .restricted, display: nil)
+            return false
+        }
+        pending = nil
+        let update: Store.Publisher.Update
+        switch result {
+        case .offline: update = .offline
+        case .noSource: update = .noSource
+        case .incomplete: update = .incomplete
+        case .complete(let batch):
+            guard batch.scope == scope else {
+                return try writer.finish(ticket, with: .incomplete, at: now)
+            }
+            guard latestRevision.map({ batch.revision > $0 }) ?? true else {
+                return try writer.finish(ticket, with: .offline, at: now)
+            }
+            latestRevision = batch.revision
+            guard let snapshot = Self.project(batch, at: now) else {
+                return try writer.finish(ticket, with: .incomplete, at: now)
+            }
+            update = .verified(snapshot, verifiedAt: batch.verifiedAt, revision: batch.revision)
+        }
+        return try writer.finish(ticket, with: update, at: now)
+    }
+
+    private static func project(_ batch: Replacement, at now: Date) -> WidgetAgendaPolicy.Snapshot? {
+        let scope = batch.scope
+        let start = max(batch.mirrorCoverage.lowerBound, batch.invitationCoverage.lowerBound)
+        guard batch.personalRead.isComplete(account: scope.viewer, expected: .personal),
+              batch.sharedRead.isComplete(account: scope.viewer, expected: .shared(owner: scope.partner))
+        else { return nil }
+
+        // Never promise a free interval across an authorization gap. An event
+        // already in progress may have started in a different authorized window.
+        var frontier = now
+        for window in scope.occurrenceWindows.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            guard window.lowerBound <= frontier else { break }
+            frontier = max(frontier, window.upperBound)
+        }
+        let end = min(batch.mirrorCoverage.upperBound, batch.invitationCoverage.upperBound, frontier)
+        guard start <= now, now < end, batch.verifiedAt <= now,
+              let name = MemberIDPolicy.normalized(batch.partnerName),
+              name != scope.viewer, name != scope.partner else { return nil }
+
+        // A contradictory or unrecognized record must not turn into a
+        // confirmed empty calendar. Resolve tombstones before this boundary.
+        var keys: [String: Set<String>] = [:]
+        var mirrors: [EventMirror] = []
+        for mirror in batch.mirrors {
+            let owner = mirror.ownerMemberID
+            guard owner == scope.viewer || owner == scope.partner,
+                  !mirror.mirrorKey.isEmpty, keys[owner, default: []].insert(mirror.mirrorKey).inserted else { return nil }
+            guard mirror.deletedAt == nil, !mirror.isAllDay else { continue }
+            guard let visibility = EventVisibility(rawValue: mirror.visibilityRawValue),
+                  mirror.startDate < mirror.endDate else { return nil }
+            guard visibility != .hidden, mirror.startDate < end, start < mirror.endDate else { continue }
+            if owner == scope.partner {
+                guard scope.calendars.contains(mirror.sourceCalendarID),
+                      scope.occurrenceWindows.contains(where: { $0.contains(mirror.occurrenceStartDate) })
+                else { return nil }
+            }
+            mirrors.append(mirror)
+        }
+
+        // The app's day view also accepts creator-local aliases. The widget
+        // needs canonical, pair-scoped invitations from the importer first.
+        var ids = Set<String>()
+        var invitations: [EventInvitation] = []
+        for invite in batch.invitations {
+            guard !invite.id.isEmpty, ids.insert(invite.id).inserted,
+                  let status = InvitationStatus(rawValue: invite.statusRawValue) else { return nil }
+            guard status == .accepted, !invite.isAllDay else { continue }
+            guard invite.startDate < invite.endDate else { return nil }
+            guard invite.startDate < end, start < invite.endDate else { continue }
+            guard !invite.needsCloudKitUpload,
+                  Set([invite.creatorMemberID, invite.inviteeMemberID]) == Set([scope.viewer, scope.partner])
+            else { return nil }
+            invitations.append(invite)
+        }
+        guard let items = WidgetAgendaSourcePolicy.items(
+            currentMemberID: scope.viewer, partnerMemberID: scope.partner,
+            visibleMirrors: mirrors, visibleInvitations: invitations
+        ) else { return nil }
+        return .init(partnerName: name, coverage: start..<end,
+                     validUntil: min(batch.validUntil, end), items: items)
+    }
+}
