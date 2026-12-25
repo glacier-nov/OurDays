@@ -42,7 +42,31 @@ card = replace_once(card, "TimelineView(.everyMinute) { context in", "Group {")
 card = replace_once(card, "max(Date(), context.date)", "Date()")
 write("Card.swift", card)
 app = read("OurDays/App/OurDaysApp.swift")
-write("OurDaysApp.swift", replace_once(app, "RootView()", "WidgetLabHost()"))
+app = replace_once(app, "RootView()", "WidgetLabHost()")
+app = replace_once(app, "if let profileName = ShareCalLaunchDiagnosticPolicy.seedProfileName() {",
+                   'do {\n            let profileName = "Viewer"')
+write("OurDaysApp.swift", app)
+
+# Keep the actual scene, URL handler, tab navigation, day view and scroll logic.
+# Supply only the initial state and local calendar input in the generated lab.
+tab = read("OurDays/Views/CalendarTabView.swift")
+tab = replace_once(tab, "private var selectedDate = Date()",
+                   "private var selectedDate = WidgetLabCalendar.yesterday()")
+tab = replace_once(tab, "private var mode: CalendarMode = .day",
+                   "private var mode: CalendarMode = .week")
+guidance = "    var setupGuidanceStep: CalendarSetupGuidanceStep? {"
+refresh = "    private func refreshLocalDisplayMirrors() {"
+for anchor, body in [(guidance, "nil"),
+                     (refresh, "localDisplayMirrors = WidgetLabCalendar.events(owner: settings.currentMemberID)")]:
+    original_body = tab.split(anchor, 1)[1].split("\n    }", 1)[0]
+    tab = replace_once(tab, anchor + original_body, anchor + "\n        " + body)
+tab = replace_once(tab, "authorizationState = services.calendarAccess.authorizationState()",
+                   "authorizationState = .unknown")
+tab = replace_once(tab, "todayTarget = target", """todayTarget = target
+            if Calendar.current.isDateInToday(selectedDate), mode == .day {
+                WidgetLabCalendar.recordDayRequest()
+            }""")
+write("CalendarTabView.swift", tab)
 host = plistlib.loads((ROOT / "OurDays/App/Info.plist").read_bytes())
 host["CFBundleURLTypes"] = [{"CFBundleURLName": "org.ourdays.lab", "CFBundleURLSchemes": ["ourdays-lab"]}]
 (output / "Host.plist").write_bytes(plistlib.dumps(host))
@@ -69,6 +93,10 @@ pbx = pbx.replace('SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";', 'SUPPORTE
 pbx = pbx.replace('SUPPORTS_MACCATALYST = YES;', 'SUPPORTS_MACCATALYST = NO;')
 pbx = replace_once(pbx, 'path = OurDaysApp.swift; sourceTree = "<group>";',
                    f'path = {project.name}/Fixture/OurDaysApp.swift; sourceTree = SOURCE_ROOT;')
+
+pbx = replace_once(pbx, 'path = CalendarTabView.swift; sourceTree = "<group>";',
+                   f'path = {project.name}/Fixture/CalendarTabView.swift; sourceTree = SOURCE_ROOT;')
+
 
 def insert(anchor, fragment):
     global pbx
