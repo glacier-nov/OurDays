@@ -265,4 +265,264 @@ final class WidgetAgendaPolicyTests: XCTestCase {
         accepted.createdLocalEventID = nil
         XCTAssertEqual(try items([busy], [accepted]).count, 2)
     }
+
+    private typealias Host = WidgetAgendaHost
+    private typealias Scope = Host.Scope
+    private var hostDisplay: WidgetAgendaStore.Display { .init(language: .english, zones: nil) }
+
+    private func scope(
+        partner: String = "_other", busy: Bool = false, conflict: Bool = false,
+        outgoing: Set<String>? = nil, windows: [Range<Date>]? = nil
+    ) -> Scope {
+        Scope(viewer: "_me", partner: partner, epoch: UUID(),
+              outgoingParticipants: outgoing ?? [partner], incomingOwners: [partner], hasConflict: conflict,
+              calendars: ["work"], occurrenceWindows: windows ?? [date("00:00")..<date("00:00", "01-20")],
+              busyOnly: busy)
+    }
+
+    private func replacement(
+        _ scope: Scope, _ mirrors: [EventMirror], _ invitations: [EventInvitation] = [],
+        revision: UInt64 = 1, invitationRange: Range<Date>? = nil,
+        personal: ZoneReadQuality? = nil, shared: ZoneReadQuality? = nil
+    ) -> Host.Read {
+        let full = date("00:00")..<date("00:00", "01-20")
+        return .complete(.init(
+            scope: scope, revision: revision, verifiedAt: date("20:00"), validUntil: date("21:00"),
+            partnerName: "Lake",
+            personalRead: personal ?? .init(accountID: scope.viewer, source: .personal,
+                                             failedRecordCount: 0, reachedEnd: true),
+            sharedRead: shared ?? .init(accountID: scope.viewer, source: .shared(owner: scope.partner),
+                                        failedRecordCount: 0, reachedEnd: true),
+            mirrorCoverage: full, invitationCoverage: invitationRange ?? full,
+            mirrors: mirrors, invitations: invitations
+        ))
+    }
+
+    @MainActor
+    private func withHost(_ body: (Host, WidgetAgendaStore) throws -> Void) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = WidgetAgendaStore(directory: url)
+        try body(Host(store: store, reload: {}), store)
+    }
+
+    @MainActor
+    private func send(_ host: Host, _ scope: Scope, _ result: Host.Read) throws -> Bool {
+        let ticket = try XCTUnwrap(host.begin())
+        return try host.finish(ticket, with: result, current: .paired(scope), at: date("20:05"))
+    }
+
+    private func read(_ store: WidgetAgendaStore, _ time: String = "20:05") -> Policy.State {
+        store.read(at: date(time), viewer: london, fallback: .english).timeline.entries[0].state
+    }
+
+    @MainActor
+    func testHostRequiresMutualPairAndRevokesBeforeLateDelivery() async throws {
+        try withHost { host, store in
+            let pair = scope()
+            let record = mirror("Private", owner: "_other")
+            try host.reconcile(.paired(pair), display: hostDisplay)
+            XCTAssertTrue(try send(host, pair, replacement(pair, [record])))
+            let frame = store.read(at: date("20:05"), viewer: london, fallback: .english).frames[0]
+            let delayed = try XCTUnwrap(host.begin())
+            let repaired = scope()
+            try host.reconcile(.paired(repaired), display: hostDisplay)
+            XCTAssertFalse(try host.finish(delayed, with: replacement(pair, [record]),
+                                           current: .paired(repaired), at: date("20:05")))
+            XCTAssertEqual(read(store), .unavailable(.waiting))
+            XCTAssertFalse(try send(host, repaired, replacement(pair, [record])))
+            XCTAssertTrue(try send(host, repaired, replacement(repaired, [])))
+            XCTAssertNil(frame.resolve(in: store, renderedAt: date("20:05"), viewer: london,
+                                       fallback: .english).entry.header)
+            let changed = try XCTUnwrap(host.begin())
+            XCTAssertFalse(try host.finish(changed, with: replacement(repaired, [record]),
+                                           current: .paired(scope(partner: "_new")), at: date("20:05")))
+            XCTAssertNil(host.begin())
+            XCTAssertEqual(read(store), .unavailable(.restricted))
+            for invalid in [scope(partner: "partner"), scope(partner: "_me"), scope(conflict: true),
+                            scope(outgoing: []), scope(outgoing: ["_other", "_old"]), scope(windows: [])] {
+                try host.reconcile(.paired(invalid), display: hostDisplay)
+                XCTAssertNil(host.begin())
+                XCTAssertEqual(read(store), .unavailable(.waiting))
+            }
+            try host.reconcile(.unpaired, display: hostDisplay)
+            XCTAssertEqual(read(store), .unavailable(.unpaired))
+        }
+    }
+
+    @MainActor
+    func testHostDistinguishesEmptyPartialAbsentAndExpired() async throws {
+        try withHost { host, store in
+            let pair = scope()
+            try host.reconcile(.paired(pair), display: hostDisplay)
+            XCTAssertTrue(try send(host, pair, replacement(pair, [])))
+            guard case .ready(let empty) = read(store) else { return XCTFail("expected covered week") }
+            XCTAssertEqual(empty.upcoming, .noneInSevenDays)
+            XCTAssertFalse(try send(host, pair, .offline))
+            try host.redisplay(hostDisplay, at: date("20:59"), viewer: london)
+            XCTAssertEqual(read(store, "21:00"), .unavailable(.expired))
+            XCTAssertFalse(try send(host, pair, .noSource))
+            XCTAssertEqual(read(store), .unavailable(.waiting))
+            XCTAssertFalse(try send(host, pair, .incomplete))
+            XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+            let gap = date("20:06")..<date("20:45")
+            XCTAssertFalse(try send(host, pair, replacement(pair, [], revision: 2, invitationRange: gap)))
+            XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+            let short = date("20:00")..<date("20:45")
+            XCTAssertTrue(try send(host, pair, replacement(pair, [], revision: 3, invitationRange: short)))
+            guard case .ready(let part) = read(store) else { return XCTFail("expected current coverage") }
+            XCTAssertEqual(part.upcoming, .incomplete)
+            XCTAssertEqual(read(store, "20:45"), .unavailable(.expired))
+        }
+    }
+
+    @MainActor
+    func testHostKeepsAuthorizedOvernightEventAndChecksOccurrenceWindows() async throws {
+        try withHost { host, store in
+            let overnight = mirror("Night", owner: "_other")
+            overnight.startDate = date("23:30", "01-12")
+            overnight.occurrenceStartDate = overnight.startDate
+            let opening = overnight.startDate..<date("00:00")
+            let later = date("19:00")..<date("21:00")
+            let pair = scope(windows: [opening, later])
+            try host.reconcile(.paired(pair), display: hostDisplay)
+            XCTAssertTrue(try send(host, pair, replacement(pair, [overnight])))
+            guard case .ready(let value) = read(store) else { return XCTFail("expected continuation") }
+            XCTAssertEqual(value.current?.start, overnight.startDate)
+            overnight.occurrenceStartDate = opening.upperBound
+            XCTAssertFalse(try send(host, pair, replacement(pair, [overnight], revision: 2)))
+            XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+            overnight.occurrenceStartDate = later.lowerBound
+            overnight.sourceCalendarID = "not-selected"
+            XCTAssertFalse(try send(host, pair, replacement(pair, [overnight], revision: 3)))
+            XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+        }
+    }
+
+    @MainActor
+    func testHostDoesNotBridgeAuthorizationGaps() async throws {
+        try withHost { host, store in
+            let first = date("20:00")..<date("20:10")
+            let adjacent = date("20:10")..<date("20:20")
+            let last = date("20:30")..<date("21:00")
+            let pair = scope(windows: [last, adjacent, first])
+            try host.reconcile(.paired(pair), display: hostDisplay)
+            XCTAssertTrue(try send(host, pair, replacement(pair, [])))
+            guard case .ready(let part) = read(store, "20:19") else { return XCTFail("expected continuity") }
+            XCTAssertEqual(part.upcoming, .incomplete)
+            XCTAssertEqual(read(store, "20:20"), .unavailable(.expired))
+            XCTAssertEqual(read(store, "20:30"), .unavailable(.expired))
+            let gap = scope(windows: [last])
+            try host.reconcile(.paired(gap), display: hostDisplay)
+            XCTAssertFalse(try send(host, gap, replacement(gap, [])))
+            XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+        }
+    }
+
+    @MainActor
+    func testHostRequiresCompleteZoneReadsForSameAccountAndPartner() async throws {
+        try withHost { host, store in
+            let pair = scope()
+            try host.reconcile(.paired(pair), display: hostDisplay)
+            XCTAssertTrue(try send(host, pair, replacement(pair, [mirror("Private", owner: "_other")])))
+            let failed = ZoneReadQuality(accountID: "_me", source: .personal, failedRecordCount: 1, reachedEnd: true)
+            XCTAssertFalse(try send(host, pair, replacement(pair, [], revision: 2, personal: failed)))
+            XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+            let shared = ZoneReadQuality.Source.shared(owner: "_other")
+            let invalid: [ZoneReadQuality] = [
+                .init(accountID: "_me", source: shared, failedRecordCount: 1, reachedEnd: true),
+                .init(accountID: "_me", source: shared, failedRecordCount: 0, reachedEnd: false),
+                .init(accountID: "_old", source: shared, failedRecordCount: 0, reachedEnd: true),
+                .init(accountID: "_me", source: .shared(owner: "_old"), failedRecordCount: 0, reachedEnd: true),
+                .init(accountID: "_me", source: .personal, failedRecordCount: 0, reachedEnd: true)
+            ]
+            for (index, quality) in invalid.enumerated() {
+                XCTAssertFalse(try send(host, pair, replacement(pair, [], revision: UInt64(index + 3), shared: quality)))
+                XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+            }
+        }
+    }
+
+    @MainActor
+    func testHostRejectsUnresolvedOrContradictoryRecords() async throws {
+        try withHost { host, store in
+            let pair = scope()
+            try host.reconcile(.paired(pair), display: hostDisplay)
+            let unknown = mirror("Private", owner: "_other")
+            unknown.visibilityRawValue = "future"
+            let foreign = invitation()
+            foreign.creatorMemberID = "_former"
+            foreign.inviteeMemberID = "_me"
+            let duplicate = mirror("Private", owner: "_other")
+            let deleted = mirror("Old", owner: "_other")
+            deleted.deletedAt = date("20:04")
+            let pendingUpload = invitation()
+            pendingUpload.creatorMemberID = "_me"
+            pendingUpload.inviteeMemberID = "_other"
+            pendingUpload.needsCloudKitUpload = true
+            let canceled = invitation(.canceled)
+            canceled.id = foreign.id
+            for input in [replacement(pair, [unknown]), replacement(pair, [], [foreign], revision: 2),
+                          replacement(pair, [duplicate, deleted], revision: 3),
+                          replacement(pair, [], [pendingUpload], revision: 4),
+                          replacement(pair, [], [canceled, foreign], revision: 5),
+                          replacement(pair, [mirror("Former", owner: "_former")], revision: 6)] {
+                XCTAssertFalse(try send(host, pair, input))
+                XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+            }
+            XCTAssertFalse(try send(host, pair, replacement(pair, [duplicate], revision: 5)))
+            XCTAssertEqual(read(store), .unavailable(.missingCoverage))
+        }
+    }
+
+    @MainActor
+    func testHostDeduplicatesJointAndRemovesSensitiveFieldsBeforeWriting() async throws {
+        try withHost { host, store in
+            let accepted = invitation()
+            accepted.creatorMemberID = "_other"
+            accepted.inviteeMemberID = "_me"
+            let copy = mirror("Call", owner: "_other")
+            copy.location = "Secret Place"
+            copy.notes = "Private Note"
+            let pair = scope()
+            try host.reconcile(.paired(pair), display: hostDisplay)
+            XCTAssertTrue(try send(host, pair, replacement(pair, [copy], [accepted])))
+            guard case .ready(let full) = read(store) else { return XCTFail("expected joint") }
+            XCTAssertEqual(full.current?.title, "Call")
+            XCTAssertEqual(full.additionalCount, 0)
+            let limited = scope(busy: true)
+            try host.reconcile(.paired(limited), display: hostDisplay)
+            XCTAssertEqual(read(store), .unavailable(.waiting))
+            XCTAssertTrue(try send(host, limited, replacement(limited, [copy], [accepted])))
+            guard case .ready(let busy) = read(store) else { return XCTFail("expected busy") }
+            XCTAssertNotNil(busy.current)
+            XCTAssertNil(busy.current?.title)
+            XCTAssertEqual(busy.additionalCount, 0)
+            for file in ["agenda-gate.json", "agenda.json"] {
+                let text = try String(contentsOf: store.directory.appendingPathComponent(file), encoding: .utf8)
+                for token in ["Call", "Secret Place", "Private Note", "_other", "_me", "work",
+                              copy.mirrorKey, accepted.id, limited.epoch.uuidString] {
+                    XCTAssertFalse(text.contains(token))
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testHostRejectsEarlierRequestsAndSameTimeReplayAfterCancellation() async throws {
+        try withHost { host, store in
+            let pair = scope()
+            try host.reconcile(.paired(pair), display: hostDisplay)
+            let older = try XCTUnwrap(host.begin())
+            let record = mirror("Private", owner: "_other")
+            let source = replacement(pair, [record])
+            XCTAssertTrue(try send(host, pair, source))
+            XCTAssertTrue(try send(host, pair, replacement(pair, [], revision: 2)))
+            XCTAssertFalse(try host.finish(older, with: source, current: .paired(pair), at: date("20:05")))
+            XCTAssertFalse(try send(host, pair, source))
+            guard case .ready(let empty) = read(store) else { return XCTFail("expected cancellation") }
+            XCTAssertNil(empty.current)
+        }
+    }
 }
