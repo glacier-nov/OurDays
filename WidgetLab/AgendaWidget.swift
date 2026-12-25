@@ -21,7 +21,7 @@ private struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         let plan = WidgetLab.store.read(at: Date(), viewer: .current, fallback: .english)
         let policy = plan.timeline.reloadAfter.map { TimelineReloadPolicy.after($0) } ?? .never
-        completion(Timeline(entries: plan.frames, policy: policy))
+        completion(Timeline(entries: WidgetLab.frames(for: plan), policy: policy))
     }
 }
 
