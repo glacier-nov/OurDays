@@ -23,6 +23,10 @@ struct PartnerAgendaCard: View {
             // Do not leave a stale title visible if the replacement is late.
             let now = referenceDate ?? entry.presentationDate(renderedAt: max(Date(), context.date))
             content(at: now)
+                // Remove outgoing identity and titles without blending the two cards.
+                .transition(.identity)
+                .contentTransition(.identity)
+                .animation(nil, value: entry)
                 .font(.caption)
                 .foregroundStyle(OurDaysTheme.ink)
                 .padding(small ? 10 : 13)
@@ -175,7 +179,13 @@ struct PartnerAgendaCard: View {
                 let minutes = Int(ceil(timer.upperBound.timeIntervalSince(now) / 60))
                 Text(text("\(minutes) min", "\(minutes) 分钟"))
             } else {
-                Text(timerInterval: timer, countsDown: true).monospacedDigit()
+                // Keep the system timer alive across city clock ticks, but never
+                // interpolate digits between two different deadlines.
+                Text(timerInterval: timer, countsDown: true)
+                    .monospacedDigit()
+                    .contentTransition(.identity)
+                    .transition(.identity)
+                    .id(timer.upperBound)
             }
         }
         .font(.caption2)

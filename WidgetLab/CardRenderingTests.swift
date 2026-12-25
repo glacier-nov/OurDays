@@ -5,6 +5,37 @@ import XCTest
 // Freeze the countdown so two renders can be compared within the same run.
 final class CardRenderingTests: XCTestCase {
     @MainActor
+    func testPreviouslyRenderedFramesLoseTheirContentOnEveryAccessChange() throws {
+        let store = WidgetAgendaStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let start = Date(timeIntervalSince1970: 1_800_000_015)
+        let now = start.addingTimeInterval(8)
+        for size in [PartnerAgendaCard.Size.small, .medium] {
+            @MainActor
+            func pixels(_ frame: WidgetAgendaStore.Frame) throws -> Data {
+                let content = frame.resolve(in: store, renderedAt: now, viewer: .current, fallback: .english)
+                let card = PartnerAgendaCard(entry: content.entry, size: size, language: content.language,
+                                             referenceDate: content.entry.date)
+                    .frame(width: size == .small ? 158 : 338, height: 158)
+                let renderer = ImageRenderer(content: card)
+                renderer.scale = 2
+                return try XCTUnwrap(renderer.uiImage?.pngData())
+            }
+            let neutral = try pixels(.placeholder(at: now))
+            for action in [WidgetLab.Scenario.cancel, .busy, .hide, .unpair, .replace] {
+                try WidgetLab.apply(.start, to: store, at: start)
+                let old = store.read(at: start, viewer: .current, fallback: .english)
+                let frames = WidgetLab.frames(for: old).filter { $0.publication != nil }
+                XCTAssertFalse(frames.isEmpty)
+                for frame in frames { XCTAssertNotEqual(try pixels(frame), neutral) }
+                try WidgetLab.apply(action, to: store, at: now)
+                for frame in frames { XCTAssertEqual(try pixels(frame), neutral) }
+            }
+        }
+    }
+
+    @MainActor
     func testSmallAndMediumClockAndWithdrawal() async throws {
         let store = WidgetAgendaStore(directory: FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString))
