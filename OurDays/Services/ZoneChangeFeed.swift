@@ -85,6 +85,7 @@ actor ZoneChangeFeed {
     private var accountID: String?
     private var zonesByFileName: [String: Zone] = [:]
     struct Read {
+        let zoneID: CKRecordZone.ID
         let records: [CKRecord]
         let quality: ZoneReadQuality
     }
@@ -251,6 +252,7 @@ actor ZoneChangeFeed {
         default: source = nil
         }
         return Read(
+            zoneID: zoneID,
             records: recordsByName.values.sorted { $0.recordID.recordName < $1.recordID.recordName },
             quality: ZoneReadQuality(
                 accountID: account, source: source, failedRecordCount: delta.failedRecordCount,

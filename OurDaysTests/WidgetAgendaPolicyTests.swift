@@ -525,4 +525,41 @@ final class WidgetAgendaPolicyTests: XCTestCase {
             XCTAssertNil(empty.current)
         }
     }
+
+    func testInvitationMergeRequiresTheSameDecisionAndDisplayFields() {
+        let remote = invitation()
+        let saved = invitation()
+        saved.id = remote.id
+        saved.createdAt = remote.createdAt
+        saved.updatedAt = remote.updatedAt
+        func agrees() -> Bool {
+            WidgetInvitationReconciliation.agrees(cloud: [remote], local: [saved])
+        }
+        XCTAssertTrue(agrees())
+        saved.title = "Different"
+        XCTAssertFalse(agrees())
+        saved.title = remote.title
+        saved.needsCloudKitUpload = true
+        XCTAssertFalse(agrees())
+        saved.needsCloudKitUpload = false
+        saved.statusRawValue = InvitationStatus.canceled.rawValue
+        XCTAssertFalse(agrees())
+        remote.statusRawValue = saved.statusRawValue
+        XCTAssertTrue(agrees())
+        saved.updatedAt.addTimeInterval(1)
+        XCTAssertFalse(agrees())
+    }
+
+    func testInvitationMergeRejectsDuplicatesAndUnconfirmedAbsence() {
+        let item = invitation()
+        typealias Merge = WidgetInvitationReconciliation
+        XCTAssertFalse(Merge.agrees(cloud: [item, item], local: [item]))
+        XCTAssertFalse(Merge.agrees(cloud: [item], local: [item, item]))
+        XCTAssertFalse(Merge.agrees(cloud: [item], local: []))
+        XCTAssertFalse(Merge.agrees(cloud: [], local: [item]))
+        item.status = .declined
+        XCTAssertTrue(Merge.agrees(cloud: [], local: [item]))
+        item.needsCloudKitUpload = true
+        XCTAssertFalse(Merge.agrees(cloud: [], local: [item]))
+    }
 }

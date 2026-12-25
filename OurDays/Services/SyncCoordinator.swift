@@ -214,6 +214,7 @@ struct SyncCoordinator {
     let eventMirrorService: EventMirrorService
     let cloudKit: CloudKitCoupleSpaceService?
     var notificationScheduler: LocalNotificationScheduling = UserNotificationScheduler()
+    var widgetSync: WidgetAgendaSync? = nil
 
     /// The one entry point screens use for a user-visible sync (pull-to-refresh,
     /// `.task`, post-edit). `foregroundSync` sets `syncPhase = .syncing` synchronously on
@@ -245,6 +246,17 @@ struct SyncCoordinator {
         settings.lastSyncError = nil
         var timing = SyncTimingLog()
         syncInfo("foregroundSync begin")
+        let widgetRequest = widgetSync?.begin(settings)
+        var widgetBatch: WidgetZoneBatch?
+        var verifiedAccount: String?
+        defer {
+            if let widgetRequest {
+                widgetSync?.finish(widgetRequest, settings: settings, batch: widgetBatch,
+                                   account: verifiedAccount, at: .now) {
+                    try modelContext.fetch(FetchDescriptor<EventInvitation>())
+                }
+            }
+        }
 
         do {
             let syncedAt = Date()
@@ -715,9 +727,16 @@ struct SyncCoordinator {
                 timing.mark("cloudActiveSharedZones selected=\(activeSharedZoneIDs.count)")
 
                 async let accessRequestsTask = cloudKit.fetchCalendarAccessRequests(sharedZoneIDs: activeSharedZoneIDs)
-                async let sharedMirrorsTask = cloudKit.fetchSharedEventMirrors(sharedZoneIDs: activeSharedZoneIDs)
+                // A participating sync imports and publishes from the same two
+                // reads. Leave the original parallel fetches alone otherwise.
+                let scope = fetchedSharedZoneIDs.count == 1 && activeSharedZoneIDs.count == 1
+                    ? widgetSync?.activeScope(widgetRequest, settings: settings) : nil
+                async let zonesTask = cloudKit.fetchWidgetZones(scope: scope, sharedZoneIDs: activeSharedZoneIDs)
+                async let sharedMirrorsTask = scope == nil
+                    ? cloudKit.fetchSharedEventMirrors(sharedZoneIDs: activeSharedZoneIDs) : []
                 async let commentsTask = cloudKit.fetchEventCommentsByZone(sharedZoneIDs: activeSharedZoneIDs)
-                async let invitationsTask = cloudKit.fetchEventInvitations(sharedZoneIDs: activeSharedZoneIDs)
+                async let invitationsTask = scope == nil
+                    ? cloudKit.fetchEventInvitations(sharedZoneIDs: activeSharedZoneIDs) : []
                 async let memberProfilesTask = cloudKit.fetchMemberProfiles(sharedZoneIDs: activeSharedZoneIDs)
                 if isRunningOnMac, let cloudOwnMirrors {
                     let persisted = OwnMirrorReconciliationPolicy.persistedOwnMirrors(
@@ -763,7 +782,16 @@ struct SyncCoordinator {
                 if settings.partnerSyncedAvatar != partnerSyncedAvatar {
                     settings.partnerSyncedAvatar = partnerSyncedAvatar
                 }
-                let sharedMirrors = try await sharedMirrorsTask
+                widgetBatch = try await zonesTask
+                let sharedMirrors: [EventMirror]
+                if let batch = widgetBatch {
+                    guard widgetSync?.activeScope(widgetRequest, settings: settings) == batch.scope else {
+                        throw CancellationError()
+                    }
+                    sharedMirrors = try batch.importSharedMirrors()
+                } else {
+                    sharedMirrors = try await sharedMirrorsTask
+                }
                 let importableSharedMirrors = CloudKitSharedDatabaseImportPolicy.importableMirrors(
                     sharedMirrors,
                     currentMemberID: settings.currentMemberID
@@ -787,7 +815,15 @@ struct SyncCoordinator {
                 )
                 try upsert(comments: cloudComments, modelContext: modelContext)
                 timing.mark("cloudCommentsFetched count=\(cloudComments.count)")
-                let fetchedInvitations = try await invitationsTask
+                let fetchedInvitations: [EventInvitation]
+                if let batch = widgetBatch {
+                    guard widgetSync?.activeScope(widgetRequest, settings: settings) == batch.scope else {
+                        throw CancellationError()
+                    }
+                    fetchedInvitations = try batch.importInvitations()
+                } else {
+                    fetchedInvitations = try await invitationsTask
+                }
                 let cloudInvitations = PartnerScopedDataPolicy.scoped(
                     fetchedInvitations,
                     currentMemberID: settings.currentMemberID,
@@ -913,6 +949,9 @@ struct SyncCoordinator {
             try purgeShadows(mirrorKeys: hardDeletedMirrorKeys, modelContext: modelContext)
 
             await postPendingNotifications(modelContext: modelContext, settings: settings, syncedAt: syncedAt)
+            if widgetBatch != nil, !Task.isCancelled {
+                verifiedAccount = try? await cloudKit?.fetchCurrentUserRecordID()
+            }
             settings.lastSyncAt = .now
             settings.syncPhase = .idle
             timing.mark("finished")
@@ -1395,5 +1434,82 @@ final class ShareCalBackgroundSyncRunner {
             task.setTaskCompleted(success: !Task.isCancelled)
         }
         task.expirationHandler = { work.cancel() }
+    }
+}
+
+/// Opt-in at the coordinator boundary. The app has no production evidence
+/// provider yet, so a normal sync neither creates a store nor publishes.
+@MainActor
+struct WidgetAgendaSync {
+    typealias Host = WidgetAgendaHost
+    let host: Host
+    let authority: () -> Host.Authority
+    let verify: (WidgetZoneBatch) -> WidgetZoneBatch.Evidence?
+
+    struct Request {
+        let scope: Host.Scope
+        let ticket: Host.Ticket
+        let pairingChanges: Int
+    }
+
+    private func current(_ settings: SettingsStore) -> Host.Authority {
+        guard settings.iCloudSharingEnabled, settings.pairingConflict == nil,
+              settings.acceptingShareOwnerID == nil else { return .restricted }
+        let value = authority()
+        guard case .paired(let scope) = value else { return value }
+        guard scope.isValid, settings.currentMemberID == scope.viewer,
+              settings.partnerShareOwnerID == scope.partner,
+              Set(settings.outgoingShareParticipantIDs) == scope.outgoingParticipants
+        else { return .restricted }
+        return value
+    }
+
+    func begin(_ settings: SettingsStore) -> Request? {
+        let value = current(settings)
+        do {
+            try host.reconcile(value, display: .init(
+                language: settings.appLanguage, zones: settings.calendarDisplayZones(viewer: .current)
+            ))
+            guard case .paired(let scope) = value, let ticket = host.begin() else { return nil }
+            return Request(scope: scope, ticket: ticket, pairingChanges: settings.localPairingChangeCount)
+        } catch {
+            syncInfo("Widget store unavailable at sync start")
+            return nil
+        }
+    }
+
+    func activeScope(_ request: Request?, settings: SettingsStore) -> Host.Scope? {
+        guard let request, settings.localPairingChangeCount == request.pairingChanges,
+              current(settings) == .paired(request.scope) else { return nil }
+        return request.scope
+    }
+
+    // Called from defer, including every early return and cancellation. Never
+    // let widget I/O or a missing proof change the outcome of a calendar sync.
+    func finish(
+        _ request: Request, settings: SettingsStore, batch: WidgetZoneBatch?, account: String?,
+        at now: Date, localInvitations: () throws -> [EventInvitation]
+    ) {
+        var result = Host.Read.incomplete
+        let unchanged = activeScope(request, settings: settings) != nil
+        let accountMatches = account == request.scope.viewer
+        if !Task.isCancelled, unchanged, accountMatches, let batch, batch.scope == request.scope {
+            do {
+                result = try batch.publication(
+                    evidence: verify(batch), partnerName: settings.partnerDisplayName,
+                    localInvitations: localInvitations()
+                )
+            } catch {
+                syncInfo("Widget agenda reconciliation failed")
+            }
+        }
+        let valid = unchanged && (batch == nil || accountMatches)
+            && activeScope(request, settings: settings) != nil
+        do {
+            try host.finish(request.ticket, with: result,
+                            current: valid ? .paired(request.scope) : .restricted, at: now)
+        } catch {
+            syncInfo("Widget store unavailable at sync finish")
+        }
     }
 }
