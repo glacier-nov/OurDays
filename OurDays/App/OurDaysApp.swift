@@ -237,7 +237,7 @@ struct OurDaysApp: App {
         WindowGroup {
             RootView(todayRequest: agendaRequest)
                 .onOpenURL { url in
-                    if url.absoluteString == AgendaShared.destination.absoluteString {
+                    if AgendaShared.opensToday(url) {
                         agendaRequest = CalendarTodayRequest(action: CalendarTodayRequest.action)
                     }
                 }

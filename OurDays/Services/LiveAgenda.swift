@@ -23,9 +23,13 @@ struct AgendaCoverage: Codable, Equatable {
 
     static func fingerprint(_ mirrors: [EventMirror], owner: String, since: Date, busyOnly: Bool) throws -> Data {
         var rows: [String] = []
+        var keys = Set<String>()
         let end = since.addingTimeInterval(horizon)
-        for mirror in mirrors where mirror.deletedAt == nil && !mirror.isAllDay {
-            guard mirror.ownerMemberID == owner, mirror.startDate < mirror.endDate,
+        for mirror in mirrors {
+            guard mirror.ownerMemberID == owner, !mirror.mirrorKey.isEmpty,
+                  keys.insert(mirror.mirrorKey).inserted else { throw Failure.incomplete }
+            guard mirror.deletedAt == nil, !mirror.isAllDay else { continue }
+            guard mirror.startDate < mirror.endDate,
                   let visibility = EventVisibility(rawValue: mirror.visibilityRawValue),
                   visibility != .hidden else { throw Failure.incomplete }
             guard mirror.endDate > since && mirror.startDate < end else { continue }
@@ -51,7 +55,8 @@ struct AgendaCoverage: Codable, Equatable {
     func snapshot(owner expected: String, recipient viewer: String, share current: String, at now: Date,
                   name: String, personal: [EventMirror], shared: [EventMirror],
                   invitations: [EventInvitation]) throws -> WidgetAgendaPolicy.Snapshot {
-        guard unavailable(owner: expected, recipient: viewer, share: current, at: now) == nil, let digest,
+        guard let name = MemberIDPolicy.normalized(name), name != expected, name != viewer,
+              unavailable(owner: expected, recipient: viewer, share: current, at: now) == nil, let digest,
               try Self.fingerprint(shared, owner: owner, since: issued, busyOnly: busyOnly) == digest,
               let items = WidgetAgendaSourcePolicy.items(
                   currentMemberID: viewer, partnerMemberID: expected,
@@ -177,6 +182,17 @@ final class LiveAgenda {
         let id = UUID()
         pending = id
         return id
+    }
+
+    // Only a network interruption before pairing discovery may leave the last
+    // validated file in place. Never renew its validity or restore an old file.
+    func disconnected(_ id: UUID, context: Context, error: Error) {
+        guard id == pending, observed == context else { return }
+        let code = (error as? CKError)?.code
+        if code == .networkUnavailable || code == .networkFailure ||
+            (error as? URLError)?.code == .notConnectedToInternet {
+            pending = nil
+        }
     }
 
     func abort(_ id: UUID) {

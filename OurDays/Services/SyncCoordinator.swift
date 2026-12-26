@@ -245,6 +245,7 @@ struct SyncCoordinator {
         syncInfo("foregroundSync begin")
         let live = cloudKit == nil || widgetSync != nil ? nil : LiveAgenda.shared
         var liveID: UUID?
+        var discoveringPair = true
         var liveZone: CKRecordZone.ID?
         defer { if let liveID { live?.abort(liveID) } }
         let widgetRequest = widgetSync?.begin(settings, writes: cloudKit?.widgetWrites)
@@ -524,6 +525,7 @@ struct SyncCoordinator {
                 )
                 async let sharedZoneIDsTask = cloudKit.fetchSharedCoupleSpaceZoneIDs()
                 let outgoingParticipantIDs = try await outgoingParticipantIDsTask
+                discoveringPair = false
                 timing.mark("cloudOutgoingParticipantsFetched count=\(outgoingParticipantIDs.count)")
                 let fetchedSharedZoneIDs = try await sharedZoneIDsTask
                 timing.mark("cloudSharedZonesFetched count=\(fetchedSharedZoneIDs.count)")
@@ -971,6 +973,9 @@ struct SyncCoordinator {
             settings.syncPhase = .idle
             timing.mark("cancelled")
         } catch {
+            if discoveringPair, let liveID, calendarAccess.authorizationState().canReadEvents {
+                live?.disconnected(liveID, context: .init(settings), error: error)
+            }
             settings.lastSyncError = CloudKitSharingFailureMessage.userFacingMessage(for: error)
             settings.syncPhase = .failed
             timing.mark("failed")
