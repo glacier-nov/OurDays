@@ -837,7 +837,6 @@ struct RootView: View {
 
         ShareCalOutgoingSharePrewarm.shared.discard()
         try await cloudKit.deleteICloudData(ownerMemberID: settings.currentMemberID)
-        LiveAgenda.shared?.invalidate(.unpaired)
         try ShareCalLocalDataCleanupService.purge(modelContext: modelContext)
         settings.clearPairingState()
         settings.lastSyncAt = nil
