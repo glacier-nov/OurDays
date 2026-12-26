@@ -16,6 +16,7 @@ struct AgendaCoverage: Codable, Equatable {
     let issued: Date
     let busyOnly: Bool
     let digest: Data?
+    var withdrawn = false
 
     var expires: Date { issued.addingTimeInterval(Self.lifetime) }
     var range: Range<Date> { issued..<issued.addingTimeInterval(Self.horizon) }
@@ -38,11 +39,19 @@ struct AgendaCoverage: Codable, Equatable {
         return Data(SHA256.hash(data: Data(rows.sorted().joined(separator: "\n").utf8)))
     }
 
+    func unavailable(owner expected: String, recipient viewer: String, share current: String,
+                     at now: Date) -> WidgetAgendaPolicy.Unavailable? {
+        guard owner == expected, recipient == viewer, share == current, !share.isEmpty,
+              issued <= now else { return .waiting }
+        guard now < expires else { return .expired }
+        if withdrawn { return .restricted }
+        return digest == nil ? .waiting : nil
+    }
+
     func snapshot(owner expected: String, recipient viewer: String, share current: String, at now: Date,
                   name: String, personal: [EventMirror], shared: [EventMirror],
                   invitations: [EventInvitation]) throws -> WidgetAgendaPolicy.Snapshot {
-        guard owner == expected, recipient == viewer, share == current, !share.isEmpty,
-              issued <= now, now < expires, let digest,
+        guard unavailable(owner: expected, recipient: viewer, share: current, at: now) == nil, let digest,
               try Self.fingerprint(shared, owner: owner, since: issued, busyOnly: busyOnly) == digest,
               let items = WidgetAgendaSourcePolicy.items(
                   currentMemberID: viewer, partnerMemberID: expected,
@@ -77,15 +86,16 @@ extension CloudKitCoupleSpaceService {
         let record: CKRecord
         do {
             record = try await privateDatabase.record(for: id)
-            if let data = record["payload"] as? Data,
-               let prior = try? JSONDecoder().decode(AgendaCoverage.self, from: data) {
-                guard prior.issued <= value.issued else { throw AgendaCoverage.Failure.incomplete }
-                if prior.share == value.share, prior.recipient == value.recipient,
-                   prior.owner == value.owner, prior.digest == value.digest, prior.busyOnly == value.busyOnly,
-                   prior.expires.timeIntervalSince(value.issued) > AgendaCoverage.lifetime / 2 { return }
-            }
         } catch let error as CKError where error.code == .unknownItem {
             record = CKRecord(recordType: "AgendaCoverage", recordID: id)
+        }
+        if let data = record["payload"] as? Data,
+           let prior = try? JSONDecoder().decode(AgendaCoverage.self, from: data) {
+            guard prior.issued <= value.issued else { throw AgendaCoverage.Failure.incomplete }
+            if prior.share == value.share, prior.recipient == value.recipient,
+               prior.owner == value.owner, prior.withdrawn == value.withdrawn,
+               prior.digest == value.digest, prior.busyOnly == value.busyOnly,
+               prior.expires.timeIntervalSince(value.issued) > AgendaCoverage.lifetime / 2 { return }
         }
         CloudKitShareHierarchyPolicy.attach(record, toShareRoot: CloudKitShareHierarchyPolicy.rootRecordID(zoneID: zoneID))
         record["payload"] = try JSONEncoder().encode(value) as CKRecordValue
@@ -141,19 +151,24 @@ final class LiveAgenda {
         writer = try .init(store: store, reload: reload)
     }
 
-    func invalidate() {
+    func invalidate(_ reason: WidgetAgendaPolicy.Unavailable = .waiting) {
         pending = nil
         observed = nil
-        try? writer.reset(to: .restricted, display: nil)
+        // With no display a ticket cannot be issued. Never infer withdrawal
+        // from an unavailable network, a partial read or a missing marker.
+        let access: WidgetAgendaFeed.Access
+        switch reason {
+        case .unpaired: access = .unpaired
+        case .restricted: access = .restricted
+        default: access = .busyOnly
+        }
+        try? writer.reset(to: access, display: nil, reason: reason)
     }
 
     func observe(_ context: Context) {
         guard observed != context || writer.requiresReset else { return }
-        invalidate()
+        invalidate(context.partner == nil ? .unpaired : context.blocked ? .restricted : .waiting)
         observed = context
-        if context.partner == nil {
-            try? writer.reset(to: .unpaired, display: nil)
-        }
     }
 
     func begin(_ context: Context) -> UUID? {
@@ -194,10 +209,12 @@ final class LiveAgenda {
             c.selected.isSubset(of: Set(access.calendars().map(\.id)))
         let digest = readable && c.visibility != .hidden ? expectedDigest : nil
         let marker = AgendaCoverage(owner: c.viewer, recipient: partner, share: ownShare, issued: started,
-                                    busyOnly: busy, digest: digest)
+                                    busyOnly: busy, digest: digest,
+                                    withdrawn: c.selected.isEmpty || c.visibility == .hidden)
         // An explicit withdrawal cannot rely on the receiver seeing zero rows.
         if digest == nil {
             try await cloud.saveCoverage(marker, stillCurrent: current)
+            if marker.withdrawn && current() { invalidate(.restricted) }
             return
         }
         let scope = WidgetAgendaHost.Scope(viewer: c.viewer, partner: partner, epoch: id,
@@ -215,9 +232,13 @@ final class LiveAgenda {
         guard let before, try await cloud.readCoverage(zone) == before,
               try await cloud.fetchCurrentUserRecordID() == c.viewer else { throw Failure.incomplete }
         let share = try await cloud.agendaShare(zone, in: cloud.sharedDatabase)
-        let invitations = try batch.checkedInvitations(local: modelContext.fetch(FetchDescriptor<EventInvitation>()))
         let now = Date()
         guard current(), now < marker.expires, access.authorizationState().canReadEvents else { throw Failure.incomplete }
+        if let reason = before.unavailable(owner: partner, recipient: c.viewer, share: share, at: now) {
+            invalidate(reason)
+            return
+        }
+        let invitations = try batch.checkedInvitations(local: modelContext.fetch(FetchDescriptor<EventInvitation>()))
         let snapshot = try before.snapshot(owner: partner, recipient: c.viewer, share: share, at: now, name: c.name,
             personal: own, shared: batch.checkedMirrors(batch.shared, owner: partner), invitations: invitations)
         try publish(snapshot, busyOnly: before.busyOnly, context: c, id: id, now: now)

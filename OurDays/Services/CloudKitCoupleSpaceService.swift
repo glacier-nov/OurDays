@@ -2632,6 +2632,7 @@ struct WidgetZoneBatch {
         let other = try invitations(shared)
         guard own.allSatisfy({ $0.creatorMemberID == scope.viewer && $0.inviteeMemberID == scope.partner }),
               other.allSatisfy({ $0.creatorMemberID == scope.partner && $0.inviteeMemberID == scope.viewer }),
+              (own + other).allSatisfy({ InvitationStatus(rawValue: $0.statusRawValue) != nil && $0.startDate < $0.endDate }),
               WidgetInvitationReconciliation.agrees(cloud: own + other, local: local)
         else { throw Failure.incompleteRead }
         return own + other

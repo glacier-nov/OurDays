@@ -31,6 +31,19 @@ final class LiveAgendaTests: XCTestCase {
         XCTAssertThrowsError(try snapshot(stopped, []))
     }
 
+    func testUnavailableIsDistinctFromWithdrawalAndExpiry() throws {
+        var marker = AgendaCoverage(owner: "_other", recipient: "_me", share: "share", issued: now,
+                                    busyOnly: false, digest: nil)
+        func reason(_ at: Date) -> WidgetAgendaPolicy.Unavailable? {
+            marker.unavailable(owner: "_other", recipient: "_me", share: "share", at: at)
+        }
+        XCTAssertEqual(reason(now), .waiting)
+        marker.withdrawn = true
+        XCTAssertEqual(reason(now), .restricted)
+        XCTAssertEqual(reason(marker.expires), .expired)
+        XCTAssertEqual(marker.unavailable(owner: "_other", recipient: "_me", share: "new", at: now), .waiting)
+    }
+
     func testChangedTimeAndCancellationNeedNewEvidence() throws {
         let row = event()
         let original = try grant([row])
@@ -59,6 +72,34 @@ final class LiveAgendaTests: XCTestCase {
         let marker = try grant([row], busy: true)
         XCTAssertNil(try snapshot(marker, [row]).items.first?.title)
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(marker), as: UTF8.self).contains("Planning"))
+    }
+
+    func testCloudRecordsToCardAndWithdrawal() throws {
+        let me = CKRecordZone.ID(zoneName: "CoupleSpace")
+        let other = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_other")
+        let row = event()
+        let marker = try grant([row])
+        let record = EventMirrorRecordMapper.record(from: row, zoneID: other)
+        let scope = WidgetAgendaHost.Scope(viewer: "_me", partner: "_other", epoch: UUID(),
+            outgoingParticipants: ["_other"], incomingOwners: ["_other"], hasConflict: false,
+            calendars: ["work"], occurrenceWindows: [marker.range], busyOnly: false)
+        let batch = try WidgetZoneBatch(scope: scope,
+            personal: .init(zoneID: me, records: [], quality: .init(accountID: "_me", source: .personal,
+                failedRecordCount: 0, reachedEnd: true)),
+            shared: .init(zoneID: other, records: [record], quality: .init(accountID: "_me",
+                source: .shared(owner: "_other"), failedRecordCount: 0, reachedEnd: true)))
+        let mirrors = try batch.checkedMirrors(batch.shared, owner: "_other")
+        let source = try marker.snapshot(owner: "_other", recipient: "_me", share: "share", at: now,
+            name: "Lake", personal: batch.checkedMirrors(batch.personal, owner: "_me"), shared: mirrors,
+            invitations: batch.checkedInvitations(local: []))
+        let timeline = WidgetAgendaTimeline.plan(for: .authorized(source), at: now, viewerZone: .current,
+                                                 activePartnerZone: nil, partnerCity: nil)
+        let first = try XCTUnwrap(timeline.entries.first)
+        XCTAssertTrue(first.spokenSummary(at: now, language: .english, includePrevious: false).contains("Planning"))
+        record[EventMirrorRecordMapper.Key.deletedAt] = now as CKRecordValue
+        XCTAssertThrowsError(try snapshot(marker, batch.checkedMirrors(batch.shared, owner: "_other")))
+        record[EventMirrorRecordMapper.Key.isAllDay] = nil
+        XCTAssertThrowsError(try batch.checkedMirrors(batch.shared, owner: "_other"))
     }
 
     func testTicksPreserveBoundariesAndConcealLateRefresh() throws {
