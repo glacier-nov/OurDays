@@ -2554,6 +2554,9 @@ final class WidgetAgendaCloudTests: XCTestCase {
         try withSync(stable: true, writerAvailable: { online }) { sync, settings, store, scope in
             let services = AppServices(widgetSync: sync)
             XCTAssertNil(AppServices().widgetSync)
+            // A hostless XCTest process has no CloudKit container. Fail
+            // before resolving the service if its build settings drift.
+            guard !services.isCloudKitEnabled else { return XCTFail("Expected local-only unit tests") }
             let foreground = try XCTUnwrap(services.makeSyncCoordinator().widgetSync)
             let background = try XCTUnwrap(services.makeSyncCoordinator().widgetSync)
             XCTAssertTrue(foreground.host === background.host)

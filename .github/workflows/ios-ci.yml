@@ -20,12 +20,12 @@ jobs:
       - name: Verify the candidate and generate the simulator project
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "75e56e51036cda12b577057c3221985ac58811b2"
-          git switch --detach "75e56e51036cda12b577057c3221985ac58811b2"
+          test "$(git rev-parse HEAD^2)" = "394dbee291751ed20721b0abe8a9ef5503cb627e"
+          git switch --detach "394dbee291751ed20721b0abe8a9ef5503cb627e"
           xcodebuild -version
           python3 Scripts/prepare-widget-lab.py
           plutil -lint OurDaysWidgetLab.xcodeproj/project.pbxproj
-      - name: Add the lab-only URL test to the UI test target
+      - name: Add simulator lifecycle and URL tests to the UI test target
         run: |
           set -euo pipefail
           cat >> OurDaysUITests/OurDaysUITests.swift <<'SWIFT'
@@ -148,7 +148,7 @@ jobs:
           path: cards/*.png
           if-no-files-found: error
           retention-days: 5
-      - name: Verify calendar state after cold and background URL opens
+      - name: Check background return, process restart and calendar links
         run: |
           set -euo pipefail
           xcodebuild test-without-building -project OurDaysWidgetLab.xcodeproj -scheme OurDays \
@@ -157,7 +157,7 @@ jobs:
             -only-testing:OurDaysUITests/WidgetLabRouteTests
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/route.xcresult" > "$RUNNER_TEMP/route.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["passedTests"] == 2 and not d["skippedTests"] and not d["failedTests"]' "$RUNNER_TEMP/route.json"
-      - name: Report only the lab route markers
+      - name: Report only the lab lifecycle and route markers
         if: always() && env.UDID != ''
         run: |
           set -eo pipefail
