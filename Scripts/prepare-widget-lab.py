@@ -34,15 +34,14 @@ def prefix(text, anchor):
 # Use the real card and tokens, omitting unrelated app-only dependencies.
 theme = read("OurDays/Views/DesignSystem.swift")
 colors = theme[theme.index("extension Color {"):]
-write("Theme.swift", prefix(theme, "extension AvatarBackground") + colors)
-write("Language.swift", prefix(read("OurDays/Resources/ShareCalStrings.swift"), "enum CalendarMode:"))
-card = prefix(read("OurDays/Views/PartnerAgendaCard.swift"), "#if DEBUG")
+write("Theme.swift", prefix(theme, "#if !AGENDA_EXTENSION") + colors)
+write("Language.swift", prefix(read("OurDays/Resources/ShareCalStrings.swift"), "#if !AGENDA_EXTENSION"))
+card = prefix(read("OurDays/Views/PartnerAgendaCard.swift"), "#if DEBUG && !AGENDA_EXTENSION")
 # WidgetKit owns refresh, not the foreground app's TimelineView.
-card = replace_once(card, "TimelineView(.everyMinute) { context in", "Group {")
-card = replace_once(card, "max(Date(), context.date)", "Date()")
+card = replace_once(card, "#if AGENDA_EXTENSION", "#if true")
 write("Card.swift", card)
 app = read("OurDays/App/OurDaysApp.swift")
-app = replace_once(app, "RootView()", "WidgetLabHost()")
+app = replace_once(app, "RootView(todayRequest: agendaRequest)", "WidgetLabHost()")
 app = replace_once(app, "if let profileName = ShareCalLaunchDiagnosticPolicy.seedProfileName() {",
                    'do {\n            let profileName = "Viewer"')
 write("OurDaysApp.swift", app)
@@ -128,58 +127,21 @@ add_source("WidgetLab/AgendaWidget.swift", 23, [2])
 add_source("WidgetLab/CardRenderingTests.swift", 27, [1])
 for index, file in enumerate(("Theme", "Language", "Card"), 24):
     add_source(f"{project.name}/Fixture/{file}.swift", index, [2] if file == "Language" else [1, 2])
-section("PBXGroup", f"""{uid(11)} = {{
+section("PBXGroup", f"""{uid(60)} = {{
     isa = PBXGroup; children = ({', '.join(uid(n) for n in range(20, 28))},);
     name = WidgetLab; sourceTree = "<group>";
 }};""")
-insert("11A000250000000000000001 /* Products */,", uid(11) + ",")
-for index, file in enumerate(("ZonedDayTimeline", "WidgetAgendaTimeline", "WidgetAgendaPolicy",
-                              "CalendarDisplayPreferences", "WidgetAgendaFeed", "WidgetAgendaStore"), 30):
-    ref, = re.findall(r"([A-F0-9]{24}) /\* "+file+r"\.swift \*/ = \{isa = PBXFileReference;", pbx)
-    section("PBXBuildFile", f"{uid(index)} = {{isa = PBXBuildFile; fileRef = {ref}; }};")
-    sources[2].append(uid(index))
-
+insert("11A000250000000000000001 /* Products */,", uid(60) + ",")
 for group, phase in enumerate(("11A000270000000000000001", "11A000310000000000000001")):
     anchor = f"{phase} /* Sources */ = {{\n\t\t\tisa = PBXSourcesBuildPhase;\n\t\t\tbuildActionMask = 2147483647;\n\t\t\tfiles = ("
     insert(anchor, ", ".join(sources[group]) + ",")
 
-section("PBXFileReference", f"{uid(1)} = {{isa = PBXFileReference; explicitFileType = \"wrapper.app-extension\"; includeInIndex = 0; path = {name}.appex; sourceTree = BUILT_PRODUCTS_DIR; }};")
-insert("11A000130000000000000001 /* OurDays.app */,", uid(1) + ",")
-section("PBXBuildFile", f"{uid(2)} = {{isa = PBXBuildFile; fileRef = {uid(1)}; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};")
-section("PBXContainerItemProxy", f"{uid(3)} = {{isa = PBXContainerItemProxy; containerPortal = 11A000100000000000000001; proxyType = 1; remoteGlobalIDString = {uid(4)}; remoteInfo = {name}; }};")
-section("PBXTargetDependency", f"{uid(5)} = {{isa = PBXTargetDependency; target = {uid(4)}; targetProxy = {uid(3)}; }};")
-section("PBXSourcesBuildPhase", f"{uid(6)} = {{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ({', '.join(sources[2])},); runOnlyForDeploymentPostprocessing = 0; }};")
-insert("/* End PBXContainerItemProxy section */", f"""{uid(7)} = {{
-    isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647;
-    dstPath = ""; dstSubfolderSpec = 13; files = ({uid(2)},);
-    name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0;
-}};""")
-insert("11A000280000000000000001 /* Resources */,", uid(7) + ",")
-pbx = replace_once(pbx, "dependencies = (\n\t\t\t);\n\t\t\tname = OurDays;",
-                   f"dependencies = ({uid(5)},);\n\t\t\tname = OurDays;")
-insert("11A000110000000000000001 /* OurDays */,", uid(4) + ",")
-section("PBXNativeTarget", f"""{uid(4)} = {{
-    isa = PBXNativeTarget; buildConfigurationList = {uid(8)};
-    buildPhases = ({uid(6)},); buildRules = (); dependencies = ();
-    name = {name}; productName = {name}; productReference = {uid(1)};
-    productType = "com.apple.product-type.app-extension";
-}};""")
-section("XCConfigurationList", f"""{uid(8)} = {{
-    isa = XCConfigurationList; buildConfigurations = ({uid(9)}, {uid(10)},);
-    defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug;
-}};""")
-for i, config in enumerate(("Debug", "Release"), 9):
-    section("XCBuildConfiguration", f"""{uid(i)} = {{
-        isa = XCBuildConfiguration; name = {config}; buildSettings = {{
-            APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGNING_ALLOWED = NO;
-            CURRENT_PROJECT_VERSION = 41; MARKETING_VERSION = 2.1;
-            ENABLE_DEBUG_DYLIB = NO; GENERATE_INFOPLIST_FILE = NO;
-            INFOPLIST_FILE = {project.name}/Fixture/Widget.plist;
-            LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
-            PRODUCT_BUNDLE_IDENTIFIER = org.ourdays.lab.agenda;
-            PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES;
-            SUPPORTED_PLATFORMS = iphonesimulator; TARGETED_DEVICE_FAMILY = "1,2";
-        }};
-    }};""")
+# Replace the live provider and design sources with the fixture in this copy only.
+for index in (502, 522, 36, 37, 38):
+    pbx = replace_once(pbx, uid(index) + ",", "")
+    pbx = re.sub("^" + uid(index) + r" = .*?\n", "", pbx, flags=re.M)
+insert(f"{uid(6)} = {{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (",
+       ", ".join(sources[2]) + ",")
+pbx = pbx.replace("OurDaysAgenda/Info.plist", f"{project.name}/Fixture/Widget.plist")
 (project / "project.pbxproj").write_text(pbx, encoding="utf8")
 print(project)

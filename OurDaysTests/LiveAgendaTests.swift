@@ -1,0 +1,109 @@
+import CloudKit
+import XCTest
+
+final class LiveAgendaTests: XCTestCase {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func event() -> EventMirror {
+        EventMirror(ownerMemberID: "_other", mirrorKey: "key", sourceCalendarID: "work", sourceCalendarTitle: "Work",
+            occurrenceStartDate: now, startDate: now, endDate: now.addingTimeInterval(600), isAllDay: false,
+            timeZoneIdentifier: "Europe/London", title: "Planning", location: nil, notes: nil, urlString: nil,
+            calendarColorHex: "#3A86FF", visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil, cloudKitRecordName: "mirror")
+    }
+
+    private func grant(_ rows: [EventMirror], busy: Bool = false) throws -> AgendaCoverage {
+        .init(owner: "_other", recipient: "_me", share: "share", issued: now, busyOnly: busy,
+              digest: try AgendaCoverage.fingerprint(rows, owner: "_other", since: now, busyOnly: busy))
+    }
+
+    private func snapshot(_ grant: AgendaCoverage, _ rows: [EventMirror], viewer: String = "_me",
+                          share: String = "share", at date: Date? = nil) throws -> WidgetAgendaPolicy.Snapshot {
+        try grant.snapshot(owner: "_other", recipient: viewer, share: share, at: date ?? now,
+                           name: "Lake", personal: [], shared: rows, invitations: [])
+    }
+
+    func testOnlyConfirmedEmptyMaySayEmpty() throws {
+        XCTAssertTrue(try snapshot(grant([]), []).items.isEmpty)
+        XCTAssertThrowsError(try snapshot(grant([event()]), []))
+        let stopped = AgendaCoverage(owner: "_other", recipient: "_me", share: "share", issued: now,
+                                     busyOnly: false, digest: nil)
+        XCTAssertThrowsError(try snapshot(stopped, []))
+    }
+
+    func testChangedTimeAndCancellationNeedNewEvidence() throws {
+        let row = event()
+        let original = try grant([row])
+        XCTAssertEqual(try snapshot(original, [row]).items.first?.title, "Planning")
+        row.startDate = now.addingTimeInterval(120)
+        XCTAssertThrowsError(try snapshot(original, [row]))
+        let moved = try grant([row])
+        XCTAssertEqual(try snapshot(moved, [row]).items.first?.start, row.startDate)
+        row.deletedAt = now
+        XCTAssertThrowsError(try snapshot(moved, [row]))
+        XCTAssertTrue(try snapshot(grant([]), [row]).items.isEmpty)
+    }
+
+    func testWrongViewerRepairedShareAndExpiry() throws {
+        let marker = try grant([])
+        XCTAssertThrowsError(try snapshot(marker, [], viewer: "_ex"))
+        XCTAssertThrowsError(try snapshot(marker, [], share: "new"))
+        XCTAssertThrowsError(try snapshot(marker, [], at: now.addingTimeInterval(-1)))
+        XCTAssertThrowsError(try snapshot(marker, [], at: marker.expires))
+    }
+
+    func testBusyMarkerNeverCarriesTitle() throws {
+        let row = event()
+        XCTAssertThrowsError(try grant([row], busy: true))
+        row.visibilityRawValue = EventVisibility.busyOnly.rawValue
+        let marker = try grant([row], busy: true)
+        XCTAssertNil(try snapshot(marker, [row]).items.first?.title)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(marker), as: UTF8.self).contains("Planning"))
+    }
+
+    func testTicksPreserveBoundariesAndConcealLateRefresh() throws {
+        let input = try snapshot(grant([event()]), [event()])
+        let timeline = WidgetAgendaTimeline.plan(for: .authorized(input), at: now, viewerZone: .current,
+                                                 activePartnerZone: nil, partnerCity: nil)
+        let plan = WidgetAgendaStore.Plan(publication: UUID(), language: .english, timeline: timeline)
+        let schedule = AgendaShared.schedule(plan)
+        let dates = schedule.frames.map(\.date)
+        XCTAssertEqual(dates, Set(dates).sorted())
+        XCTAssertTrue(dates.contains(now.addingTimeInterval(600)))
+        XCTAssertEqual(dates.last, now.addingTimeInterval(3600))
+        XCTAssertNil(schedule.frames.last?.publication)
+        XCTAssertLessThan(try XCTUnwrap(schedule.reload), try XCTUnwrap(dates.last))
+    }
+
+    @MainActor
+    func testHostToExtensionWithdrawalAndStaleSync() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = WidgetAgendaStore(directory: dir)
+        let host = try LiveAgenda(store: store) {}
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.currentMemberID = "_me"
+        settings.partnerShareOwnerID = "_other"
+        settings.outgoingShareParticipantIDs = ["_other"]
+        settings.iCloudSharingEnabled = true
+        settings.selectedCalendarIDs = ["work"]
+        let context = LiveAgenda.Context(settings)
+        let old = try XCTUnwrap(host.begin(context))
+        let id = try XCTUnwrap(host.begin(context))
+        let value = try snapshot(grant([event()]), [event()])
+        XCTAssertThrowsError(try host.publish(value, busyOnly: false, context: context, id: old, now: now))
+        try host.publish(value, busyOnly: false, context: context, id: id, now: now)
+        let plan = store.read(at: now, viewer: .current, fallback: .english)
+        let frame = try XCTUnwrap(plan.frames.first)
+        XCTAssertEqual(frame.resolve(in: store, renderedAt: now, viewer: .current, fallback: .english).entry.header?.name, "Lake")
+        let next = try XCTUnwrap(host.begin(context))
+        settings.partnerShareOwnerID = nil
+        host.observe(.init(settings))
+        XCTAssertThrowsError(try host.publish(value, busyOnly: false, context: context, id: next, now: now))
+        XCTAssertNil(frame.resolve(in: store, renderedAt: now, viewer: .current, fallback: .english).entry.header)
+        XCTAssertNil(store.read(at: now, viewer: .current, fallback: .english).publication)
+    }
+}

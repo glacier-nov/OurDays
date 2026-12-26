@@ -8,6 +8,8 @@ final class WidgetWriteFence {
     private var active = 0
     private var observed: (upload: UUID, generation: UUID?)?
 
+    var idleGeneration: UUID? { lock.withLock { active == 0 ? generation : nil } }
+
     func begin() {
         lock.withLock {
             active += 1
