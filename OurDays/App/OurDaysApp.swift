@@ -233,7 +233,26 @@ struct OurDaysApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            #if DEBUG && targetEnvironment(simulator)
+            if let scene = ProcessInfo.processInfo.environment["CLOCK_SCENE"] {
+                if scene == "settings" {
+                    NavigationStack { List { DualZoneSettingsLink() } }.environment(settings)
+                } else if scene.hasPrefix("rail-") {
+                    RailViewport(scrolled: scene == "rail-scrolled").environment(settings)
+                } else {
+                    ClockExample(scene: scene).environment(settings)
+                }
+            } else {
+                normalRoot
+            }
+            #else
+            normalRoot
+            #endif
+        }
+    }
+
+    private var normalRoot: some View {
+        RootView()
                 .environment(settings)
                 .environment(services)
                 .modelContainer(modelContainer)
@@ -245,6 +264,115 @@ struct OurDaysApp: App {
                     )
                     await ShareCalNotificationSetup.configure(services: services, settings: settings)
                 }
+    }
+}
+
+#if DEBUG && targetEnvironment(simulator)
+private struct RailViewport: View {
+    let scrolled: Bool
+    @State private var measuredY = -1
+
+    var body: some View {
+        let now = ISO8601DateFormatter().date(from: "2026-01-13T16:20:00Z")!
+        let zones = CalendarDisplayZones(
+            viewer: TimeZone(identifier: "Europe/London")!, partner: TimeZone(identifier: "Asia/Shanghai")!,
+            viewerCity: "伦敦", partnerCity: "上海"
+        )
+        let scale = DayTimelineScale(dayStart: now, zones: zones, hourHeight: 60)!
+        VStack(spacing: 8) {
+            DayTimelineHeader(
+                railWidth: 40, railSpacing: 6, laneSpacing: 6, laneWidth: 134,
+                myTitle: "Alex", myCount: 0, partnerTitle: "Sam", partnerCount: 0,
+                zones: zones, hasRightRail: true
+            )
+            ScrollView(.vertical) {
+                ZStack(alignment: .topLeading) {
+                    ZonedDayGrid(
+                        scale: scale, railWidth: 40, laneX: 46, laneWidth: 134,
+                        laneSpacing: 6, contentWidth: 366, referenceNow: now
+                    )
+                    .onGeometryChange(for: Int.self) { proxy in
+                        guard let bounds = proxy.bounds(of: .scrollView(axis: .vertical)) else { return -1 }
+                        return Int(bounds.minY.rounded())
+                    } action: { measuredY = $0 }
+                    DayTimelineNowIndicatorOverlay(
+                        dayStart: scale.day.start, hourHeight: 60, offsetY: 0, visibleHeight: scale.height,
+                        railWidth: 40, railSpacing: 6, contentWidth: 366, scale: scale, referenceNow: now
+                    )
+                }
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollIndicators(.hidden)
+            .frame(width: 366, height: scrolled ? 479 : 540)
+            Text("viewport-\(measuredY)").font(.caption.monospacedDigit())
         }
     }
 }
+
+private struct ClockExample: View {
+    let scene: String
+    private var azores: Bool { scene == "azores" }
+    private var narrow: Bool { scene == "narrow" || scene == "zh-small" }
+    private var same: Bool { scene == "same-zone" }
+    private var autumn: Bool { scene == "autumn" }
+    private var fractional: Bool { scene == "fractional" }
+    private var transition: Bool { autumn || scene == "spring" }
+    private var day: Date {
+        if azores { return ISO8601DateFormatter().date(from: "2026-03-28T16:00:00Z")! }
+        let date = autumn ? "2026-10-24T23:00:00Z" : (transition ? "2026-03-29T00:00:00Z" : "2026-01-13T00:00:00Z")
+        return ISO8601DateFormatter().date(from: date)!
+    }
+    private var pair: CalendarDisplayZones {
+        if azores {
+            return CalendarDisplayZones(
+                viewer: TimeZone(identifier: "Asia/Shanghai")!, partner: TimeZone(identifier: "Atlantic/Azores")!,
+                viewerCity: "上海", partnerCity: "蓬塔德尔加达"
+            )
+        }
+        if same || narrow {
+            return CalendarDisplayZones(
+                viewer: TimeZone(identifier: "Europe/London")!,
+                partner: TimeZone(identifier: same ? "Europe/London" : "Asia/Kathmandu")!,
+                viewerCity: same ? "伦敦" : "Newcastle upon Tyne",
+                partnerCity: same ? "爱丁堡" : "Kathmandu"
+            )
+        }
+        return CalendarDisplayZones(
+            viewer: TimeZone(identifier: "Europe/London")!,
+            partner: TimeZone(identifier: fractional ? "Asia/Kolkata" : "Asia/Shanghai")!,
+            viewerCity: "London", partnerCity: fractional ? "New Delhi" : "Shanghai"
+        )
+    }
+    private func at(_ minutes: Int) -> Date { day.addingTimeInterval(Double(minutes * 60)) }
+    private func event(_ name: String, _ start: Int, _ end: Int) -> EventMirror {
+        EventMirror(
+            id: name, ownerMemberID: name, mirrorKey: name, sourceCalendarID: "sample",
+            sourceCalendarTitle: "Sample", occurrenceStartDate: at(start), startDate: at(start),
+            endDate: at(end), isAllDay: false, timeZoneIdentifier: pair.viewer.identifier,
+            title: name, location: nil, notes: nil, urlString: nil, calendarColorHex: "#476DCE",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil, cloudKitRecordName: nil
+        )
+    }
+
+    var body: some View {
+        let first = azores ? 540 : (transition ? (autumn ? 90 : 30) : (fractional ? 1080 : 930))
+        let study = narrow ? "International visual communication seminar" : "Study"
+        let studio = narrow ? "Independent creative writing workshop" : "Studio"
+        GeometryReader { geometry in
+            DayAlignedTimelineView(
+                dayStart: day, myTitle: "Alex", myEvents: [event(study, first, first + 15)],
+                jointEvents: [], focusedJointEventID: nil, partnerTitle: "Sam",
+                partnerEvents: [event(studio, first, first + 60), event("Talk", first + 60, first + 90)],
+                isNightExpanded: .constant(false), availableWidth: geometry.size.width,
+                onSelect: { _ in }, onSelectJoint: { _ in },
+                commentedAnchorKeys: [], persistedMirrorIDByKey: [:], zones: scene == "off" ? nil : pair,
+                referenceNow: at(azores ? 560 : (transition ? 35 : first + 15))
+            )
+        }
+        .frame(width: narrow ? 320 : nil)
+        .preferredColorScheme(scene == "narrow" || autumn ? .dark : .light)
+        .dynamicTypeSize(scene == "narrow" ? .xxLarge : .large)
+    }
+}
+#endif
