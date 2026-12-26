@@ -24,18 +24,30 @@ enum AgendaShared {
     static func schedule(_ plan: WidgetAgendaStore.Plan) -> (frames: [WidgetAgendaStore.Frame], reload: Date?) {
         let boundaries = plan.frames
         guard let start = boundaries.first?.date, plan.publication != nil else { return (boundaries, nil) }
-        let cutoff = start.addingTimeInterval(3600)
+        let horizon = start.addingTimeInterval(3600)
+        // A timeline can end earlier when it exhausts its entry budget or the
+        // source expires. Keep that terminal state even exactly at the horizon.
+        let terminal: WidgetAgendaStore.Frame? = boundaries.last.flatMap { frame in
+            frame.publication == nil && frame.date <= horizon ? frame : nil
+        }
+        let cutoff = terminal?.date ?? horizon
         var frames: [WidgetAgendaStore.Frame] = []
         for (index, frame) in boundaries.enumerated() {
             if frame.date >= cutoff { break }
-            frames.append(frame)
-            guard let publication = frame.publication else { return (frames, plan.timeline.reloadAfter) }
+            guard let publication = frame.publication else {
+                frames.append(frame)
+                return (frames, plan.timeline.reloadAfter)
+            }
+            // Even a delayed re-render of an earlier tick must respect the
+            // terminal frame, without shortening the underlying data lease.
+            frames.append(.init(date: frame.date, publication: publication, reason: nil, concealAt: cutoff))
             let next = index + 1 < boundaries.count ? min(boundaries[index + 1].date, cutoff) : cutoff
             for tick in plan.timeline.entries[index].displayTicks(before: next) {
-                frames.append(.init(date: tick, publication: publication, reason: nil))
+                frames.append(.init(date: tick, publication: publication, reason: nil, concealAt: cutoff))
             }
         }
-        frames.append(.placeholder(at: cutoff))
-        return (frames, min(plan.timeline.reloadAfter ?? cutoff, cutoff.addingTimeInterval(-600)))
+        frames.append(terminal ?? .placeholder(at: cutoff))
+        if cutoff < horizon { return (frames, plan.timeline.reloadAfter) }
+        return (frames, min(plan.timeline.reloadAfter ?? horizon, horizon.addingTimeInterval(-600)))
     }
 }

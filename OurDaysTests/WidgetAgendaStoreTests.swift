@@ -124,6 +124,48 @@ final class WidgetAgendaStoreTests: XCTestCase {
         XCTAssertFalse(try String(contentsOf: payload, encoding: .utf8).contains("PROBE"))
     }
 
+    func testFormalScheduleStopsEarlierFramesAtTheHorizonOrLeaseEnd() throws {
+        for lifetime in [180.0, 3600.0, 7200.0] {
+            try writer.reset(to: .titles, display: display)
+            let event = Agenda.Item(title: "LONG_PROBE", start: now, end: at(8000))
+            let snapshot = Agenda.Snapshot(partnerName: "River", coverage: now..<at(700_000),
+                                           validUntil: at(lifetime), items: [event])
+            XCTAssertTrue(try send(.verified(snapshot, verifiedAt: now, revision: 1)))
+            let schedule = AgendaShared.schedule(plan())
+            let stop = at(min(lifetime, 3600))
+            let terminal = try XCTUnwrap(schedule.frames.last)
+            XCTAssertEqual(terminal.date, stop)
+            XCTAssertNil(terminal.publication)
+            XCTAssertEqual(terminal.reason, lifetime <= 3600 ? .expired : .waiting)
+            if lifetime >= 3600 { XCTAssertEqual(schedule.reload, at(3000)) }
+            let oldTick = try XCTUnwrap(schedule.frames.dropLast().last)
+            XCTAssertNotNil(oldTick.resolve(in: reader, renderedAt: stop.addingTimeInterval(-0.25),
+                                            viewer: viewer, fallback: .english).entry.header)
+            for frame in schedule.frames {
+                let late = frame.resolve(in: reader, renderedAt: stop, viewer: viewer, fallback: .english).entry
+                XCTAssertNil(late.header)
+                XCTAssertNil(late.timer)
+                XCTAssertFalse(late.spokenSummary(at: stop, language: .english, includePrevious: true).contains("PROBE"))
+            }
+            // A fresh timeline may still use an unexpired offline publication.
+            XCTAssertEqual(plan(3600).publication != nil, lifetime > 3600)
+        }
+    }
+
+    func testFormalScheduleCannotReuseATickAfterItsBoundaryBudgetRunsOut() throws {
+        XCTAssertTrue(try send(update()))
+        let limited = reader.read(at: now, viewer: viewer, fallback: .english, limit: 1)
+        let schedule = AgendaShared.schedule(limited)
+        XCTAssertEqual(schedule.reload, now)
+        XCTAssertEqual(schedule.frames.last?.date, at(60))
+        XCTAssertEqual(schedule.frames.last?.reason, .waiting)
+        let retained = try XCTUnwrap(schedule.frames.first)
+        let stale = retained.resolve(in: reader, renderedAt: at(61), viewer: viewer, fallback: .english).entry
+        XCTAssertNil(stale.header)
+        XCTAssertEqual(stale.spokenSummary(at: at(61), language: .english, includePrevious: false), "Waiting for sync")
+        XCTAssertNotNil(plan(61).publication)
+    }
+
     func testOfflineAndChangingZonesCannotExtendExpiry() throws {
         XCTAssertTrue(try send(update()))
         let original = plan()
