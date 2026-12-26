@@ -131,6 +131,69 @@ final class WidgetLabTests: XCTestCase {
         }
     }
 
+    func testExpiryLeadHidesLateAndPrerenderedFramesWithoutShorteningTheLease() throws {
+        let store = try temporaryStore()
+        let start = Date(timeIntervalSince1970: 1_800_000_005.25)
+        func at(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
+        func read(_ seconds: Double) -> WidgetAgendaStore.Plan {
+            store.read(at: at(seconds), viewer: .current, fallback: .english)
+        }
+        try WidgetLab.apply(.start, to: store, at: start)
+        let baseline = read(0)
+        for lead in [0, 1, WidgetLab.expiryLead, 15, 180] {
+            let cutoff = 180 - lead
+            let frames = WidgetLab.frames(for: baseline, lead: lead)
+            XCTAssertEqual(frames.map(\.date), Array(Set(frames.map(\.date))).sorted())
+            XCTAssertEqual(frames.last?.date, at(180))
+            let neutral = try XCTUnwrap(frames.first { $0.publication == nil })
+            XCTAssertEqual(neutral.date, at(cutoff))
+            for frame in frames {
+                for instant in [start, at(cutoff), at(179.999), at(181)] {
+                    let entry = frame.resolve(in: store, renderedAt: instant, viewer: .current, fallback: .english).entry
+                    if max(instant, frame.date) >= at(cutoff) {
+                        XCTAssertNil(entry.header)
+                        XCTAssertNil(entry.timer)
+                        guard case .unavailable = entry.state else { return XCTFail("Sensitive entry") }
+                    } else {
+                        XCTAssertNotNil(entry.header)
+                    }
+                }
+            }
+            if lead > 0 {
+                let late = WidgetLab.frames(for: read(179.9), lead: lead)
+                XCTAssertEqual(late.first?.date, at(179.9))
+                XCTAssertTrue(late.allSatisfy { $0.publication == nil })
+            }
+        }
+        XCTAssertEqual(read(179.99).publication, baseline.publication)
+        XCTAssertNil(read(180).publication)
+    }
+
+    func testGuardedFramesCannotReviveAfterPermissionOrIdentityChanges() throws {
+        let store = try temporaryStore()
+        let start = Date(timeIntervalSince1970: 1_800_000_005)
+        for action in [WidgetLab.Scenario.busy, .hide, .unpair, .replace] {
+            try WidgetLab.apply(.start, to: store, at: start)
+            let plan = store.read(at: start, viewer: .current, fallback: .english)
+            let old = WidgetLab.frames(for: plan, lead: WidgetLab.expiryLead)
+            let change = start.addingTimeInterval(20)
+            var closed = false
+            try WidgetLab.apply(action, to: store, at: change) {
+                closed = true
+                XCTAssertNil(store.read(at: change, viewer: .current, fallback: .english).publication)
+            }
+            XCTAssertTrue(closed)
+            for frame in old {
+                for delay in [0.0, 50, 154, 180] {
+                    let entry = frame.resolve(in: store, renderedAt: change.addingTimeInterval(delay),
+                                              viewer: .current, fallback: .english).entry
+                    XCTAssertNil(entry.header)
+                    XCTAssertNil(entry.timer)
+                }
+            }
+        }
+    }
+
     func testRouteAllowsOnlyFixedTodayAction() throws {
         XCTAssertTrue(WidgetLab.accepts(WidgetLab.destination))
         for other in ["?id=42", "#other", "/", "/../today", "?"] {

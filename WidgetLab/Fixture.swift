@@ -15,7 +15,11 @@ enum WidgetLab {
     // The extension renders the city clock as text. Fill the three-minute
     // experiment with wall-minute entries, without requesting more reloads.
     // Keep every structural boundary, including subsecond expiry and midnight.
-    static func frames(for plan: WidgetAgendaStore.Plan) -> [WidgetAgendaStore.Frame] {
+    // Experimental treatment for the three-minute simulator fixture only.
+    // Compare against lead zero. No assumption about WidgetKit latency.
+    static let expiryLead: TimeInterval = 5
+
+    static func frames(for plan: WidgetAgendaStore.Plan, lead: TimeInterval = 0) -> [WidgetAgendaStore.Frame] {
         let boundaries = plan.frames
         guard let start = boundaries.first?.date, plan.publication != nil else { return boundaries }
         let horizon = start.addingTimeInterval(180)
@@ -31,7 +35,18 @@ enum WidgetLab {
                 tick = tick.addingTimeInterval(60)
             }
         }
-        return result
+        guard lead > 0, lead.isFinite, let last = result.last, last.reason == .expired else {
+            return result
+        }
+        let cutoff = max(start, last.date.addingTimeInterval(-lead))
+        // Drop minute ticks in the hidden interval, even after a late reload.
+        var guarded = result.prefix { $0.date < cutoff }.map { frame in
+            WidgetAgendaStore.Frame(date: frame.date, publication: frame.publication,
+                                    reason: frame.reason, concealAt: cutoff)
+        }
+        if cutoff < last.date { guarded.append(.placeholder(at: cutoff)) }
+        guarded.append(last)
+        return guarded
     }
 
     // Both the synthetic driver and reader run inside the lab extension.
@@ -48,7 +63,8 @@ enum WidgetLab {
 
     enum Failure: Error { case failedPublication }
 
-    static func apply(_ scenario: Scenario, to store: WidgetAgendaStore, at date: Date) throws {
+    static func apply(_ scenario: Scenario, to store: WidgetAgendaStore, at date: Date,
+                      onWithdrawal: () -> Void = {}) throws {
         try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         let prior = store.read(at: date, viewer: .current, fallback: .english)
         let edit = scenario == .busy || scenario == .cancel
@@ -70,6 +86,7 @@ enum WidgetLab {
             language: .english, zones: preferences.zones(viewer: .current, locale: AppLanguage.english.locale)
         )
         try writer.reset(to: level, display: display)
+        onWithdrawal()
         guard level.blocked == nil else { return }
         let expiry = edit ? prior.timeline.entries.last?.date ?? date : date.addingTimeInterval(180)
         let start = expiry.addingTimeInterval(-180)

@@ -43,6 +43,71 @@ enum WidgetAgendaSourcePolicy {
     }
 }
 
+/// In-memory verification contract, not a CloudKit schema. A future source
+/// must invalidate its previous version BEFORE writing and independently
+/// confirm each step (including successful no-ops) after the last retry.
+/// Never synthesize these confirmations from the downloaded records.
+struct WidgetUploadReceipt {
+    struct Version: Equatable {
+        let scope: WidgetAgendaHost.Scope
+        let revision: UInt64
+        let upload: UUID
+    }
+
+    enum Step: CaseIterable {
+        case authorizedCalendars, overlappingOccurrences, saves, deletions
+        case invitationRetries, personalSnapshot, sharedSnapshot
+    }
+
+    // Capture values, never the importer's mutable model references.
+    // These comparisons are for synthetic host validation only. Do not
+    // serialize titles, IDs or per-calendar inventories into a shared store.
+    struct Contents: Equatable {
+        private enum Row: Hashable {
+            case mirror(String, String, String, Date, Date, Date, Bool, String, String, Date?)
+            case invitation(String, String, String, String, Date, Date, Bool, String, Date, Date, String?)
+        }
+        private let rows: Set<Row>
+        fileprivate let unique: Bool
+
+        init(mirrors: [EventMirror], invitations: [EventInvitation]) {
+            var result = Set<Row>()
+            for item in mirrors {
+                result.insert(.mirror(item.ownerMemberID, item.mirrorKey, item.sourceCalendarID,
+                                      item.occurrenceStartDate, item.startDate, item.endDate, item.isAllDay,
+                                      item.visibilityRawValue, item.title, item.deletedAt))
+            }
+            for item in invitations {
+                result.insert(.invitation(item.id, item.creatorMemberID, item.inviteeMemberID, item.title,
+                                          item.startDate, item.endDate, item.isAllDay, item.statusRawValue,
+                                          item.createdAt, item.updatedAt, item.createdLocalEventID))
+            }
+            rows = result
+            unique = result.count == mirrors.count + invitations.count
+        }
+    }
+
+    let version: Version
+    var completed: [Step: Version]
+    var verifiedAt: Date
+    var validUntil: Date
+    let mirrorCoverage: Range<Date>
+    var invitationCoverage: Range<Date>
+    let expected: Contents
+
+    func matches(scope: WidgetAgendaHost.Scope, before: Version, after: Version, at now: Date,
+                 mirrors: [EventMirror], invitations: [EventInvitation]) -> Bool {
+        guard scope.isValid, version.scope == scope, version.revision > 0,
+              before == version, after == version,
+              Step.allCases.allSatisfy({ completed[$0] == version }),
+              verifiedAt <= now, now < validUntil,
+              scope.occurrenceWindows.contains(where: { $0.contains(now) }),
+              mirrorCoverage.contains(now), invitationCoverage.contains(now),
+              expected.unique else { return false }
+        return expected == Contents(mirrors: mirrors, invitations: invitations)
+    }
+}
+
 /// One instance per app process. Reconcile on every identity or permission
 /// change, before starting a read and again after the last suspension point.
 /// No SwiftData objects or authority identifiers cross into the extension.

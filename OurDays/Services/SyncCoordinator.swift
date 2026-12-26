@@ -1444,12 +1444,15 @@ struct WidgetAgendaSync {
     typealias Host = WidgetAgendaHost
     let host: Host
     let authority: () -> Host.Authority
+    // Capture independently before any suspension or zone read.
+    let uploadAtStart: () -> WidgetUploadReceipt.Version?
     let verify: (WidgetZoneBatch) -> WidgetZoneBatch.Evidence?
 
     struct Request {
         let scope: Host.Scope
         let ticket: Host.Ticket
         let pairingChanges: Int
+        let upload: WidgetUploadReceipt.Version?
     }
 
     private func current(_ settings: SettingsStore) -> Host.Authority {
@@ -1471,7 +1474,8 @@ struct WidgetAgendaSync {
                 language: settings.appLanguage, zones: settings.calendarDisplayZones(viewer: .current)
             ))
             guard case .paired(let scope) = value, let ticket = host.begin() else { return nil }
-            return Request(scope: scope, ticket: ticket, pairingChanges: settings.localPairingChangeCount)
+            return Request(scope: scope, ticket: ticket, pairingChanges: settings.localPairingChangeCount,
+                           upload: uploadAtStart())
         } catch {
             syncInfo("Widget store unavailable at sync start")
             return nil
@@ -1495,10 +1499,14 @@ struct WidgetAgendaSync {
         let accountMatches = account == request.scope.viewer
         if !Task.isCancelled, unchanged, accountMatches, let batch, batch.scope == request.scope {
             do {
-                result = try batch.publication(
-                    evidence: verify(batch), partnerName: settings.partnerDisplayName,
-                    localInvitations: localInvitations()
-                )
+                let local = try localInvitations()
+                let evidence = verify(batch)
+                if evidence == nil || evidence?.before == request.upload {
+                    result = try batch.publication(
+                        evidence: evidence, partnerName: settings.partnerDisplayName,
+                        localInvitations: local, at: now
+                    )
+                }
             } catch {
                 syncInfo("Widget agenda reconciliation failed")
             }
