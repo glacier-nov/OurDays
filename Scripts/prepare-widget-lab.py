@@ -53,12 +53,15 @@ tab = replace_once(tab, "private var selectedDate = Date()",
                    "private var selectedDate = WidgetLabCalendar.yesterday()")
 tab = replace_once(tab, "private var mode: CalendarMode = .day",
                    "private var mode: CalendarMode = .week")
-guidance = "    var setupGuidanceStep: CalendarSetupGuidanceStep? {"
 refresh = "    private func refreshLocalDisplayMirrors() {"
-for anchor, body in [(guidance, "nil"),
-                     (refresh, "localDisplayMirrors = WidgetLabCalendar.events(owner: settings.currentMemberID)")]:
-    original_body = tab.split(anchor, 1)[1].split("\n    }", 1)[0]
-    tab = replace_once(tab, anchor + original_body, anchor + "\n        " + body)
+original_body = tab.split(refresh, 1)[1].split("\n    }", 1)[0]
+tab = replace_once(tab, refresh + original_body,
+                   refresh + "\n        localDisplayMirrors = WidgetLabCalendar.events(owner: settings.currentMemberID)")
+# Keep the app's actual setup policy and view hierarchy. The optional test
+# input represents an accessible local source; it grants no EventKit access.
+tab = replace_once(tab, "authorizationState: authorizationState,\n            selectedCalendarIDs: settings.selectedCalendarIDs,",
+                   """authorizationState: WidgetLabCalendar.hasSource ? .fullAccess : authorizationState,
+            selectedCalendarIDs: WidgetLabCalendar.hasSource ? ["widget-lab"] : settings.selectedCalendarIDs,""")
 tab = replace_once(tab, "authorizationState = services.calendarAccess.authorizationState()",
                    "authorizationState = .unknown")
 tab = replace_once(tab, "todayTarget = target", """todayTarget = target
@@ -137,7 +140,7 @@ for group, phase in enumerate(("11A000270000000000000001", "11A00031000000000000
     insert(anchor, ", ".join(sources[group]) + ",")
 
 # Replace the live provider and design sources with the fixture in this copy only.
-for index in (502, 522, 36, 37, 38):
+for index in (522, 36, 37, 38):
     pbx = replace_once(pbx, uid(index) + ",", "")
     pbx = re.sub("^" + uid(index) + r" = .*?\n", "", pbx, flags=re.M)
 insert(f"{uid(6)} = {{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (",

@@ -6,6 +6,10 @@ import OSLog
 #endif
 
 enum WidgetLabCalendar {
+    static var hasSource: Bool {
+        ProcessInfo.processInfo.arguments.contains("-WidgetLabSource")
+    }
+
     static func yesterday(now: Date = .now, calendar: Calendar = .current) -> Date {
         calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)) ?? now
     }

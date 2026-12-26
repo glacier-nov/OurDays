@@ -20,8 +20,10 @@ private struct Provider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         let plan = WidgetLab.store.read(at: Date(), viewer: .current, fallback: .english)
-        let policy = plan.timeline.reloadAfter.map { TimelineReloadPolicy.after($0) } ?? .never
-        completion(Timeline(entries: WidgetLab.frames(for: plan, lead: WidgetLab.expiryLead), policy: policy))
+        // Use the same expiry boundary as the shipping provider, without the
+        // experimental five-second lead used by earlier simulator builds.
+        let schedule = AgendaShared.schedule(plan)
+        completion(Timeline(entries: schedule.frames, policy: schedule.reload.map { .after($0) } ?? .never))
     }
 }
 
