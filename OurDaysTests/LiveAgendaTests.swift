@@ -187,7 +187,7 @@ final class LiveAgendaTests: XCTestCase {
                 let proof = try marker(rows, at: issued)
                 let value = try snapshot(proof, rows, at: received)
                 let context = LiveAgenda.Context(settings)
-                try host.publish(value, marker: proof, context: context, id: XCTUnwrap(host.begin(context)),
+                try host.publish(value, marker: proof, share: "share", context: context, id: XCTUnwrap(host.begin(context)),
                                  now: received, viewer: london)
                 let plan = store.read(at: received, viewer: london, fallback: .english)
                 XCTAssertEqual(try agenda(plan).previous?.title, "Overnight")
@@ -240,7 +240,7 @@ final class LiveAgendaTests: XCTestCase {
                     name: "Lake", personal: [], shared: [], invitations: [invite])
                 let context = LiveAgenda.Context(settings)
                 let stale = try XCTUnwrap(host.begin(context))
-                try host.publish(value, marker: proof, context: context, id: stale, now: now, invitations: [invite])
+                try host.publish(value, marker: proof, share: "share", context: context, id: stale, now: now, invitations: [invite])
                 let old = store.read(at: now, viewer: .current, fallback: .english)
                 XCTAssertEqual(try agenda(old).current?.title, "Call")
                 let request = try XCTUnwrap(host.begin(context))
@@ -274,7 +274,7 @@ final class LiveAgendaTests: XCTestCase {
                 let proof = try marker(rows, at: instant)
                 let value = try snapshot(proof, rows, at: instant)
                 let context = LiveAgenda.Context(settings)
-                try host.publish(value, marker: proof, context: context, id: XCTUnwrap(host.begin(context)),
+                try host.publish(value, marker: proof, share: "share", context: context, id: XCTUnwrap(host.begin(context)),
                                  now: instant, viewer: london)
                 let offline = try XCTUnwrap(host.begin(context))
                 host.observe(context, at: instant, viewer: haikou, systemZoneChanged: true)
@@ -326,7 +326,7 @@ final class LiveAgendaTests: XCTestCase {
             try row("Probe2", date("13T10:00"), date("13T11:00")),
             try row("Probe3", date("13T11:30"), date("13T12:00"))
         ]
-        let full = try marker(rows, at: instant)
+        let full = try marker(rows, at: instant.addingTimeInterval(-60))
         let original = try snapshot(full, rows, at: instant)
         for row in rows { row.visibility = .busyOnly }
         let busy = try marker(rows, at: instant, busy: true)
@@ -335,7 +335,7 @@ final class LiveAgendaTests: XCTestCase {
             try withHost { host, store, settings in
                 let context = LiveAgenda.Context(settings)
                 let first = try XCTUnwrap(host.begin(context))
-                try host.publish(original, marker: full, context: context, id: first, now: instant, viewer: london)
+                try host.publish(original, marker: full, share: "share", context: context, id: first, now: instant, viewer: london)
                 let old = store.read(at: instant, viewer: london, fallback: .english)
                 XCTAssertEqual(try agenda(old).additionalCount, 1)
                 let frame = try XCTUnwrap(old.frames.first)
@@ -348,7 +348,7 @@ final class LiveAgendaTests: XCTestCase {
                 if mirrorsFirst {
                     host.receivedMirrors(rows, id: active)
                 } else {
-                    host.receivedCoverage(busy, id: active)
+                    host.receivedCoverage(busy, id: active, at: instant)
                 }
                 XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
                 let hidden = frame.resolve(in: store, renderedAt: instant, viewer: london, fallback: .english).entry
@@ -361,8 +361,8 @@ final class LiveAgendaTests: XCTestCase {
                 settings.calendarDisplay.selectPartnerZone(try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai")))
                 host.observe(.init(settings), at: instant, viewer: london)
                 XCTAssertNil(store.read(at: instant, viewer: london, fallback: .english).publication)
-                try host.publish(redacted, marker: busy, context: context, id: active, now: instant, viewer: london)
-                XCTAssertThrowsError(try host.publish(original, marker: full, context: context, id: late, now: instant))
+                try host.publish(redacted, marker: busy, share: "share", context: context, id: active, now: instant, viewer: london)
+                XCTAssertThrowsError(try host.publish(original, marker: full, share: "share", context: context, id: late, now: instant))
                 XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("Probe"))
                 let current = try agenda(store.read(at: instant, viewer: london, fallback: .english))
                 XCTAssertTrue(current.usesPartnerTime)
@@ -378,7 +378,7 @@ final class LiveAgendaTests: XCTestCase {
                 var withdrawal = busy
                 withdrawal.withdrawn = true
                 let request = try XCTUnwrap(host.begin(.init(settings)))
-                host.receivedCoverage(withdrawal, id: request)
+                host.receivedCoverage(withdrawal, id: request, at: gap)
                 XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
                 settings.calendarDisplay.isEnabled = false
                 host.observe(.init(settings), at: gap, viewer: london)
@@ -388,8 +388,110 @@ final class LiveAgendaTests: XCTestCase {
                 settings.partnerShareOwnerID = "_new"
                 settings.outgoingShareParticipantIDs = ["_new"]
                 host.observe(.init(settings), at: gap, viewer: london)
-                XCTAssertThrowsError(try host.publish(redacted, marker: busy, context: context, id: request, now: gap))
+                XCTAssertThrowsError(try host.publish(redacted, marker: busy, share: "share", context: context, id: request, now: gap))
                 XCTAssertNil(store.read(at: gap, viewer: london, fallback: .english).publication)
+            }
+        }
+    }
+
+    @MainActor
+    func testFreshRequestCannotReplayPreDowngradeGrantOrWithdrawal() throws {
+        let start = try date("13T10:00")
+        let change = try date("13T10:05")
+        let replay = try date("13T10:06")
+        let restore = try date("13T10:07")
+        let end = try date("13T11:00")
+        let rows = [row("Probe", start, end)]
+        let hidden = [row("Probe", start, end)]
+        hidden[0].visibility = .busyOnly
+        let full = try marker(rows, at: start)
+        let busy = try marker(hidden, at: change, busy: true)
+        let stopped = AgendaCoverage(owner: "_other", recipient: "_me", share: "share", issued: change,
+                                     busyOnly: false, digest: nil, withdrawn: true)
+        for updated in [busy, stopped] {
+            try withHost { host, store, settings in
+                let context = LiveAgenda.Context(settings)
+                let first = try XCTUnwrap(host.begin(context))
+                try host.publish(snapshot(full, rows, at: start), marker: full, share: "share",
+                                 context: context, id: first, now: start)
+                let frame = try XCTUnwrap(store.read(at: start, viewer: .current, fallback: .english).frames.first)
+                let next = try XCTUnwrap(host.begin(context))
+                host.receivedCoverage(updated, id: next, at: change)
+                if updated.withdrawn {
+                    XCTAssertFalse(host.confirmCoverage(updated, share: "share", id: next, at: change))
+                } else {
+                    try host.publish(snapshot(updated, hidden, at: change), marker: updated, share: "share",
+                                     context: context, id: next, now: change)
+                    XCTAssertNil(try agenda(store.read(at: change, viewer: .current, fallback: .english)).current?.title)
+                }
+                let fresh = try XCTUnwrap(host.begin(context))
+                host.receivedCoverage(full, id: fresh, at: replay)
+                host.receivedMirrors(rows, id: fresh)
+                host.receivedCoverage(full, id: fresh, at: replay)
+                let old = try snapshot(full, rows, at: replay)
+                XCTAssertThrowsError(try host.publish(old, marker: full, share: "share",
+                                                      context: context, id: fresh, now: replay))
+                XCTAssertNil(store.read(at: replay, viewer: .current, fallback: .english).publication)
+                XCTAssertNil(frame.resolve(in: store, renderedAt: replay, viewer: .current, fallback: .english).entry.header)
+                let restored = try marker(rows, at: restore)
+                let newest = try XCTUnwrap(host.begin(context))
+                try host.publish(snapshot(restored, rows, at: restore), marker: restored, share: "share",
+                                 context: context, id: newest, now: restore)
+                XCTAssertEqual(try agenda(store.read(at: restore, viewer: .current, fallback: .english)).current?.title,
+                               "Probe")
+            }
+        }
+    }
+
+    @MainActor
+    func testConflictingGrantsRequireLaterEvidenceWithinOneShare() throws {
+        try withHost { host, store, settings in
+            let context = LiveAgenda.Context(settings)
+            let full = try grant([event()])
+            let later = now.addingTimeInterval(120)
+            let conflict = AgendaCoverage(owner: "_other", recipient: "_me", share: "share", issued: now,
+                                          busyOnly: false, digest: nil, withdrawn: true)
+            let first = try XCTUnwrap(host.begin(context))
+            XCTAssertTrue(host.confirmCoverage(full, share: "share", id: first, at: now))
+            XCTAssertTrue(host.confirmCoverage(full, share: "share", id: first, at: now))
+            XCTAssertFalse(host.confirmCoverage(conflict, share: "share", id: first, at: now))
+            let retry = try XCTUnwrap(host.begin(context))
+            XCTAssertFalse(host.confirmCoverage(full, share: "share", id: retry, at: later))
+            let wrong = AgendaCoverage(owner: "_other", recipient: "_me", share: "wrong", issued: later,
+                                       busyOnly: false, digest: nil, withdrawn: true)
+            let check = try XCTUnwrap(host.begin(context))
+            XCTAssertFalse(host.confirmCoverage(wrong, share: "share", id: check, at: later))
+            let other = AgendaCoverage(owner: "_other", recipient: "_me", share: "wrong", issued: now,
+                                       busyOnly: false, digest: full.digest)
+            let switched = try XCTUnwrap(host.begin(context))
+            XCTAssertTrue(host.confirmCoverage(other, share: "wrong", id: switched, at: later))
+            let valid = try marker([event()], at: now.addingTimeInterval(60))
+            let resumed = try XCTUnwrap(host.begin(context))
+            host.receivedCoverage(wrong, id: check, at: later)
+            try host.publish(snapshot(valid, [event()], at: later), marker: valid, share: "share",
+                             context: context, id: resumed, now: later)
+            XCTAssertNotNil(store.read(at: later, viewer: .current, fallback: .english).publication)
+        }
+    }
+
+    @MainActor
+    func testBackgroundPairChangeClosesOnlyTheCurrentRequest() throws {
+        for clear in [true, false] {
+            try withHost { host, store, settings in
+                let context = LiveAgenda.Context(settings)
+                let full = try grant([event()])
+                let first = try XCTUnwrap(host.begin(context))
+                let value = try snapshot(full, [event()])
+                try host.publish(value, marker: full, share: "share", context: context, id: first, now: now)
+                let current = try XCTUnwrap(host.begin(context))
+                if clear { settings.clearPairingState() }
+                else { settings.partnerShareOwnerID = "_new" }
+                host.revalidatePair(.init(settings), id: first)
+                XCTAssertNotNil(store.read(at: now, viewer: .current, fallback: .english).publication)
+                host.revalidatePair(.init(settings), id: current)
+                XCTAssertNil(store.read(at: now, viewer: .current, fallback: .english).publication)
+                XCTAssertThrowsError(try host.publish(value, marker: full, share: "share",
+                                                      context: context, id: current, now: now))
             }
         }
     }
@@ -402,8 +504,8 @@ final class LiveAgendaTests: XCTestCase {
             let id = try XCTUnwrap(host.begin(context))
             let marker = try grant([event()])
             let value = try snapshot(marker, [event()])
-            XCTAssertThrowsError(try host.publish(value, marker: marker, context: context, id: old, now: now))
-            try host.publish(value, marker: marker, context: context, id: id, now: now)
+            XCTAssertThrowsError(try host.publish(value, marker: marker, share: "share", context: context, id: old, now: now))
+            try host.publish(value, marker: marker, share: "share", context: context, id: id, now: now)
             let plan = store.read(at: now, viewer: .current, fallback: .english)
             let frame = try XCTUnwrap(plan.frames.first)
             XCTAssertEqual(frame.resolve(in: store, renderedAt: now, viewer: .current, fallback: .english).entry.header?.name, "Lake")
@@ -415,7 +517,7 @@ final class LiveAgendaTests: XCTestCase {
             let next = try XCTUnwrap(host.begin(context))
             settings.partnerShareOwnerID = nil
             host.observe(.init(settings))
-            XCTAssertThrowsError(try host.publish(value, marker: marker, context: context, id: next, now: now))
+            XCTAssertThrowsError(try host.publish(value, marker: marker, share: "share", context: context, id: next, now: now))
             XCTAssertNil(frame.resolve(in: store, renderedAt: now, viewer: .current, fallback: .english).entry.header)
             XCTAssertNil(store.read(at: now, viewer: .current, fallback: .english).publication)
         }

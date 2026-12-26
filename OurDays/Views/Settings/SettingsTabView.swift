@@ -1101,6 +1101,7 @@ struct SettingsTabView: View {
         ShareCalOutgoingSharePrewarm.shared.discard()
         do {
             try await cloudKit.stopSharing(ownerMemberID: settings.currentMemberID)
+            LiveAgenda.shared?.invalidate(.unpaired)
         } catch {
             errorMessage = CloudKitSharingFailureMessage.userFacingMessage(for: error)
             return
@@ -1146,6 +1147,7 @@ struct SettingsTabView: View {
         do {
             ShareCalOutgoingSharePrewarm.shared.discard()
             try await cloudKit.deleteICloudData(ownerMemberID: settings.currentMemberID)
+            LiveAgenda.shared?.invalidate(.unpaired)
             try ShareCalLocalDataCleanupService.purge(modelContext: modelContext)
             cloudKitDiagnosticMessage = nil
             settings.clearPairingState()
