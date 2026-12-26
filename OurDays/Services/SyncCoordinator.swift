@@ -1,5 +1,6 @@
 import BackgroundTasks
 import Foundation
+import CloudKit
 import Observation
 import OSLog
 import SwiftData
@@ -242,6 +243,10 @@ struct SyncCoordinator {
         settings.lastSyncError = nil
         var timing = SyncTimingLog()
         syncInfo("foregroundSync begin")
+        let live = cloudKit == nil || widgetSync != nil ? nil : LiveAgenda.shared
+        var liveID: UUID?
+        var liveZone: CKRecordZone.ID?
+        defer { if let liveID { live?.abort(liveID) } }
         let widgetRequest = widgetSync?.begin(settings, writes: cloudKit?.widgetWrites)
         var widgetRead: ((WidgetAgendaHost.Scope) async throws -> WidgetZoneBatch?)?
         defer {
@@ -303,6 +308,10 @@ struct SyncCoordinator {
                 accessRequests: localAccessRequests
             )
             let window = CalendarSharingWindowPolicy.enclosingInterval(for: sharingWindows)
+            if let live { liveID = live.begin(.init(settings)) }
+            let canCertify = liveID != nil && calendarAccess.authorizationState().canReadEvents &&
+                settings.selectedCalendarIDs.isSubset(of: Set(calendarAccess.calendars().map(\.id))) &&
+                sharingWindows.contains { $0.start <= syncedAt && $0.end >= syncedAt.addingTimeInterval(AgendaCoverage.horizon) }
             let sourceEvents = calendarAccess.events(
                 from: window.start,
                 to: window.end,
@@ -424,6 +433,10 @@ struct SyncCoordinator {
                 sharingWindows: sharingWindows,
                 keptKeys: keptKeys
             ).filter { !adoption.heldKeys.contains($0.mirrorKey) }
+            let expectedDigest = canCertify && adoption.heldKeys.isEmpty && !isRunningOnMac
+                ? try? AgendaCoverage.fingerprint(mirrors, owner: settings.currentMemberID, since: syncedAt,
+                                                  busyOnly: settings.defaultVisibility == .busyOnly)
+                : nil
             // Shadows are recorded without an upload stamp; the stamp is set
             // only after CloudKit writes succeed, so events synced before
             // pairing still upload once a partner exists.
@@ -890,6 +903,10 @@ struct SyncCoordinator {
                     ownCalendarIDs: ownCalendarIDs,
                     now: syncedAt
                 )
+                if liveID != nil, fetchedSharedZoneIDs.count == 1, activeSharedZoneIDs.count == 1,
+                   Set(outgoingParticipantIDs) == [activeSharedZoneIDs[0].ownerName] {
+                    liveZone = activeSharedZoneIDs[0]
+                }
                 if widgetRequest != nil, fetchedSharedZoneIDs.count == 1, activeSharedZoneIDs.count == 1 {
                     widgetRead = { scope in
                         try await cloudKit.fetchWidgetZones(scope: scope, sharedZoneIDs: activeSharedZoneIDs)
@@ -912,6 +929,7 @@ struct SyncCoordinator {
                         timing.mark("cloudExpiredTombstonesPurged count=\(expiredTombstones.count)")
                     } catch {
                         widgetRead = nil
+                        liveZone = nil
                         syncInfo("foregroundSync expired tombstone purge failed; retrying next sync error=\(error.localizedDescription)")
                     }
                 }
@@ -929,6 +947,15 @@ struct SyncCoordinator {
             try purgeShadows(mirrorKeys: hardDeletedMirrorKeys, modelContext: modelContext)
 
             await postPendingNotifications(modelContext: modelContext, settings: settings, syncedAt: syncedAt)
+            if let live, let liveID, let liveZone, let cloudKit, settings.lastSyncError == nil {
+                do {
+                    try await live.finish(liveID, settings: settings, cloud: cloudKit, access: calendarAccess,
+                                          started: syncedAt, expectedDigest: expectedDigest,
+                                          zone: liveZone, modelContext: modelContext)
+                } catch {
+                    syncInfo("Widget coverage unavailable")
+                }
+            }
             if let widgetSync, let widgetRequest, let widgetRead, let cloudKit {
                 await widgetSync.refreshAfterWrites(widgetRequest, settings: settings, writes: cloudKit.widgetWrites,
                                                     read: widgetRead, account: { try await cloudKit.fetchCurrentUserRecordID() }) {
@@ -1418,8 +1445,7 @@ final class ShareCalBackgroundSyncRunner {
     }
 }
 
-/// Opt-in at the coordinator boundary. The app has no production evidence
-/// provider yet, so a normal sync neither creates a store nor publishes.
+/// Injected receipt protocol for isolated tests. LiveAgenda uses sender coverage instead.
 @MainActor
 struct WidgetAgendaSync {
     typealias Host = WidgetAgendaHost

@@ -21,6 +21,7 @@ enum AppLanguage: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+#if !AGENDA_EXTENSION
 enum CalendarMode: String, CaseIterable, Identifiable {
     case day = "Day"
     case week = "Week"
@@ -1188,3 +1189,5 @@ extension ShareCalStrings {
         )
     }
 }
+
+#endif

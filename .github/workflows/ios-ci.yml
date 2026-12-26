@@ -11,7 +11,7 @@ jobs:
   test:
     if: github.repository == 'glacier-nov/OurDays'
     runs-on: macos-15-intel
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v6
         with:
@@ -20,11 +20,26 @@ jobs:
       - name: Verify the candidate and generate the simulator project
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = "0d62b7e64ac581af455c5c48a4f39d2a09e516e6"
-          git switch --detach "0d62b7e64ac581af455c5c48a4f39d2a09e516e6"
+          test "$(git rev-parse HEAD^2)" = "a8417a411a9e0a6b0b9db9480368283e778c7d23"
+          git switch --detach "a8417a411a9e0a6b0b9db9480368283e778c7d23"
           xcodebuild -version
           python3 Scripts/prepare-widget-lab.py
           plutil -lint OurDaysWidgetLab.xcodeproj/project.pbxproj
+      - name: Build the actual Release app and embedded partner widget
+        run: |
+          set -euo pipefail
+          plutil -lint OurDays.xcodeproj/project.pbxproj
+          xcodebuild build -project OurDays.xcodeproj -scheme OurDays -configuration Release \
+            -destination "generic/platform=iOS Simulator" -derivedDataPath "$RUNNER_TEMP/Native" \
+            ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO OURDAYS_WIDGET_GROUP=group.org.ourdays.synthetic
+          app="$RUNNER_TEMP/Native/Build/Products/Release-iphonesimulator/OurDays.app"
+          ext="$app/PlugIns/OurDaysAgendaWidget.appex"
+          test -x "$ext/OurDaysAgendaWidget"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$ext/Info.plist")" = com.apple.widgetkit-extension
+          for plist in "$app/Info.plist" "$ext/Info.plist"; do
+            test "$(plutil -extract OurDaysWidgetGroup raw -o - "$plist")" = group.org.ourdays.synthetic
+          done
+          test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw -o - "$app/Info.plist")" = ourdays-agenda
       - name: Add simulator lifecycle and URL tests to the UI test target
         run: |
           set -euo pipefail
@@ -99,6 +114,9 @@ jobs:
           echo "UDID=$udid" >> "$GITHUB_ENV"
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$RUNNER_TEMP/Native/Build/Products/Release-iphonesimulator/OurDays.app"
+          native=$(xcrun simctl get_app_container "$udid" com.leeberty.CoupleCalendar app)
+          test -x "$native/PlugIns/OurDaysAgendaWidget.appex/OurDaysAgendaWidget"
           xcrun simctl install "$udid" "$RUNNER_TEMP/DD/Build/Products/Debug-iphonesimulator/OurDays.app"
           app=$(xcrun simctl get_app_container "$udid" org.ourdays.lab app)
           ext="$app/PlugIns/OurDaysAgendaWidget.appex"
@@ -111,13 +129,14 @@ jobs:
           xcodebuild test-without-building -project OurDaysWidgetLab.xcodeproj -scheme OurDays \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$RUNNER_TEMP/DD" \
             -resultBundlePath "$RUNNER_TEMP/widget.xcresult" -parallel-testing-enabled NO \
+            -only-testing:OurDaysTests/LiveAgendaTests \
             -only-testing:OurDaysTests/CardRenderingTests -only-testing:OurDaysTests/WidgetLabTests -only-testing:OurDaysTests/WidgetAgendaStoreTests \
             -only-testing:OurDaysTests/WidgetAgendaPolicyTests -only-testing:OurDaysTests/WidgetAgendaFeedTests \
             -only-testing:OurDaysTests/WidgetAgendaCloudTests -only-testing:OurDaysTests/ZoneChangeCachePolicyTests -only-testing:OurDaysTests/ZoneChangeSnapshotStoreTests \
             -only-testing:OurDaysTests/WidgetAgendaTimelineTests -only-testing:OurDaysTests/CalendarTodayNavigationTests
           xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/widget.xcresult" > "$RUNNER_TEMP/summary.json"
           cat "$RUNNER_TEMP/summary.json"
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["passedTests"] >= 104 and not d["skippedTests"] and not d["failedTests"]' "$RUNNER_TEMP/summary.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["passedTests"] >= 110 and not d["skippedTests"] and not d["failedTests"]' "$RUNNER_TEMP/summary.json"
       - name: Collect only synthetic card renders
         run: |
           set -euo pipefail

@@ -8,6 +8,11 @@ DEFINE SCHEMA
         pairingID STRING
     );
 
+    RECORD TYPE AgendaCoverage (
+        "___recordID" REFERENCE QUERYABLE,
+        payload BYTES
+    );
+
     RECORD TYPE EventMirror (
         "___recordID" REFERENCE QUERYABLE,
         ownerMemberID STRING,

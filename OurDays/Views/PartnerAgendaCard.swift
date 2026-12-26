@@ -18,26 +18,31 @@ struct PartnerAgendaCard: View {
     }
 
     var body: some View {
+        #if AGENDA_EXTENSION
+        face(at: referenceDate ?? entry.presentationDate(renderedAt: Date()))
+        #else
         TimelineView(.everyMinute) { context in
-            // The surrounding provider supplies the new card at each boundary.
-            // Do not leave a stale title visible if the replacement is late.
-            let now = referenceDate ?? entry.presentationDate(renderedAt: max(Date(), context.date))
-            content(at: now)
-                // Remove outgoing identity and titles without blending the two cards.
-                .transition(.identity)
-                .contentTransition(.identity)
-                .animation(nil, value: entry)
-                .font(.caption)
-                .foregroundStyle(OurDaysTheme.ink)
-                .padding(small ? 10 : 13)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(OurDaysTheme.paper)
-                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: entry.spokenSummary(
-                    at: now, language: language, includePrevious: !small
-                )))
+            face(at: referenceDate ?? entry.presentationDate(renderedAt: max(Date(), context.date)))
         }
+        #endif
+    }
+
+    private func face(at now: Date) -> some View {
+        content(at: now)
+            // Remove outgoing identity and titles without blending the two cards.
+            .transition(.identity)
+            .contentTransition(.identity)
+            .animation(nil, value: entry)
+            .font(.caption)
+            .foregroundStyle(OurDaysTheme.ink)
+            .padding(small ? 10 : 13)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(OurDaysTheme.paper)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: entry.spokenSummary(
+                at: now, language: language, includePrevious: !small
+            )))
     }
 
     @ViewBuilder
@@ -261,7 +266,7 @@ struct PartnerAgendaCard: View {
     }
 }
 
-#if DEBUG
+#if DEBUG && !AGENDA_EXTENSION
 /// Synthetic only. No preview scene is mounted by the application.
 struct PartnerAgendaPreview: View {
     enum Scene {

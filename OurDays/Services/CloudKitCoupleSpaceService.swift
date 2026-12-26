@@ -2615,6 +2615,28 @@ struct WidgetZoneBatch {
         }.map { try InvitationRecordMapper.invitation(from: $0) }
     }
 
+    func checkedMirrors(_ read: ZoneChangeFeed.Read, owner: String) throws -> [EventMirror] {
+        for record in read.records where record.recordType == EventMirrorRecordMapper.recordType {
+            typealias Key = EventMirrorRecordMapper.Key
+            guard record[Key.isAllDay] is NSNumber,
+                  record[Key.deletedAt] == nil || record[Key.deletedAt] is Date
+            else { throw Failure.ambiguousRecord }
+        }
+        let events = try mirrors(read)
+        guard events.allSatisfy({ $0.ownerMemberID == owner }) else { throw Failure.ambiguousRecord }
+        return events
+    }
+
+    func checkedInvitations(local: [EventInvitation]) throws -> [EventInvitation] {
+        let own = try invitations(personal)
+        let other = try invitations(shared)
+        guard own.allSatisfy({ $0.creatorMemberID == scope.viewer && $0.inviteeMemberID == scope.partner }),
+              other.allSatisfy({ $0.creatorMemberID == scope.partner && $0.inviteeMemberID == scope.viewer }),
+              WidgetInvitationReconciliation.agrees(cloud: own + other, local: local)
+        else { throw Failure.incompleteRead }
+        return own + other
+    }
+
     func importSharedMirrors() throws -> [EventMirror] {
         CloudKitSharedDatabaseImportPolicy.identifiedMirrors(
             try mirrors(shared), sharedOwnerID: shared.zoneID.ownerName
