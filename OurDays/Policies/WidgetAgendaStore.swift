@@ -170,7 +170,7 @@ struct WidgetAgendaStore {
 
         /// Also required when the account, partner or selected calendars change
         /// at the same disclosure level. No implicit republishing after reset.
-        func reset(to level: Feed.Access, display: Display?) throws {
+        func reset(to level: Feed.Access, display: Display?, reason: Agenda.Unavailable = .waiting) throws {
             defer { reload() }
             try lock.withLock {
                 enabled = false
@@ -179,7 +179,7 @@ struct WidgetAgendaStore {
                 access = level
                 self.display = level.blocked == nil ? display : nil
                 feed.reset(to: level)
-                try replace(reason: level.blocked ?? .waiting)
+                try replace(reason: level.blocked ?? reason)
                 enabled = true
             }
         }
