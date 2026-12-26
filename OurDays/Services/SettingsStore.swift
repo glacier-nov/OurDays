@@ -4,7 +4,13 @@ import Observation
 @Observable
 final class SettingsStore {
     var currentMemberID: String {
-        didSet { defaults.set(currentMemberID, forKey: Key.currentMemberID) }
+        didSet {
+            if currentMemberID != oldValue {
+                calendarDisplayRevision += 1
+                calendarDisplay = CalendarDisplayPreferences()
+            }
+            defaults.set(currentMemberID, forKey: Key.currentMemberID)
+        }
     }
     var currentDisplayName: String {
         didSet {
@@ -22,7 +28,10 @@ final class SettingsStore {
         }
     }
     var partnerShareOwnerID: String? {
-        didSet { saveOptionalString(partnerShareOwnerID, forKey: Key.partnerShareOwnerID) }
+        didSet {
+            if partnerShareOwnerID != oldValue { clearPartnerDisplay() }
+            saveOptionalString(partnerShareOwnerID, forKey: Key.partnerShareOwnerID)
+        }
     }
     var partnerSyncedDisplayName: String? {
         didSet { saveOptionalString(partnerSyncedDisplayName, forKey: Key.partnerSyncedDisplayName) }
@@ -83,7 +92,12 @@ final class SettingsStore {
         didSet { defaults.set(hasResolvedExistingICloudDataPrompt, forKey: Key.hasResolvedExistingICloudDataPrompt) }
     }
     var outgoingShareParticipantIDs: [String] {
-        didSet { defaults.set(outgoingShareParticipantIDs, forKey: Key.outgoingShareParticipantIDs) }
+        didSet {
+            if partnerShareOwnerID == nil, Set(outgoingShareParticipantIDs) != Set(oldValue) {
+                clearPartnerDisplay()
+            }
+            defaults.set(outgoingShareParticipantIDs, forKey: Key.outgoingShareParticipantIDs)
+        }
     }
     var pairingConflict: TwoPersonPairingConflict? {
         didSet { savePairingConflict() }
@@ -120,6 +134,23 @@ final class SettingsStore {
             markRelayedEdit(\.defaultVisibilityUpdatedAt)
         }
     }
+    /// Not relayed to iCloud. Each device chooses how to display the same instants.
+    var calendarDisplay: CalendarDisplayPreferences {
+        didSet { defaults.set(try? JSONEncoder().encode(calendarDisplay), forKey: Key.calendarDisplay) }
+    }
+
+    /// In-flight picker and text field callbacks belong to the pairing that opened them.
+    private(set) var calendarDisplayRevision = 0
+
+    private func clearPartnerDisplay() {
+        calendarDisplayRevision += 1
+        calendarDisplay.clearPartner()
+    }
+
+    func calendarDisplayZones(viewer: TimeZone) -> CalendarDisplayZones? {
+        calendarDisplay.zones(viewer: viewer, locale: appLanguage.locale)
+    }
+
     var appLanguage: AppLanguage {
         didSet {
             AppLanguagePreference.write(appLanguage, to: defaults)
@@ -220,6 +251,9 @@ final class SettingsStore {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         Self.resetLegacyPairingStateIfNeeded(defaults: defaults)
+        calendarDisplay = defaults.data(forKey: Key.calendarDisplay).flatMap {
+            try? JSONDecoder().decode(CalendarDisplayPreferences.self, from: $0)
+        } ?? CalendarDisplayPreferences()
         currentMemberID = MemberIDPolicy.normalized(defaults.string(forKey: Key.currentMemberID)) ?? MemberIDPolicy.unsyncedMemberID
         let resolvedCurrentDisplayName = MemberIDPolicy.normalized(defaults.string(forKey: Key.currentDisplayName)) ?? ""
         currentDisplayName = resolvedCurrentDisplayName
@@ -292,6 +326,7 @@ final class SettingsStore {
             defaults.removeObject(forKey: key)
         }
         for key in [
+            Key.calendarDisplay,
             Key.partnerShareOwnerID,
             Key.partnerSyncedDisplayName,
             Key.partnerNoteName,
@@ -496,6 +531,7 @@ final class SettingsStore {
     /// halves of the pairing. Used when I unpair and when the partner unpairs me.
     func clearPairingState() {
         localPairingChangeCount += 1
+        clearPartnerDisplay()
         iCloudSharingEnabled = false
         hasStartedPairing = false
         partnerShareOwnerID = nil
@@ -587,6 +623,7 @@ final class SettingsStore {
 
     private enum Key {
         static let currentMemberID = "currentMemberID"
+        static let calendarDisplay = "calendarDisplay"
         static let currentDisplayName = "currentDisplayName"
         static let currentICloudEmailAddress = "currentICloudEmailAddress"
         static let partnerNoteName = "partnerNoteName"

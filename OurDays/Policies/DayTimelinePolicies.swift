@@ -254,6 +254,12 @@ enum DayTimelineLayoutPolicy {
 struct DayTimelineNowIndicator: Equatable {
     let y: CGFloat
     let date: Date
+
+    // A folded night can put "now" only a minute or two below the first
+    // visible hour. Move the label inside the rail without moving its line.
+    func boundedChipTop(offsetY: CGFloat, visibleHeight: CGFloat, chipHeight: CGFloat) -> CGFloat {
+        min(max(0, y - offsetY - chipHeight / 2), max(0, visibleHeight - chipHeight))
+    }
 }
 
 /// Computes where (and whether) to draw the "now" line in the day timeline,

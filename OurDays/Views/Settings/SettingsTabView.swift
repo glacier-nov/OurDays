@@ -374,6 +374,11 @@ struct SettingsTabView: View {
             }
             .listRowBackground(OurDaysTheme.surface)
 
+            Section(strings.calendarDisplaySection) {
+                DualZoneSettingsLink()
+            }
+            .listRowBackground(OurDaysTheme.surface)
+
             Section {
                 if UsTabPolicy.showsCalendarPermissionRow(authorizationState) {
                     SettingsNavigationRow(
