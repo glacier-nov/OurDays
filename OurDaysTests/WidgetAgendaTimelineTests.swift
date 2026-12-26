@@ -28,6 +28,25 @@ final class WidgetAgendaTimelineTests: XCTestCase {
 
     private enum Failure: Error { case unavailable }
 
+    func testTimerBoundsIgnoreIndependentRendersAcrossTicksAndMidnight() throws {
+        let midnight = date("01-13T16:00")
+        let item = WidgetAgendaPolicy.Item(title: "Studio", start: midnight.addingTimeInterval(-80.25),
+                                           end: midnight.addingTimeInterval(33.75))
+        for delta in [-60.5, -0.02, 0, 32.9] {
+            let entry = plan([item], at: midnight.addingTimeInterval(delta), zone: shanghai).entries[0]
+            XCTAssertEqual(entry.displayTimer, item.start...item.end)
+        }
+        XCTAssertNil(plan([item], at: item.end, zone: shanghai).entries[0].displayTimer)
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Kathmandu"))
+        let next = WidgetAgendaPolicy.Item(title: nil, start: date("01-14T03:00"), end: date("01-14T04:00"))
+        let localDay = date("01-13T18:15")
+        XCTAssertNil(plan([next], at: localDay.addingTimeInterval(-1), zone: zone).entries[0].displayTimer)
+        for delta in [0.01, 123.5, 750.0] {
+            let entry = plan([next], at: localDay.addingTimeInterval(delta), zone: zone).entries[0]
+            XCTAssertEqual(entry.displayTimer, localDay...next.start)
+        }
+    }
+
     func testExistingEntriesRetireOldMeetingWithoutNewInput() throws {
         let now = date("01-13T09:44")
         let meeting = WidgetAgendaPolicy.Item(title: "Meeting", start: date("01-13T09:00"), end: date("01-13T09:45"))

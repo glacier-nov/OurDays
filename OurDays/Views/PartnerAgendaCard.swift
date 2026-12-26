@@ -139,7 +139,7 @@ struct PartnerAgendaCard: View {
                             .font(.subheadline.bold())
                             .lineLimit(1).minimumScaleFactor(0.72)
                     }
-                    if showCountdown, let timer = entry.timer {
+                    if showCountdown, let timer = entry.displayTimer {
                         countdown(timer, current: agenda.current != nil, now: clock.today)
                     }
                 }

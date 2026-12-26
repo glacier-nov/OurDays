@@ -38,6 +38,13 @@ struct WidgetAgendaTimeline {
             }
             return date...target
         }
+
+        /// WidgetKit may resolve each size at a different instant. Give both
+        /// system timers identical bounds even after a minute tick or reload.
+        var displayTimer: ClosedRange<Date>? {
+            guard case .ready(let agenda) = state, let timer else { return nil }
+            return (agenda.current?.start ?? agenda.today)...timer.upperBound
+        }
     }
 
     let entries: [Entry]
