@@ -208,14 +208,55 @@ final class WidgetAgendaHost {
     private var authority: Authority?
     private var pending: Ticket?
     private var latestRevision: UInt64?
+    private var observed: WidgetUploadReceipt.Version?
+    private var pairingChanges: Int?
+    private var retiredEpochs = Set<UUID>()
 
     init(store: Store, reload: @escaping () -> Void) throws {
         writer = try Store.Publisher(store: store, reload: reload)
     }
 
+    /// Scene changes and both sync paths share this observation. Checking a
+    /// live version never renews a lease or publishes data on its own.
+    func observe(_ value: Authority, upload: WidgetUploadReceipt.Version?,
+                 pairingChanges: Int, display: Store.Display) throws -> Bool {
+        if let previous = observed,
+           self.pairingChanges != pairingChanges || value == .unpaired {
+            retiredEpochs.insert(previous.scope.epoch)
+            observed = nil
+        }
+        self.pairingChanges = pairingChanges
+        guard case .paired(let scope) = value else {
+            try reconcile(value, display: display)
+            return false
+        }
+        guard let upload, upload.scope == scope, scope.isValid, upload.revision > 0,
+              !retiredEpochs.contains(scope.epoch) else {
+            try reconcile(.unknown, display: display)
+            return false
+        }
+        if let previous = observed, upload != previous {
+            if previous.scope.epoch != scope.epoch {
+                retiredEpochs.insert(previous.scope.epoch)
+            } else if upload.revision <= previous.revision {
+                // A restarted sender must advance the revision or rotate the
+                // epoch. Never reinterpret a conflicting UUID as a new write.
+                try reconcile(.unknown, display: display)
+                return false
+            }
+        }
+        // One reset retires the old payload and outstanding ticket before
+        // any await, including a version change at identical permissions.
+        try reconcile(value, display: display, forceReset: upload != observed)
+        observed = upload
+        return true
+    }
+
+    func isPending(_ ticket: Ticket) -> Bool { pending == ticket }
+
     /// No implicit renewal on a retry or presentation change.
-    func reconcile(_ newValue: Authority, display: Store.Display) throws {
-        guard newValue != authority else { return }
+    func reconcile(_ newValue: Authority, display: Store.Display, forceReset: Bool = false) throws {
+        guard forceReset || newValue != authority || writer.requiresReset else { return }
         authority = nil
         pending = nil
         latestRevision = nil
@@ -258,7 +299,8 @@ final class WidgetAgendaHost {
         case .noSource: update = .noSource
         case .incomplete: update = .incomplete
         case .complete(let batch):
-            guard batch.scope == scope else {
+            guard batch.scope == scope,
+                  observed.map({ $0.scope == scope && $0.revision == batch.revision }) ?? true else {
                 return try writer.finish(ticket, with: .incomplete, at: now)
             }
             guard latestRevision.map({ batch.revision > $0 }) ?? true else {

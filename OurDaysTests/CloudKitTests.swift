@@ -2509,6 +2509,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
 
     @MainActor
     private func withSync(changedDuringRead: Bool = false,
+                          stable: Bool = false,
                           writerAvailable: @escaping () -> Bool = { true },
                           reply: @escaping (WidgetUploadReceipt.Confirmation) -> WidgetUploadReceipt.Confirmation? = { $0 },
                           _ body: (WidgetAgendaSync, SettingsStore, WidgetAgendaStore, Host.Scope) throws -> Void) throws {
@@ -2530,7 +2531,9 @@ final class WidgetAgendaCloudTests: XCTestCase {
         var writer = WidgetUploadReceipt.Writer()
         var version: WidgetUploadReceipt.Version?
         let sync = WidgetAgendaSync(host: host, authority: { .paired(scope) }, uploadAtStart: {
-            guard writerAvailable(), let next = writer.begin(scope) else { return nil }
+            guard writerAvailable() else { return nil }
+            if stable, let version { return version }
+            guard let next = writer.begin(scope) else { return nil }
             version = next
             for step in WidgetUploadReceipt.Step.allCases { writer.acknowledge(step, for: next) }
             return next
@@ -2543,6 +2546,34 @@ final class WidgetAgendaCloudTests: XCTestCase {
 
     private func state(_ store: WidgetAgendaStore) -> WidgetAgendaPolicy.State {
         store.read(at: now, viewer: .current, fallback: .english).timeline.entries[0].state
+    }
+
+    @MainActor
+    func testForegroundAndBackgroundUseOneOwnerAndIgnoreLateReads() async throws {
+        var online = true
+        try withSync(stable: true, writerAvailable: { online }) { sync, settings, store, scope in
+            let services = AppServices(widgetSync: sync)
+            XCTAssertNil(AppServices().widgetSync)
+            let foreground = try XCTUnwrap(services.makeSyncCoordinator().widgetSync)
+            let background = try XCTUnwrap(services.makeSyncCoordinator().widgetSync)
+            XCTAssertTrue(foreground.host === background.host)
+            let stale = try XCTUnwrap(foreground.begin(settings))
+            let latest = try XCTUnwrap(background.begin(settings))
+            let batch = try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))
+            background.finish(latest, settings: settings, batch: batch, account: "_me", at: now) { [] }
+            foreground.finish(stale, settings: settings, batch: batch, account: "_me", at: now) {
+                XCTFail("obsolete read consulted local models")
+                return []
+            }
+            XCTAssertNotNil(foreground.revalidate(settings))
+            guard case .ready(let agenda) = state(store) else { return XCTFail("missing publication") }
+            XCTAssertEqual(agenda.current?.title, "Planning")
+            let pending = try XCTUnwrap(background.begin(settings))
+            online = false
+            XCTAssertNil(foreground.revalidate(settings))
+            background.finish(pending, settings: settings, batch: batch, account: "_me", at: now) { [] }
+            XCTAssertEqual(state(store), .unavailable(.waiting))
+        }
     }
 
     @MainActor

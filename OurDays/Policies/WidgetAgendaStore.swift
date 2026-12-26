@@ -166,6 +166,8 @@ struct WidgetAgendaStore {
 
         deinit { close(lease) }
 
+        var requiresReset: Bool { lock.withLock { !enabled } }
+
         /// Also required when the account, partner or selected calendars change
         /// at the same disclosure level. No implicit republishing after reset.
         func reset(to level: Feed.Access, display: Display?) throws {

@@ -191,6 +191,7 @@ enum ShareCalUITestLaunchPolicy {
 
 @main
 struct OurDaysApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @UIApplicationDelegateAdaptor(ShareCalAppDelegate.self) private var appDelegate
     @State private var settings: SettingsStore
     @State private var services: AppServices
@@ -237,6 +238,10 @@ struct OurDaysApp: App {
                 .environment(settings)
                 .environment(services)
                 .modelContainer(modelContainer)
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    guard phase == .active || phase == .background else { return }
+                    services.widgetSync?.revalidate(settings)
+                }
                 .task {
                     await ShareCalLaunchDiagnostics.runIfRequested(
                         services: services,

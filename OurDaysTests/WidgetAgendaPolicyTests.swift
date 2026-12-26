@@ -426,6 +426,87 @@ final class WidgetAgendaPolicyTests: XCTestCase {
     }
 
     @MainActor
+    func testStableSceneCheckPreservesPendingReadAndOriginalExpiry() async throws {
+        try withHost { host, store in
+            let pair = scope()
+            let version = receipt(pair).version
+            XCTAssertTrue(try host.observe(.paired(pair), upload: version, pairingChanges: 0, display: hostDisplay))
+            let ticket = try XCTUnwrap(host.begin())
+            XCTAssertTrue(try host.observe(.paired(pair), upload: version, pairingChanges: 0, display: hostDisplay))
+            XCTAssertTrue(try host.finish(ticket, with: replacement(pair, [], revision: version.revision),
+                                          current: .paired(pair), at: date("20:05")))
+            let before = store.read(at: date("20:05"), viewer: london, fallback: .english)
+            XCTAssertNotNil(before.publication)
+            for _ in 0..<3 {
+                XCTAssertTrue(try host.observe(.paired(pair), upload: version, pairingChanges: 0, display: hostDisplay))
+            }
+            XCTAssertEqual(store.read(at: date("20:59"), viewer: london, fallback: .english).publication, before.publication)
+            XCTAssertEqual(read(store, "21:00"), .unavailable(.expired))
+        }
+    }
+
+    @MainActor
+    func testObservedChangeWithdrawsBeforeReadAndBlocksReplayAfterGap() async throws {
+        try withHost { host, store in
+            let pair = scope()
+            let original = receipt(pair).version
+            let next = Receipt.Version(scope: pair, revision: original.revision + 1, upload: UUID())
+            XCTAssertTrue(try host.observe(.paired(pair), upload: original, pairingChanges: 0, display: hostDisplay))
+            XCTAssertTrue(try send(host, pair, replacement(pair, [], revision: original.revision)))
+            let old = try XCTUnwrap(host.begin())
+            XCTAssertTrue(try host.observe(.paired(pair), upload: next, pairingChanges: 0, display: hostDisplay))
+            XCTAssertEqual(read(store), .unavailable(.waiting))
+            XCTAssertFalse(host.isPending(old))
+            XCTAssertFalse(try send(host, pair, replacement(pair, [], revision: original.revision)))
+            XCTAssertTrue(try send(host, pair, replacement(pair, [], revision: next.revision)))
+            XCTAssertFalse(try host.observe(.paired(pair), upload: nil, pairingChanges: 0, display: hostDisplay))
+            let conflict = Receipt.Version(scope: pair, revision: next.revision, upload: UUID())
+            for invalid in [original, conflict] {
+                XCTAssertFalse(try host.observe(.paired(pair), upload: invalid, pairingChanges: 0, display: hostDisplay))
+                XCTAssertNil(host.begin())
+                XCTAssertEqual(read(store), .unavailable(.waiting))
+            }
+        }
+    }
+
+    @MainActor
+    func testRepairRequiresFreshEpochEvenForSameMembers() async throws {
+        try withHost { host, store in
+            let old = scope()
+            let version = receipt(old).version
+            XCTAssertTrue(try host.observe(.paired(old), upload: version, pairingChanges: 0, display: hostDisplay))
+            XCTAssertTrue(try send(host, old, replacement(old, [], revision: version.revision)))
+            XCTAssertFalse(try host.observe(.paired(old), upload: version, pairingChanges: 1, display: hostDisplay))
+            XCTAssertNil(host.begin())
+            let fresh = scope()
+            let current = receipt(fresh).version
+            XCTAssertTrue(try host.observe(.paired(fresh), upload: current, pairingChanges: 1, display: hostDisplay))
+            XCTAssertTrue(try send(host, fresh, replacement(fresh, [], revision: current.revision)))
+            XCTAssertFalse(try host.observe(.paired(old), upload: version, pairingChanges: 1, display: hostDisplay))
+            XCTAssertEqual(read(store), .unavailable(.waiting))
+            XCTAssertFalse(try host.observe(.unpaired, upload: nil, pairingChanges: 1, display: hostDisplay))
+            XCTAssertFalse(try host.observe(.paired(fresh), upload: current, pairingChanges: 1, display: hostDisplay))
+        }
+    }
+
+    @MainActor
+    func testSameAuthorityRecoversAfterPublicationWriteFailure() async throws {
+        try withHost { host, store in
+            let pair = scope()
+            let version = receipt(pair).version
+            let file = store.directory.appendingPathComponent("agenda.json")
+            XCTAssertTrue(try host.observe(.paired(pair), upload: version, pairingChanges: 0, display: hostDisplay))
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+            XCTAssertThrowsError(try send(host, pair, replacement(pair, [], revision: version.revision)))
+            XCTAssertNil(host.begin())
+            try FileManager.default.removeItem(at: file)
+            XCTAssertTrue(try host.observe(.paired(pair), upload: version, pairingChanges: 0, display: hostDisplay))
+            XCTAssertEqual(read(store), .unavailable(.waiting))
+            XCTAssertTrue(try send(host, pair, replacement(pair, [], revision: version.revision)))
+        }
+    }
+
+    @MainActor
     func testHostRequiresMutualPairAndRevokesBeforeLateDelivery() async throws {
         try withHost { host, store in
             let pair = scope()
