@@ -45,11 +45,16 @@ struct PartnerAgendaCard: View {
             if small {
                 VStack(spacing: 5) {
                     smallHeader(header, clock: clock)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(2)
                     ViewThatFits(in: .vertical) {
                         schedule(clock, showCountdown: true).fixedSize(horizontal: false, vertical: true)
                         schedule(clock, showCountdown: false)
                     }
                 }
+                // Keep the clock and identity in the same place when a
+                // cancellation replaces a full schedule with two short lines.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 HStack(spacing: 12) {
                     mediumHeader(header, clock: clock).frame(width: 102)
@@ -69,6 +74,7 @@ struct PartnerAgendaCard: View {
                 .frame(width: small ? 21 : 26, height: small ? 21 : 26)
                 .background(OurDaysIdentity.partner.tint, in: Circle())
                 .overlay(Circle().stroke(OurDaysIdentity.partner.color, lineWidth: 1.5))
+                .fixedSize()
                 .accessibilityHidden(true)
             Text(header.name).font(.subheadline.bold())
         }

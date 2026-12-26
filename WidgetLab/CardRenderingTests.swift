@@ -1,9 +1,41 @@
 import SwiftUI
+import UIKit
 import XCTest
 
 // Compile the extension's generated card, including its non-TimelineView path.
 // Freeze the countdown so two renders can be compared within the same run.
 final class CardRenderingTests: XCTestCase {
+    @MainActor
+    func testSmallHeaderStaysInPlaceWhenScheduleIsCancelled() throws {
+        let store = WidgetAgendaStore(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: store.directory) }
+        let now = Date(timeIntervalSince1970: 1_800_000_015)
+        @MainActor
+        func render(_ scenario: WidgetLab.Scenario, _ type: DynamicTypeSize) throws -> (Data, Data) {
+            try WidgetLab.apply(scenario, to: store, at: now)
+            let entry = try XCTUnwrap(store.read(at: now, viewer: .current, fallback: .english).timeline.entries.first)
+            guard case .ready(let agenda) = entry.state else { throw Failure.unavailable }
+            XCTAssertEqual(agenda.current == nil, scenario == .cancel)
+            let card = PartnerAgendaCard(entry: entry, size: .small, language: .english, referenceDate: now)
+                .frame(width: 158, height: 158)
+                .environment(\.dynamicTypeSize, type)
+            let renderer = ImageRenderer(content: card)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.uiImage)
+            let top = try XCTUnwrap(image.cgImage?.cropping(to: CGRect(x: 0, y: 0, width: 316, height: 92)))
+            return (try XCTUnwrap(UIImage(cgImage: top).pngData()), try XCTUnwrap(image.pngData()))
+        }
+        for type in [DynamicTypeSize.large, .xxLarge] {
+            let active = try render(.start, type)
+            let empty = try render(.cancel, type)
+            XCTAssertEqual(active.0, empty.0)
+            XCTAssertNotEqual(active.1, empty.1)
+        }
+    }
+
+    private enum Failure: Error { case unavailable }
+
     @MainActor
     func testPreviouslyRenderedFramesLoseTheirContentOnEveryAccessChange() throws {
         let store = WidgetAgendaStore(directory: FileManager.default.temporaryDirectory
