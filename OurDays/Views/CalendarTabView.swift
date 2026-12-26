@@ -151,10 +151,7 @@ struct CalendarTabView: View {
     }
 
     var visiblePartnerMirrors: [EventMirror] {
-        visibleMirrors.filter {
-            $0.ownerMemberID == settings.partnerShareOwnerID
-                && CalendarPagePolicy.includesPartner(visibilityRawValue: $0.visibilityRawValue, mode: mode)
-        }
+        visibleMirrors.filter { $0.ownerMemberID == settings.partnerShareOwnerID }
     }
 
     var partnerEvents: [EventMirror] {
