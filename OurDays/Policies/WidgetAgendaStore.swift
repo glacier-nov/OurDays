@@ -99,6 +99,8 @@ struct WidgetAgendaStore {
         let date: Date
         let publication: UUID?
         let reason: Agenda.Unavailable?
+        // An optional display cutoff can only shorten the source lease.
+        var concealAt: Date? = nil
 
         static func placeholder(at date: Date) -> Frame {
             Frame(date: date, publication: nil, reason: .waiting)
@@ -111,6 +113,7 @@ struct WidgetAgendaStore {
                 (.init(date: effective, state: .unavailable(status), header: nil), fallback)
             }
             if let reason { return hidden(reason) }
+            if let concealAt, effective >= concealAt { return hidden(.waiting) }
             guard let store, let publication else { return hidden(.waiting) }
             // A future entry can be rendered early. Check authority now as well
             // as at the scheduled instant, including clock rollback.

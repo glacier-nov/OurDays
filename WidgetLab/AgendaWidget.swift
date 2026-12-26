@@ -21,7 +21,7 @@ private struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         let plan = WidgetLab.store.read(at: Date(), viewer: .current, fallback: .english)
         let policy = plan.timeline.reloadAfter.map { TimelineReloadPolicy.after($0) } ?? .never
-        completion(Timeline(entries: WidgetLab.frames(for: plan), policy: policy))
+        completion(Timeline(entries: WidgetLab.frames(for: plan, lead: WidgetLab.expiryLead), policy: policy))
     }
 }
 
@@ -69,13 +69,21 @@ struct WidgetLabAction: AppIntent {
     func perform() async throws -> some IntentResult {
         let logger = Logger(subsystem: "org.ourdays.lab", category: "WidgetLab")
         defer {
-            logger.notice("WidgetLab reload requested")
+            logger.notice("WidgetLab reload requested at \(Date().timeIntervalSince1970, privacy: .public)")
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetLab.kind)
         }
         let now = Date()
         guard let action = WidgetLab.Scenario(rawValue: scenarioID) else { return .result() }
-        try WidgetLab.apply(action, to: WidgetLab.store, at: now)
         logger.notice("Synthetic action \(action.rawValue, privacy: .public) at \(now.timeIntervalSince1970, privacy: .public)")
+        try WidgetLab.apply(action, to: WidgetLab.store, at: now) {
+            logger.notice("WidgetLab gate closed at \(Date().timeIntervalSince1970, privacy: .public)")
+            // Ask for withdrawal before preparing a replacement with less
+            // access or a different identity. A reload is not a display ack.
+            if action == .busy || action == .replace {
+                WidgetCenter.shared.reloadTimelines(ofKind: WidgetLab.kind)
+            }
+        }
+        logger.notice("WidgetLab action complete at \(Date().timeIntervalSince1970, privacy: .public)")
         return .result()
     }
 }
