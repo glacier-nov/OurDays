@@ -2388,11 +2388,38 @@ final class WidgetAgendaCloudTests: XCTestCase {
         ))
     }
 
-    private func proof(_ batch: Batch, revision: UInt64 = 1, aliases: Set<String> = []) -> Batch.Evidence {
+    // Simulate an independent uploader's expected set. Never derive a real
+    // confirmation from the recipient's read.
+    private func proof(_ batch: Batch, revision: UInt64 = 1, aliases: Set<String> = [],
+                       missing: WidgetUploadReceipt.Step? = nil, upload: UUID = UUID()) -> Batch.Evidence {
         let window = batch.scope.occurrenceWindows[0]
-        return .init(batchID: batch.id, scope: batch.scope, revision: revision, verifiedAt: now,
-                     validUntil: now.addingTimeInterval(900), mirrorCoverage: window,
-                     invitationCoverage: window, confirmedLegacyInvitationIDs: aliases)
+        let version = WidgetUploadReceipt.Version(scope: batch.scope, revision: revision, upload: upload)
+        var steps = Dictionary(uniqueKeysWithValues: WidgetUploadReceipt.Step.allCases.map { ($0, version) })
+        if let missing { steps.removeValue(forKey: missing) }
+        let receipt = WidgetUploadReceipt(
+            version: version, completed: steps, verifiedAt: now, validUntil: now.addingTimeInterval(900),
+            mirrorCoverage: window, invitationCoverage: window,
+            expected: .init(mirrors: (try? batch.importSharedMirrors()) ?? [],
+                            invitations: (try? batch.importInvitations()) ?? []))
+        return .init(batchID: batch.id, before: version, after: version, receipt: receipt,
+                     confirmedLegacyInvitationIDs: aliases)
+    }
+
+    func testMissingDeleteAcknowledgementCannotPublishEmptyZones() throws {
+        let batch = try Batch(scope: pair(), personal: read(own), shared: read(other))
+        guard case .incomplete = try batch.publication(
+            evidence: proof(batch, missing: .deletions), partnerName: "Lake", localInvitations: [], at: now
+        ) else { return XCTFail("partial upload was published") }
+    }
+
+    func testReadMutationCannotReuseCompletedInventory() throws {
+        let record = event()
+        let batch = try Batch(scope: pair(), personal: read(own), shared: read(other, [record]))
+        let original = proof(batch)
+        record[EventMirrorRecordMapper.Key.title] = "Changed" as CKRecordValue
+        guard case .incomplete = try batch.publication(
+            evidence: original, partnerName: "Lake", localInvitations: [], at: now
+        ) else { return XCTFail("unexpected change was published") }
     }
 
     private func event(deleted: Bool = false) -> CKRecord {
@@ -2431,8 +2458,8 @@ final class WidgetAgendaCloudTests: XCTestCase {
         let scope = pair()
         let first = try Batch(scope: scope, personal: read(own), shared: read(other))
         let second = try Batch(scope: scope, personal: read(own), shared: read(other))
-        guard case .noSource = try first.publication(evidence: nil, partnerName: "Lake", localInvitations: []),
-              case .incomplete = try second.publication(evidence: proof(first), partnerName: "Lake", localInvitations: [])
+        guard case .noSource = try first.publication(evidence: nil, partnerName: "Lake", localInvitations: [], at: now),
+              case .incomplete = try second.publication(evidence: proof(first), partnerName: "Lake", localInvitations: [], at: now)
         else { return XCTFail("absent or mismatched evidence") }
     }
 
@@ -2440,9 +2467,9 @@ final class WidgetAgendaCloudTests: XCTestCase {
         let legacy = invite(creator: "local-user", recipient: "partner")
         let batch = try Batch(scope: pair(), personal: read(own, [legacy]), shared: read(other))
         let local = try batch.importInvitations()
-        guard case .incomplete = try batch.publication(evidence: proof(batch), partnerName: "Lake", localInvitations: local),
+        guard case .incomplete = try batch.publication(evidence: proof(batch), partnerName: "Lake", localInvitations: local, at: now),
               case .complete(let result) = try batch.publication(
-                evidence: proof(batch, aliases: ["invite"]), partnerName: "Lake", localInvitations: local
+                evidence: proof(batch, aliases: ["invite"]), partnerName: "Lake", localInvitations: local, at: now
               ) else { return XCTFail("unexpected alias decision") }
         XCTAssertEqual(result.invitations.first?.creatorMemberID, "_me")
         XCTAssertEqual(result.invitations.first?.inviteeMemberID, "_other")
@@ -2454,7 +2481,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
             let batch = try Batch(scope: pair(), personal: read(own, [record]), shared: read(other))
             guard case .incomplete = try batch.publication(
                 evidence: proof(batch, aliases: ["invite"]), partnerName: "Lake",
-                localInvitations: batch.importInvitations()
+                localInvitations: batch.importInvitations(), at: now
             ) else { return XCTFail("invalid owner") }
         }
     }
@@ -2468,7 +2495,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
         XCTAssertEqual(local.count, 1)
         local.first?.status = .canceled
         guard case .incomplete = try batch.publication(
-            evidence: proof(batch), partnerName: "Lake", localInvitations: local
+            evidence: proof(batch), partnerName: "Lake", localInvitations: local, at: now
         ) else { return XCTFail("local cancellation lost") }
         XCTAssertEqual(try batch.importInvitations().first?.status, .accepted)
     }
@@ -2477,11 +2504,12 @@ final class WidgetAgendaCloudTests: XCTestCase {
         let record = event()
         record[EventMirrorRecordMapper.Key.isAllDay] = nil
         let batch = try Batch(scope: pair(), personal: read(own), shared: read(other, [record]))
-        XCTAssertThrowsError(try batch.publication(evidence: proof(batch), partnerName: "Lake", localInvitations: []))
+        XCTAssertThrowsError(try batch.publication(evidence: proof(batch), partnerName: "Lake", localInvitations: [], at: now))
     }
 
     @MainActor
-    private func withSync(_ body: (WidgetAgendaSync, SettingsStore, WidgetAgendaStore, Host.Scope) throws -> Void) throws {
+    private func withSync(changedDuringRead: Bool = false,
+                          _ body: (WidgetAgendaSync, SettingsStore, WidgetAgendaStore, Host.Scope) throws -> Void) throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2498,15 +2526,29 @@ final class WidgetAgendaCloudTests: XCTestCase {
         let host = try Host(store: store, reload: {})
         let scope = pair()
         var revision: UInt64 = 0
-        let sync = WidgetAgendaSync(host: host, authority: { .paired(scope) }, verify: {
+        var upload = UUID()
+        let sync = WidgetAgendaSync(host: host, authority: { .paired(scope) }, uploadAtStart: {
             revision += 1
-            return self.proof($0, revision: revision)
+            upload = UUID()
+            return .init(scope: scope, revision: revision, upload: upload)
+        }, verify: {
+            self.proof($0, revision: revision, upload: changedDuringRead ? UUID() : upload)
         })
         try body(sync, settings, store, scope)
     }
 
     private func state(_ store: WidgetAgendaStore) -> WidgetAgendaPolicy.State {
         store.read(at: now, viewer: .current, fallback: .english).timeline.entries[0].state
+    }
+
+    @MainActor
+    func testLaterReceiptCannotReplaceVersionObservedBeforeSync() async throws {
+        try withSync(changedDuringRead: true) { sync, settings, store, scope in
+            let request = try XCTUnwrap(sync.begin(settings))
+            let batch = try Batch(scope: scope, personal: read(own), shared: read(other))
+            sync.finish(request, settings: settings, batch: batch, account: "_me", at: now) { [] }
+            XCTAssertEqual(state(store), .unavailable(.missingCoverage))
+        }
     }
 
     @MainActor

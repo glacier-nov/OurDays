@@ -2559,12 +2559,10 @@ struct WidgetZoneBatch {
 
     struct Evidence {
         let batchID: UUID
-        let scope: Scope
-        let revision: UInt64
-        let verifiedAt: Date
-        let validUntil: Date
-        let mirrorCoverage: Range<Date>
-        let invitationCoverage: Range<Date>
+        // Independently observed versions bracketing both zone reads.
+        let before: WidgetUploadReceipt.Version
+        let after: WidgetUploadReceipt.Version
+        let receipt: WidgetUploadReceipt
         // Only aliases independently bound to this pairing and this read.
         let confirmedLegacyInvitationIDs: Set<String>
     }
@@ -2613,10 +2611,10 @@ struct WidgetZoneBatch {
     // Decode again from the exact same records, never from mutable objects
     // handed to the importer. Zone ownership alone cannot identify an ex.
     func publication(
-        evidence: Evidence?, partnerName: String, localInvitations: [EventInvitation]
+        evidence: Evidence?, partnerName: String, localInvitations: [EventInvitation], at now: Date
     ) throws -> WidgetAgendaHost.Read {
         guard let evidence else { return .noSource }
-        guard evidence.batchID == id, evidence.scope == scope else { return .incomplete }
+        guard evidence.batchID == id, evidence.receipt.version.scope == scope else { return .incomplete }
         var events: [EventMirror] = []
         let ownInvites = try invitations(personal)
         let invites = ownInvites + (try invitations(shared))
@@ -2632,7 +2630,10 @@ struct WidgetZoneBatch {
             guard zoneEvents.allSatisfy({ $0.ownerMemberID == creator }) else { return .incomplete }
             events += zoneEvents
         }
-        guard WidgetInvitationReconciliation.agrees(cloud: invites, local: localInvitations) else {
+        let receipt = evidence.receipt
+        guard receipt.matches(scope: scope, before: evidence.before, after: evidence.after, at: now,
+                              mirrors: events, invitations: invites),
+              WidgetInvitationReconciliation.agrees(cloud: invites, local: localInvitations) else {
             return .incomplete
         }
         for (index, invite) in invites.enumerated() {
@@ -2649,10 +2650,10 @@ struct WidgetZoneBatch {
         }
         guard aliases.isEmpty else { return .incomplete }
         return .complete(.init(
-            scope: scope, revision: evidence.revision, verifiedAt: evidence.verifiedAt,
-            validUntil: evidence.validUntil, partnerName: partnerName,
+            scope: scope, revision: receipt.version.revision, verifiedAt: receipt.verifiedAt,
+            validUntil: receipt.validUntil, partnerName: partnerName,
             personalRead: personal.quality, sharedRead: shared.quality,
-            mirrorCoverage: evidence.mirrorCoverage, invitationCoverage: evidence.invitationCoverage,
+            mirrorCoverage: receipt.mirrorCoverage, invitationCoverage: receipt.invitationCoverage,
             mirrors: events, invitations: invites
         ))
     }

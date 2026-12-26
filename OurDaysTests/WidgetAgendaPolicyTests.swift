@@ -268,6 +268,84 @@ final class WidgetAgendaPolicyTests: XCTestCase {
 
     private typealias Host = WidgetAgendaHost
     private typealias Scope = Host.Scope
+    private typealias Receipt = WidgetUploadReceipt
+
+    private func receipt(_ pair: Scope, mirrors: [EventMirror] = [],
+                         invites: [EventInvitation] = []) -> Receipt {
+        let version = Receipt.Version(scope: pair, revision: 7, upload: UUID())
+        return Receipt(version: version,
+                       completed: Dictionary(uniqueKeysWithValues: Receipt.Step.allCases.map { ($0, version) }),
+                       verifiedAt: date("20:00"), validUntil: date("21:00"),
+                       mirrorCoverage: date("19:00")..<date("22:00"),
+                       invitationCoverage: date("19:00")..<date("22:00"),
+                       expected: .init(mirrors: mirrors, invitations: invites))
+    }
+
+    func testEmptyRequiresEveryUploadStepIncludingDeletesAndInvitationRetries() {
+        let pair = scope()
+        let complete = receipt(pair)
+        let version = complete.version
+        func allowed(_ value: Receipt) -> Bool {
+            value.matches(scope: pair, before: version, after: version, at: date("20:05"),
+                          mirrors: [], invitations: [])
+        }
+        XCTAssertTrue(allowed(complete))
+        for step in Receipt.Step.allCases {
+            var partial = complete
+            partial.completed[step] = nil
+            XCTAssertFalse(allowed(partial))
+            partial.completed[step] = receipt(pair).version
+            XCTAssertFalse(allowed(partial))
+        }
+        var expired = complete
+        expired.validUntil = date("20:05")
+        XCTAssertFalse(allowed(expired))
+        var future = complete
+        future.verifiedAt = date("20:06")
+        XCTAssertFalse(allowed(future))
+        var gap = complete
+        gap.invitationCoverage = date("18:00")..<date("20:05")
+        XCTAssertFalse(allowed(gap))
+    }
+
+    func testUploadCannotCrossAnUnfinishedWriteOrPairingChange() {
+        let pair = scope()
+        let value = receipt(pair)
+        let next = Receipt.Version(scope: pair, revision: 8, upload: UUID())
+        for (before, after) in [(value.version, next), (next, value.version), (next, next)] {
+            XCTAssertFalse(value.matches(scope: pair, before: before, after: after, at: date("20:05"),
+                                         mirrors: [], invitations: []))
+        }
+        for changed in [scope(), scope(partner: "_new"), scope(busy: true)] {
+            XCTAssertFalse(value.matches(scope: changed, before: value.version, after: value.version,
+                                         at: date("20:05"), mirrors: [], invitations: []))
+        }
+    }
+
+    func testUploadBindsOvernightRowsDeletionsAndInvitationDecisions() {
+        let pair = scope()
+        let event = mirror("Original", owner: "_other")
+        event.startDate = date("23:30", "01-12")
+        event.occurrenceStartDate = event.startDate
+        let invite = invitation()
+        let value = receipt(pair, mirrors: [event], invites: [invite])
+        func allowed(_ rows: [EventMirror], _ decisions: [EventInvitation]) -> Bool {
+            value.matches(scope: pair, before: value.version, after: value.version,
+                          at: date("20:05"), mirrors: rows, invitations: decisions)
+        }
+        XCTAssertTrue(allowed([event], [invite]))
+        XCTAssertFalse(allowed([], [invite]))
+        XCTAssertFalse(allowed([event, event], [invite]))
+        XCTAssertFalse(allowed([event], []))
+        event.deletedAt = date("20:02")
+        XCTAssertFalse(allowed([event], [invite]))
+        event.deletedAt = nil
+        event.title = "Replacement"
+        XCTAssertFalse(allowed([event], [invite]))
+        event.title = "Original"
+        invite.statusRawValue = InvitationStatus.canceled.rawValue
+        XCTAssertFalse(allowed([event], [invite]))
+    }
     private var hostDisplay: WidgetAgendaStore.Display { .init(language: .english, zones: nil) }
 
     private func scope(
