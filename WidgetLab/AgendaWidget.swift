@@ -42,7 +42,6 @@ private struct AgendaView: View {
             .privacySensitive()
             .containerBackground(for: .widget) { OurDaysTheme.paper }
             .widgetURL(WidgetLab.destination)
-            .accessibilityElement(children: .combine)
     }
 }
 

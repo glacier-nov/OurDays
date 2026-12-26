@@ -281,6 +281,36 @@ final class WidgetAgendaPolicyTests: XCTestCase {
                        expected: .init(mirrors: mirrors, invitations: invites))
     }
 
+    func testWriterInvalidatesBeforeRetryAndIgnoresLateAcknowledgements() throws {
+        var writer = Receipt.Writer()
+        let feed = WidgetAgendaFeed()
+        feed.reset(to: .titles)
+        let first = try XCTUnwrap(feed.begin())
+        let second = try XCTUnwrap(feed.begin())
+        let pair = scope()
+        let old = try XCTUnwrap(writer.begin(pair))
+        for step in Receipt.Step.allCases { writer.acknowledge(step, for: old) }
+        XCTAssertEqual(writer.confirm(first)?.version, old)
+        let retry = try XCTUnwrap(writer.begin(pair))
+        XCTAssertNil(writer.confirm(first))
+        XCTAssertGreaterThan(retry.revision, old.revision)
+        for step in Receipt.Step.allCases {
+            writer.acknowledge(step, for: step == .deletions ? old : retry)
+        }
+        XCTAssertNil(writer.confirm(second))
+        writer.acknowledge(.deletions, for: retry)
+        XCTAssertEqual(writer.confirm(second)?.version, retry)
+        XCTAssertNotEqual(writer.confirm(second)?.ticket, first)
+        writer.invalidate()
+        for step in Receipt.Step.allCases { writer.acknowledge(step, for: retry) }
+        XCTAssertNil(writer.confirm(second))
+        var restarted = Receipt.Writer()
+        XCTAssertNil(restarted.confirm(second))
+        let fresh = try XCTUnwrap(restarted.begin(pair))
+        XCTAssertEqual(fresh.revision, old.revision)
+        XCTAssertNotEqual(fresh, old)
+    }
+
     func testEmptyRequiresEveryUploadStepIncludingDeletesAndInvitationRetries() {
         let pair = scope()
         let complete = receipt(pair)

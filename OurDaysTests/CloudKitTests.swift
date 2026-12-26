@@ -2509,6 +2509,8 @@ final class WidgetAgendaCloudTests: XCTestCase {
 
     @MainActor
     private func withSync(changedDuringRead: Bool = false,
+                          writerAvailable: @escaping () -> Bool = { true },
+                          reply: @escaping (WidgetUploadReceipt.Confirmation) -> WidgetUploadReceipt.Confirmation? = { $0 },
                           _ body: (WidgetAgendaSync, SettingsStore, WidgetAgendaStore, Host.Scope) throws -> Void) throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -2525,20 +2527,53 @@ final class WidgetAgendaCloudTests: XCTestCase {
         let store = WidgetAgendaStore(directory: url)
         let host = try Host(store: store, reload: {})
         let scope = pair()
-        var revision: UInt64 = 0
-        var upload = UUID()
+        var writer = WidgetUploadReceipt.Writer()
+        var version: WidgetUploadReceipt.Version?
         let sync = WidgetAgendaSync(host: host, authority: { .paired(scope) }, uploadAtStart: {
-            revision += 1
-            upload = UUID()
-            return .init(scope: scope, revision: revision, upload: upload)
-        }, verify: {
-            self.proof($0, revision: revision, upload: changedDuringRead ? UUID() : upload)
-        })
+            guard writerAvailable(), let next = writer.begin(scope) else { return nil }
+            version = next
+            for step in WidgetUploadReceipt.Step.allCases { writer.acknowledge(step, for: next) }
+            return next
+        }, verify: { batch in
+            guard let version else { return nil }
+            return self.proof(batch, revision: version.revision, upload: changedDuringRead ? UUID() : version.upload)
+        }, confirm: { writer.confirm($0).flatMap(reply) })
         try body(sync, settings, store, scope)
     }
 
     private func state(_ store: WidgetAgendaStore) -> WidgetAgendaPolicy.State {
         store.read(at: now, viewer: .current, fallback: .english).timeline.entries[0].state
+    }
+
+    @MainActor
+    func testIndependentConfirmationRejectsStaleCopiesAndDisconnects() async throws {
+        var online = true
+        var mode = 0
+        var previous: WidgetUploadReceipt.Confirmation?
+        try withSync(writerAvailable: { online }, reply: { fresh in
+            defer { previous = fresh }
+            switch mode {
+            case 1: return previous.map { .init(ticket: $0.ticket, version: fresh.version) }
+            case 2: return previous.map { .init(ticket: fresh.ticket, version: $0.version) }
+            case 3: return nil
+            default: return fresh
+            }
+        }) { sync, settings, store, scope in
+            let batch = try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))
+            for scenario in [0, 1, 0, 2, 0, 3, 0] {
+                mode = scenario
+                let req = try XCTUnwrap(sync.begin(settings))
+                sync.finish(req, settings: settings, batch: batch, account: "_me", at: now) { [] }
+                if mode == 0 {
+                    guard case .ready = state(store) else { return XCTFail("missing fresh data") }
+                } else {
+                    XCTAssertEqual(state(store), .unavailable(.missingCoverage))
+                }
+            }
+            online = false
+            XCTAssertNil(sync.begin(settings))
+            guard case .unavailable = state(store) else { return XCTFail("visible after disconnect") }
+        }
     }
 
     @MainActor

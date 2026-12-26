@@ -59,6 +59,42 @@ struct WidgetUploadReceipt {
         case invitationRetries, personalSnapshot, sharedSnapshot
     }
 
+    // Synthetic writer only. No persisted last-known answer: a new process
+    // must establish a new upload before it can answer a reader's challenge.
+    struct Writer {
+        private var revision: UInt64 = 0
+        private var active: Version?
+        private var completed = Set<Step>()
+
+        mutating func invalidate() {
+            active = nil
+            completed.removeAll()
+        }
+
+        mutating func begin(_ scope: WidgetAgendaHost.Scope) -> Version? {
+            invalidate()
+            guard scope.isValid, revision < UInt64.max else { return nil }
+            revision += 1
+            active = Version(scope: scope, revision: revision, upload: UUID())
+            return active
+        }
+
+        mutating func acknowledge(_ step: Step, for version: Version) {
+            guard active == version else { return }
+            completed.insert(step)
+        }
+
+        func confirm(_ ticket: WidgetAgendaFeed.Ticket) -> Confirmation? {
+            guard let active, completed.count == Step.allCases.count else { return nil }
+            return Confirmation(ticket: ticket, version: active)
+        }
+    }
+
+    struct Confirmation {
+        let ticket: WidgetAgendaFeed.Ticket
+        let version: Version
+    }
+
     // Capture values, never the importer's mutable model references.
     // These comparisons are for synthetic host validation only. Do not
     // serialize titles, IDs or per-calendar inventories into a shared store.

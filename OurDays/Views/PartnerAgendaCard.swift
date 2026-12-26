@@ -33,6 +33,10 @@ struct PartnerAgendaCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(OurDaysTheme.paper)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: entry.spokenSummary(
+                    at: now, language: language, includePrevious: !small
+                )))
         }
     }
 
@@ -45,11 +49,16 @@ struct PartnerAgendaCard: View {
             if small {
                 VStack(spacing: 5) {
                     smallHeader(header, clock: clock)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(2)
                     ViewThatFits(in: .vertical) {
                         schedule(clock, showCountdown: true).fixedSize(horizontal: false, vertical: true)
                         schedule(clock, showCountdown: false)
                     }
                 }
+                // Keep the clock and identity in the same place when a
+                // cancellation replaces a full schedule with two short lines.
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 HStack(spacing: 12) {
                     mediumHeader(header, clock: clock).frame(width: 102)
@@ -69,6 +78,7 @@ struct PartnerAgendaCard: View {
                 .frame(width: small ? 21 : 26, height: small ? 21 : 26)
                 .background(OurDaysIdentity.partner.tint, in: Circle())
                 .overlay(Circle().stroke(OurDaysIdentity.partner.color, lineWidth: 1.5))
+                .fixedSize()
                 .accessibilityHidden(true)
             Text(header.name).font(.subheadline.bold())
         }
@@ -133,7 +143,7 @@ struct PartnerAgendaCard: View {
                             .font(.subheadline.bold())
                             .lineLimit(1).minimumScaleFactor(0.72)
                     }
-                    if showCountdown, let timer = entry.timer {
+                    if showCountdown, let timer = entry.displayTimer {
                         countdown(timer, current: agenda.current != nil, now: clock.today)
                     }
                 }
@@ -242,16 +252,9 @@ struct PartnerAgendaCard: View {
     }
 
     private func unavailable(_ reason: WidgetAgendaPolicy.Unavailable) -> some View {
-        let message: String
-        switch reason {
-        case .unpaired: message = text("Not paired", "尚未配对")
-        case .restricted: message = text("Calendar sharing stopped", "日历已停止共享")
-        case .waiting: message = text("Waiting for sync", "等待同步")
-        case .missingCoverage, .expired: message = text("Update needed", "日程待更新")
-        }
         return VStack(spacing: 6) {
             if entry.header == nil { Text("OurDays").font(OurDaysTheme.displayFont(17)) }
-            Text(message).font(.caption).foregroundStyle(OurDaysTheme.secondaryInk)
+            Text(reason.message(language)).font(.caption).foregroundStyle(OurDaysTheme.secondaryInk)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
