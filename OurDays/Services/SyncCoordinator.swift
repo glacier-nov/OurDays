@@ -242,15 +242,13 @@ struct SyncCoordinator {
         settings.lastSyncError = nil
         var timing = SyncTimingLog()
         syncInfo("foregroundSync begin")
-        let widgetRequest = widgetSync?.begin(settings)
-        var widgetBatch: WidgetZoneBatch?
-        var verifiedAccount: String?
+        let widgetRequest = widgetSync?.begin(settings, writes: cloudKit?.widgetWrites)
+        var widgetRead: ((WidgetAgendaHost.Scope) async throws -> WidgetZoneBatch?)?
         defer {
             if let widgetRequest {
-                widgetSync?.finish(widgetRequest, settings: settings, batch: widgetBatch,
-                                   account: verifiedAccount, at: .now) {
-                    try modelContext.fetch(FetchDescriptor<EventInvitation>())
-                }
+                // Retire an aborted sync only if it still owns the ticket.
+                widgetSync?.finish(widgetRequest, settings: settings, batch: nil,
+                                   account: nil, at: .now) { [] }
             }
         }
 
@@ -723,16 +721,11 @@ struct SyncCoordinator {
                 timing.mark("cloudActiveSharedZones selected=\(activeSharedZoneIDs.count)")
 
                 async let accessRequestsTask = cloudKit.fetchCalendarAccessRequests(sharedZoneIDs: activeSharedZoneIDs)
-                // A participating sync imports and publishes from the same two
-                // reads. Leave the original parallel fetches alone otherwise.
-                let scope = fetchedSharedZoneIDs.count == 1 && activeSharedZoneIDs.count == 1
-                    ? widgetSync?.activeScope(widgetRequest, settings: settings) : nil
-                async let zonesTask = cloudKit.fetchWidgetZones(scope: scope, sharedZoneIDs: activeSharedZoneIDs)
-                async let sharedMirrorsTask = scope == nil
-                    ? cloudKit.fetchSharedEventMirrors(sharedZoneIDs: activeSharedZoneIDs) : []
+                // The importer can trigger further writes. Its reads must not
+                // be used as the widget's final publication evidence.
+                async let sharedMirrorsTask = cloudKit.fetchSharedEventMirrors(sharedZoneIDs: activeSharedZoneIDs)
                 async let commentsTask = cloudKit.fetchEventCommentsByZone(sharedZoneIDs: activeSharedZoneIDs)
-                async let invitationsTask = scope == nil
-                    ? cloudKit.fetchEventInvitations(sharedZoneIDs: activeSharedZoneIDs) : []
+                async let invitationsTask = cloudKit.fetchEventInvitations(sharedZoneIDs: activeSharedZoneIDs)
                 async let memberProfilesTask = cloudKit.fetchMemberProfiles(sharedZoneIDs: activeSharedZoneIDs)
                 if isRunningOnMac, let cloudOwnMirrors {
                     let persisted = OwnMirrorReconciliationPolicy.persistedOwnMirrors(
@@ -778,16 +771,8 @@ struct SyncCoordinator {
                 if settings.partnerSyncedAvatar != partnerSyncedAvatar {
                     settings.partnerSyncedAvatar = partnerSyncedAvatar
                 }
-                widgetBatch = try await zonesTask
-                let sharedMirrors: [EventMirror]
-                if let batch = widgetBatch {
-                    guard widgetSync?.activeScope(widgetRequest, settings: settings) == batch.scope else {
-                        throw CancellationError()
-                    }
-                    sharedMirrors = try batch.importSharedMirrors()
-                } else {
-                    sharedMirrors = try await sharedMirrorsTask
-                }
+                let sharedMirrors = try await sharedMirrorsTask
+                if widgetRequest != nil, pairingChangedMeanwhile() { throw CancellationError() }
                 let importableSharedMirrors = CloudKitSharedDatabaseImportPolicy.importableMirrors(
                     sharedMirrors,
                     currentMemberID: settings.currentMemberID
@@ -811,15 +796,8 @@ struct SyncCoordinator {
                 )
                 try upsert(comments: cloudComments, modelContext: modelContext)
                 timing.mark("cloudCommentsFetched count=\(cloudComments.count)")
-                let fetchedInvitations: [EventInvitation]
-                if let batch = widgetBatch {
-                    guard widgetSync?.activeScope(widgetRequest, settings: settings) == batch.scope else {
-                        throw CancellationError()
-                    }
-                    fetchedInvitations = try batch.importInvitations()
-                } else {
-                    fetchedInvitations = try await invitationsTask
-                }
+                let fetchedInvitations = try await invitationsTask
+                if widgetRequest != nil, pairingChangedMeanwhile() { throw CancellationError() }
                 let cloudInvitations = PartnerScopedDataPolicy.scoped(
                     fetchedInvitations,
                     currentMemberID: settings.currentMemberID,
@@ -912,6 +890,11 @@ struct SyncCoordinator {
                     ownCalendarIDs: ownCalendarIDs,
                     now: syncedAt
                 )
+                if widgetRequest != nil, fetchedSharedZoneIDs.count == 1, activeSharedZoneIDs.count == 1 {
+                    widgetRead = { scope in
+                        try await cloudKit.fetchWidgetZones(scope: scope, sharedZoneIDs: activeSharedZoneIDs)
+                    }
+                }
                 if !expiredTombstones.isEmpty {
                     do {
                         let ownZoneComments = fetchedCommentsByZone
@@ -928,6 +911,7 @@ struct SyncCoordinator {
                         )
                         timing.mark("cloudExpiredTombstonesPurged count=\(expiredTombstones.count)")
                     } catch {
+                        widgetRead = nil
                         syncInfo("foregroundSync expired tombstone purge failed; retrying next sync error=\(error.localizedDescription)")
                     }
                 }
@@ -945,8 +929,11 @@ struct SyncCoordinator {
             try purgeShadows(mirrorKeys: hardDeletedMirrorKeys, modelContext: modelContext)
 
             await postPendingNotifications(modelContext: modelContext, settings: settings, syncedAt: syncedAt)
-            if widgetBatch != nil, !Task.isCancelled {
-                verifiedAccount = try? await cloudKit?.fetchCurrentUserRecordID()
+            if let widgetSync, let widgetRequest, let widgetRead, let cloudKit {
+                await widgetSync.refreshAfterWrites(widgetRequest, settings: settings, writes: cloudKit.widgetWrites,
+                                                    read: widgetRead, account: { try await cloudKit.fetchCurrentUserRecordID() }) {
+                    try modelContext.fetch(FetchDescriptor<EventInvitation>())
+                }
             }
             settings.lastSyncAt = .now
             settings.syncPhase = .idle
@@ -1450,6 +1437,7 @@ struct WidgetAgendaSync {
         let ticket: Host.Ticket
         let pairingChanges: Int
         let upload: WidgetUploadReceipt.Version
+        let writes: WidgetWriteFence?
     }
 
     private func current(_ settings: SettingsStore) -> Host.Authority {
@@ -1482,16 +1470,50 @@ struct WidgetAgendaSync {
         }
     }
 
-    func begin(_ settings: SettingsStore) -> Request? {
+    func begin(_ settings: SettingsStore, writes: WidgetWriteFence? = nil) -> Request? {
         guard let upload = revalidate(settings), let ticket = host.begin() else { return nil }
+        writes?.observe(upload)
         return Request(scope: upload.scope, ticket: ticket, pairingChanges: settings.localPairingChangeCount,
-                       upload: upload)
+                       upload: upload, writes: writes)
     }
 
     func activeScope(_ request: Request?, settings: SettingsStore) -> Host.Scope? {
         guard let request, settings.localPairingChangeCount == request.pairingChanges,
               current(settings) == .paired(request.scope) else { return nil }
         return request.scope
+    }
+
+    // Start a distinct ticket after imports, retries and cleanup. A superseded
+    // sync cannot start another read or clear a newer publication.
+    func refreshAfterWrites(
+        _ original: Request, settings: SettingsStore, writes: WidgetWriteFence,
+        read: (Host.Scope) async throws -> WidgetZoneBatch?, account: () async throws -> String?,
+        now: () -> Date = { .now }, localInvitations: () throws -> [EventInvitation]
+    ) async {
+        guard host.isPending(original.ticket), !Task.isCancelled,
+              activeScope(original, settings: settings) != nil,
+              let request = begin(settings, writes: writes) else { return }
+        var batch: WidgetZoneBatch?
+        var viewer: String?
+        defer {
+            finish(request, settings: settings, batch: batch, account: viewer, at: now(),
+                   localInvitations: localInvitations)
+        }
+        func valid() -> Bool {
+            !Task.isCancelled && host.isPending(request.ticket)
+                && activeScope(request, settings: settings) == original.scope
+                && writes.allows(request.upload)
+        }
+        do {
+            guard valid(), let fresh = try await read(request.scope), fresh.scope == request.scope,
+                  valid() else { return }
+            let currentAccount = try await account()
+            guard valid() else { return }
+            batch = fresh
+            viewer = currentAccount
+        } catch {
+            syncInfo("Widget post-write verification unavailable")
+        }
     }
 
     // Called from defer, including every early return and cancellation. Never
@@ -1524,6 +1546,7 @@ struct WidgetAgendaSync {
         }
         let valid = unchanged && (batch == nil || accountMatches)
             && activeScope(request, settings: settings) != nil
+            && request.writes?.allows(request.upload) != false
         do {
             try host.finish(request.ticket, with: result,
                             current: valid ? .paired(request.scope) : .restricted, at: now)

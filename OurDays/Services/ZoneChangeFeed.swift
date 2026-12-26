@@ -118,7 +118,7 @@ actor ZoneChangeFeed {
         try await read(in: zoneID, database: database).records
     }
 
-    func read(in zoneID: CKRecordZone.ID, database: CKDatabase) async throws -> Read {
+    func read(in zoneID: CKRecordZone.ID, database: CKDatabase, afterWrites: Bool = false) async throws -> Read {
         let scope = database.databaseScope == .shared ? "shared" : "private"
         let fileName = accountID.map {
             ZoneChangeCachePolicy.fileName(
@@ -131,7 +131,14 @@ actor ZoneChangeFeed {
         }
         let flightKey = fileName ?? "unremembered.\(scope).\(zoneID.ownerName).\(zoneID.zoneName)"
         if let running = inFlight[flightKey] {
-            return try await running.value
+            guard afterWrites else { return try await running.value }
+            // Drain the older task without using its rows or racing its cache
+            // update. Any successor now in flight started after our call.
+            let account = accountID
+            _ = await running.result
+            try Task.checkCancellation()
+            guard accountID == account else { throw CancellationError() }
+            return try await read(in: zoneID, database: database)
         }
         let account = accountID
         let task = Task {
