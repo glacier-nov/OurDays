@@ -36,10 +36,35 @@ struct WidgetLabHost: View {
     @State private var request: CalendarTodayRequest?
 
     var body: some View {
-        if let key = ProcessInfo.processInfo.environment["WIDGET_LAB_PROCESS"].flatMap(UUID.init(uuidString:)) {
+        if let rail = ProcessInfo.processInfo.environment["WIDGET_LAB_RAIL"], rail == "single" || rail == "dual" {
+            railReview(dual: rail == "dual")
+        } else if let key = ProcessInfo.processInfo.environment["WIDGET_LAB_PROCESS"].flatMap(UUID.init(uuidString:)) {
             WidgetLabProcessView(key: key)
         } else {
             calendar
+        }
+    }
+
+    // Use the real day view and the same synthetic lunch on both scales.
+    private func railReview(dual: Bool) -> some View {
+        let local = Calendar.current
+        let now = local.date(from: DateComponents(year: 2027, month: 1, day: 13, hour: 12, minute: 9))!
+        let lunch = WidgetLabCalendar.events(owner: "viewer", now: now).suffix(1)
+        let city = local.timeZone.secondsFromGMT(for: now) == 28800 ? "London" : "Shanghai"
+        let zones = CalendarDisplayZones(
+            viewer: local.timeZone, partner: TimeZone(identifier: city == "London" ? "Europe/London" : "Asia/Shanghai")!,
+            viewerCity: "Local", partnerCity: city
+        )
+        return GeometryReader { proxy in
+            DayAlignedTimelineView(
+                dayStart: local.startOfDay(for: now), myTitle: "Viewer", myEvents: Array(lunch),
+                jointEvents: [], focusedJointEventID: nil, partnerTitle: "River", partnerEvents: [],
+                isNightExpanded: .constant(false), availableWidth: proxy.size.width,
+                onSelect: { _ in }, onSelectJoint: { _ in }, commentedAnchorKeys: [], persistedMirrorIDByKey: [:],
+                zones: dual ? zones : nil, referenceNow: now
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("rail-review")
         }
     }
 

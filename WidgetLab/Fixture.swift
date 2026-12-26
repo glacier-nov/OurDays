@@ -13,7 +13,7 @@ enum WidgetLab {
     }
 
     // The extension renders the city clock as text. Fill the three-minute
-    // experiment with wall-minute entries, without requesting more reloads.
+    // experiment with the same clock and countdown ticks as the live provider.
     // Keep every structural boundary, including subsecond expiry and midnight.
     // Experimental treatment for the three-minute simulator fixture only.
     // Compare against lead zero. No assumption about WidgetKit latency.
@@ -28,11 +28,8 @@ enum WidgetLab {
             result.append(frame)
             guard let publication = frame.publication, index + 1 < boundaries.count else { continue }
             let end = min(boundaries[index + 1].date, horizon)
-            let minute = (frame.date.timeIntervalSinceReferenceDate / 60).rounded(.down)
-            var tick = Date(timeIntervalSinceReferenceDate: (minute + 1) * 60)
-            while tick < end {
+            for tick in plan.timeline.entries[index].displayTicks(before: end) {
                 result.append(.init(date: tick, publication: publication, reason: nil))
-                tick = tick.addingTimeInterval(60)
             }
         }
         guard lead > 0, lead.isFinite, let last = result.last, last.reason == .expired else {

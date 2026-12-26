@@ -139,7 +139,7 @@ struct DayAlignedTimelineView: View {
                             hourGrid(scale: scale, laneWidth: laneWidth, contentWidth: contentWidth)
                                 .allowsHitTesting(false)
 
-                            // On two rails the chips mark the exact time even where a card covers the line.
+                            // Keep the current line and both rail clocks above personal and joint events.
                             DayTimelineNowIndicatorOverlay(
                                 dayStart: dayStart,
                                 hourHeight: hourHeight,
@@ -152,7 +152,7 @@ struct DayAlignedTimelineView: View {
                                 referenceNow: referenceNow,
                                 openedToday: todayID != nil
                             )
-                            .zIndex(split ? 0 : 1)
+                            .zIndex(1)
 
                             HStack(alignment: .top, spacing: railSpacing) {
                                 if scale == nil {

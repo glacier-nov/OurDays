@@ -37,6 +37,47 @@ final class CardRenderingTests: XCTestCase {
     private enum Failure: Error { case unavailable }
 
     @MainActor
+    func testReviewCardsAtLongDurationMidnightGapAndLargeType() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-13T15:50:00Z"))
+        func item(_ title: String, _ from: TimeInterval, _ to: TimeInterval) -> WidgetAgendaPolicy.Item {
+            .init(title: title, start: now.addingTimeInterval(from), end: now.addingTimeInterval(to))
+        }
+        let cases: [(String, AppLanguage, [WidgetAgendaPolicy.Item], String)] = [
+            ("active", .chinese, [item("城市摄影与建筑设计专题研讨会", -900, 94500)], "还剩 1 天 2 小时"),
+            ("gap", .chinese, [item("晚餐", -5400, -3600), item("夜间放映", 1200, 4800)], "还有 20 分钟"),
+            ("large", .english, [item("Studio", -300, 3900), item("Gallery", 7200, 9000)], "Left 1 hr 5 min")
+        ]
+        for (label, language, events, expected) in cases {
+            let end = now.addingTimeInterval(8 * 86400)
+            let snapshot = WidgetAgendaPolicy.Snapshot(
+                partnerName: language == .chinese ? "小禾" : "River",
+                coverage: now.addingTimeInterval(-86400)..<end, validUntil: end, items: events
+            )
+            let plan = WidgetAgendaTimeline.plan(for: .authorized(snapshot), at: now, viewerZone: .current,
+                                                 activePartnerZone: zone, partnerCity: language == .chinese ? "上海" : "Shanghai")
+            let entry = try XCTUnwrap(plan.entries.first)
+            XCTAssertEqual(entry.countdown(at: now, language: language), expected)
+            for size in [PartnerAgendaCard.Size.small, .medium] {
+                let small = size == .small
+                let width: CGFloat = small ? 158 : 338
+                let card = PartnerAgendaCard(entry: entry, size: size, language: language, referenceDate: now)
+                    .frame(width: width, height: 158)
+                    .environment(\.colorScheme, label == "active" ? .dark : .light)
+                    .environment(\.dynamicTypeSize, label == "large" ? .xxLarge : .large)
+                let renderer = ImageRenderer(content: card)
+                renderer.scale = 2
+                let image = try XCTUnwrap(renderer.uiImage)
+                XCTAssertEqual(image.size, CGSize(width: width, height: 158))
+                let attachment = XCTAttachment(data: try XCTUnwrap(image.pngData()), uniformTypeIdentifier: "public.png")
+                attachment.name = "review-\(small ? "small" : "medium")-\(label)"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
+    }
+
+    @MainActor
     func testPreviouslyRenderedFramesLoseTheirContentOnEveryAccessChange() throws {
         let store = WidgetAgendaStore(directory: FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString))
