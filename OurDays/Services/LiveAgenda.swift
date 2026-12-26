@@ -187,6 +187,15 @@ final class LiveAgenda {
     private var published: AgendaCoverage?
     private var publishedInvitations: Data?
 
+    // Independent of the file and request lifetime. Invalidation must not
+    // forget a downgrade, even if the next request returns two matching reads.
+    private struct Source: Hashable {
+        let owner: String
+        let recipient: String
+        let share: String
+    }
+    private var latest: [Source: (marker: AgendaCoverage, conflicted: Bool)] = [:]
+
     init(store: WidgetAgendaStore, reload: @escaping () -> Void) throws {
         try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
         writer = try .init(store: store, reload: reload)
@@ -235,9 +244,50 @@ final class LiveAgenda {
         conceal(.waiting)
     }
 
-    func receivedCoverage(_ marker: AgendaCoverage?, id: UUID) {
-        guard pending == id, published != nil, marker != published else { return }
+    func receivedCoverage(_ marker: AgendaCoverage?, id: UUID, at now: Date = .now) {
+        guard pending == id else { return }
+        // An early read may close an existing grant, never establish a new
+        // source. Only the final share-root check can establish that binding.
+        if let marker, let context = observed, let partner = context.partner {
+            let source = Source(owner: partner, recipient: context.viewer, share: marker.share)
+            if latest[source] != nil { _ = remember(marker, from: source, at: now) }
+        }
+        guard published != nil, marker != published else { return }
         conceal(marker?.withdrawn == true ? .restricted : .waiting)
+    }
+
+    private func remember(_ marker: AgendaCoverage, from source: Source, at now: Date) -> Bool {
+        guard marker.owner == source.owner, marker.recipient == source.recipient,
+              !source.share.isEmpty, marker.share == source.share,
+              marker.issued <= now, now < marker.expires else { return false }
+        if let prior = latest[source] {
+            guard marker.issued >= prior.marker.issued else { return false }
+            if marker.issued == prior.marker.issued {
+                guard !prior.conflicted, marker == prior.marker else {
+                    latest[source] = (prior.marker, true)
+                    return false
+                }
+                return true
+            }
+        }
+        latest[source] = (marker, false)
+        return true
+    }
+
+    func confirmCoverage(_ marker: AgendaCoverage, share: String, id: UUID, at now: Date) -> Bool {
+        guard pending == id, let context = observed, let partner = context.partner else { return false }
+        let source = Source(owner: partner, recipient: context.viewer, share: share)
+        let reason = marker.unavailable(owner: partner, recipient: context.viewer, share: share, at: now)
+        guard remember(marker, from: source, at: now), reason == nil else {
+            invalidate(reason ?? .waiting)
+            return false
+        }
+        return true
+    }
+
+    func revalidatePair(_ context: Context, id: UUID) {
+        guard pending == id, observed?.sameSource(as: context) != true else { return }
+        invalidate(context.partner == nil ? .unpaired : .waiting)
     }
 
     private static func invitationDigest(_ invitations: [EventInvitation]) throws -> Data {
@@ -280,11 +330,11 @@ final class LiveAgenda {
         if pending == id { invalidate() }
     }
 
-    func publish(_ snapshot: WidgetAgendaPolicy.Snapshot, marker: AgendaCoverage, context: Context,
+    func publish(_ snapshot: WidgetAgendaPolicy.Snapshot, marker: AgendaCoverage, share: String, context: Context,
                  id: UUID, now: Date, viewer: TimeZone = .current, invitations: [EventInvitation] = []) throws {
         guard let observed, observed.sameSource(as: context), pending == id,
-              let partner = context.partner, snapshot.validUntil == marker.expires, snapshot.coverage == marker.range,
-              marker.unavailable(owner: partner, recipient: context.viewer, share: marker.share, at: now) == nil
+              snapshot.validUntil == marker.expires, snapshot.coverage == marker.range,
+              confirmCoverage(marker, share: share, id: id, at: now)
         else { throw Failure.incomplete }
         let jointDigest = try Self.invitationDigest(invitations)
         try writer.reset(to: marker.busyOnly ? .busyOnly : .titles, display: observed.display)
@@ -326,8 +376,9 @@ final class LiveAgenda {
             outgoingParticipants: c.outgoing, incomingOwners: [zone.ownerName], hasConflict: c.blocked,
             calendars: c.selected, occurrenceWindows: [marker.range], busyOnly: busy)
         let before = try? await cloud.readCoverage(zone)
+        guard current() else { throw Failure.incomplete }
         receivedCoverage(before, id: id)
-        guard current(), let batch = try await cloud.fetchWidgetZones(scope: scope, sharedZoneIDs: [zone]),
+        guard let batch = try await cloud.fetchWidgetZones(scope: scope, sharedZoneIDs: [zone]),
               current() else { throw Failure.incomplete }
         let own = try batch.checkedMirrors(batch.personal, owner: c.viewer)
         guard marker.matches(own) else { throw Failure.incomplete }
@@ -342,15 +393,15 @@ final class LiveAgenda {
         // Publish our assertion even on the first exchange when the other
         // participant has not yet uploaded theirs.
         try await cloud.saveCoverage(marker, stillCurrent: current)
-        guard let before, try await cloud.readCoverage(zone) == before,
+        let after = try await cloud.readCoverage(zone)
+        guard current() else { throw Failure.incomplete }
+        receivedCoverage(after, id: id)
+        guard let before, after == before,
               try await cloud.fetchCurrentUserRecordID() == c.viewer else { throw Failure.incomplete }
         let share = try await cloud.agendaShare(zone, in: cloud.sharedDatabase)
         let now = Date()
         guard current(), now < marker.expires, access.authorizationState().canReadEvents else { throw Failure.incomplete }
-        if let reason = before.unavailable(owner: partner, recipient: c.viewer, share: share, at: now) {
-            invalidate(reason)
-            return
-        }
+        guard confirmCoverage(before, share: share, id: id, at: now) else { return }
         guard before.matches(imported), let shared, let invitations,
               try WidgetInvitationReconciliation.agrees(
                 cloud: invitations, local: modelContext.fetch(FetchDescriptor<EventInvitation>())
@@ -358,6 +409,6 @@ final class LiveAgenda {
         let snapshot = try before.snapshot(owner: partner, recipient: c.viewer, share: share, at: now, name: c.name,
             personal: own, shared: shared, invitations: invitations)
         observe(Context(settings), at: now)
-        try publish(snapshot, marker: before, context: c, id: id, now: now, invitations: invitations)
+        try publish(snapshot, marker: before, share: share, context: c, id: id, now: now, invitations: invitations)
     }
 }

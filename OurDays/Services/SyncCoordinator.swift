@@ -593,6 +593,7 @@ struct SyncCoordinator {
                 if let relayedSettings {
                     settings.adoptRelayedSettings(relayedSettings.settings, calendars: relayedSettings.calendars)
                 }
+                if let liveID { live?.revalidatePair(.init(settings), id: liveID) }
                 if pairingDayConfirmed, settings.iCloudSharingEnabled {
                     // Upload the confirmation now rather than on the next sync.
                     _ = await relayOwnSettings(cloudKit: cloudKit, settings: settings)
@@ -625,6 +626,7 @@ struct SyncCoordinator {
                     // half too, so both of us start over from step 1 instead of me holding
                     // an invitation nobody is coming back to.
                     settings.clearPairingState()
+                    if let liveID { live?.revalidatePair(.init(settings), id: liveID) }
                     pairingChangeCountAtStart = settings.localPairingChangeCount
                     do {
                         try await cloudKit.stopSharing(ownerMemberID: settings.currentMemberID)
