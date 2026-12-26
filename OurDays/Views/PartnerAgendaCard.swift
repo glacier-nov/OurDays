@@ -62,7 +62,10 @@ struct PartnerAgendaCard: View {
                         .layoutPriority(2)
                     ViewThatFits(in: .vertical) {
                         schedule(clock, showCountdown: true).fixedSize(horizontal: false, vertical: true)
-                        schedule(clock, showCountdown: false)
+                        schedule(clock, showCountdown: false).fixedSize(horizontal: false, vertical: true)
+                        // Preserve both endpoints and the next event before compressing a time range.
+                        schedule(clock, showCountdown: false, compact: true)
+                            .dynamicTypeSize(...DynamicTypeSize.large)
                     }
                 }
                 // Keep the clock and identity in the same place when a
@@ -114,6 +117,7 @@ struct PartnerAgendaCard: View {
                 Text(clock.dateLabel(clock.today)).layoutPriority(1)
             }
             .font(.caption2)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .foregroundStyle(OurDaysTheme.secondaryInk)
         }
         .lineLimit(1)
@@ -132,12 +136,12 @@ struct PartnerAgendaCard: View {
     }
 
     @ViewBuilder
-    private func schedule(_ clock: WidgetAgendaClock, showCountdown: Bool) -> some View {
+    private func schedule(_ clock: WidgetAgendaClock, showCountdown: Bool, compact: Bool = false) -> some View {
         switch entry.state {
         case .unavailable(let reason):
             unavailable(reason)
         case .ready(let agenda):
-            VStack(alignment: .leading, spacing: small ? 5 : 8) {
+            VStack(alignment: .leading, spacing: compact ? 3 : (small ? 5 : 8)) {
                 VStack(alignment: .leading, spacing: 2) {
                     if let current = agenda.current {
                         HStack(spacing: 4) {
@@ -161,7 +165,7 @@ struct PartnerAgendaCard: View {
                     }
                 }
                 .padding(.horizontal, 7)
-                .padding(.vertical, small ? 5 : 8)
+                .padding(.vertical, compact ? 3 : (small ? 5 : 8))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(OurDaysIdentity.partner.tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
@@ -192,6 +196,7 @@ struct PartnerAgendaCard: View {
             .foregroundStyle(accent)
             .lineLimit(2)
             .minimumScaleFactor(0.75)
+            .fixedSize(horizontal: false, vertical: small)
             .layoutPriority(1)
     }
 
