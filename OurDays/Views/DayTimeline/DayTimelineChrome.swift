@@ -125,12 +125,13 @@ struct DayTimelineNowIndicatorOverlay: View {
     }
 
     private func chip(_ clock: String) -> some View {
-        Text(clock)
+        let dual = scale?.hasRightRail == true
+        return Text(clock)
             .font(.caption2.monospacedDigit().weight(.bold))
             .foregroundStyle(OurDaysTheme.onInkFill)
             .lineLimit(1)
-            .minimumScaleFactor(scale == nil ? 0.7 : 0.65)
-            .padding(.horizontal, 4)
+            .minimumScaleFactor(dual ? 0.55 : (scale == nil ? 0.7 : 0.65))
+            .padding(.horizontal, dual ? 2 : 4)
             .frame(width: railWidth + 2, height: 18)
             .background(OurDaysTheme.inkFill, in: Capsule())
     }
