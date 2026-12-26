@@ -187,16 +187,22 @@ struct DayTimelineEventBlock: View {
         .padding(.vertical, 6)
     }
 
+    private var clockFont: Font {
+        let caption = Font.caption2.weight(.medium)
+        guard compactClock else { return caption }
+        if style == .singleLine { return .system(size: 9, weight: .medium).width(.compressed) }
+        // Reserve space for the day period at the end of a 12-hour range.
+        return caption.width(.condensed)
+    }
+
     private var timeLine: some View {
         HStack(spacing: compactClock ? 2 : 4) {
             calendarDot
             Text(localTime ?? timeText)
-                .font(compactClock && style == .singleLine
-                    ? .system(size: 9, weight: .medium).width(.compressed)
-                    : .caption2.weight(.medium))
+                .font(clockFont)
                 .foregroundStyle(identity.onTint)
                 .lineLimit(1)
-                .minimumScaleFactor(localTime == nil ? 0.8 : 0.65)
+                .minimumScaleFactor(compactClock && style != .singleLine ? 0.55 : (localTime == nil ? 0.8 : 0.65))
         }
     }
 

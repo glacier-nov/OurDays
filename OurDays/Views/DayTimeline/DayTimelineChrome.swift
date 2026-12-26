@@ -50,37 +50,68 @@ struct DayTimelineColumnHeader: View {
     let width: CGFloat
     var city: String? = nil
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(spacing: 8) {
-            switch identity {
-            case .me:
-                MemberAvatarView(avatar: settings.currentAvatar, fallbackText: settings.myAvatarFallbackText, identity: .me, size: 28)
-            case .partner:
-                MemberAvatarView(avatar: settings.partnerAvatar, fallbackText: settings.partnerAvatarFallbackText, identity: .partner, size: 28)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(OurDaysTheme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-                if let city {
-                    Text(city)
-                        .font(.caption2)
-                        .foregroundStyle(OurDaysTheme.secondaryInk)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+        // Use the same layout on both sides, even when one city name is much longer.
+        Group {
+            if city != nil && (width < 124 || (typeSize >= .xxLarge && width < 164)) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        avatar
+                        Spacer(minLength: 0)
+                        eventCount
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    labels
+                }
+            } else {
+                HStack(spacing: 8) {
+                    avatar
+                    labels
+                    Spacer(minLength: 4)
+                    eventCount
+                        .layoutPriority(city == nil ? 0 : 1)
                 }
             }
-            Spacer(minLength: 4)
-            Text(settings.strings.laneEventCountText(count))
-                .font(.caption.weight(.bold))
-                .foregroundStyle(identity.onTint)
-                .layoutPriority(city == nil ? 0 : 1)
         }
         .padding(.horizontal, 4)
         .frame(width: width, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var avatar: some View {
+        switch identity {
+        case .me:
+            MemberAvatarView(avatar: settings.currentAvatar, fallbackText: settings.myAvatarFallbackText, identity: .me, size: 28)
+        case .partner:
+            MemberAvatarView(avatar: settings.partnerAvatar, fallbackText: settings.partnerAvatarFallbackText, identity: .partner, size: 28)
+        }
+    }
+
+    private var labels: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(OurDaysTheme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+            if let city {
+                Text(city)
+                    .font(.caption2)
+                    .foregroundStyle(OurDaysTheme.secondaryInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    private var eventCount: some View {
+        Text(settings.strings.laneEventCountText(count))
+            .font(.caption.weight(.bold))
+            .foregroundStyle(identity.onTint)
     }
 }
 
