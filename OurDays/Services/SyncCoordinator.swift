@@ -222,11 +222,7 @@ struct SyncCoordinator {
     /// overlapping/reentrant syncs from the UI.
     static func syncIfIdle(services: AppServices, settings: SettingsStore, modelContext: ModelContext) async {
         guard settings.syncPhase != .syncing else { return }
-        let coordinator = SyncCoordinator(
-            calendarAccess: services.calendarAccess,
-            eventMirrorService: services.eventMirrorService,
-            cloudKit: services.cloudKitIfAvailable
-        )
+        let coordinator = services.makeSyncCoordinator()
         // Run the sync in its own task. View-scoped callers (`.task`, `.refreshable`) are
         // cancelled when their view goes away, e.g. closing an event sheet while its
         // open-sync is still running; inherited, that cancellation reaches CloudKit's
@@ -1372,6 +1368,8 @@ final class ShareCalBackgroundSyncRunner {
     @discardableResult
     func runSync() async -> Bool {
         guard let modelContainer, let settings, let services else { return false }
+        // A deferred or skipped background sync may still need to withdraw.
+        services.widgetSync?.revalidate(settings)
         guard services.isCloudKitEnabled else { return false }
         guard !isRunning, settings.syncPhase != .syncing else { return false }
         // Honor the existing-iCloud-data recovery gate exactly as the foreground callers
@@ -1390,11 +1388,7 @@ final class ShareCalBackgroundSyncRunner {
         defer { isRunning = false }
 
         let context = ModelContext(modelContainer)
-        let coordinator = SyncCoordinator(
-            calendarAccess: services.calendarAccess,
-            eventMirrorService: services.eventMirrorService,
-            cloudKit: services.cloudKitIfAvailable
-        )
+        let coordinator = services.makeSyncCoordinator()
         // A push / BGAppRefresh is itself the authoritative "there may be new data"
         // signal, so force the CloudKit leg (bypasses the time throttle, still guards
         // against concurrent runs above).
@@ -1444,7 +1438,7 @@ struct WidgetAgendaSync {
     typealias Host = WidgetAgendaHost
     let host: Host
     let authority: () -> Host.Authority
-    // Capture independently before any suspension or zone read.
+    // Read the sender's current version without starting a write or a fetch.
     let uploadAtStart: () -> WidgetUploadReceipt.Version?
     let verify: (WidgetZoneBatch) -> WidgetZoneBatch.Evidence?
     // Independent writer response for this specific read. Never derive it
@@ -1470,25 +1464,28 @@ struct WidgetAgendaSync {
         return value
     }
 
-    func begin(_ settings: SettingsStore) -> Request? {
+    @discardableResult
+    func revalidate(_ settings: SettingsStore) -> WidgetUploadReceipt.Version? {
         let value = current(settings)
         do {
             let display = WidgetAgendaStore.Display(
                 language: settings.appLanguage, zones: settings.calendarDisplayZones(viewer: .current)
             )
-            try host.reconcile(value, display: display)
-            guard case .paired(let scope) = value else { return nil }
-            guard let upload = uploadAtStart(), upload.scope == scope, upload.revision > 0 else {
-                try host.reconcile(.unknown, display: display)
-                return nil
-            }
-            guard let ticket = host.begin() else { return nil }
-            return Request(scope: scope, ticket: ticket, pairingChanges: settings.localPairingChangeCount,
-                           upload: upload)
+            let upload: WidgetUploadReceipt.Version?
+            if case .paired = value { upload = uploadAtStart() } else { upload = nil }
+            guard try host.observe(value, upload: upload, pairingChanges: settings.localPairingChangeCount,
+                                   display: display) else { return nil }
+            return upload
         } catch {
-            syncInfo("Widget store unavailable at sync start")
+            syncInfo("Widget store unavailable during authorization check")
             return nil
         }
+    }
+
+    func begin(_ settings: SettingsStore) -> Request? {
+        guard let upload = revalidate(settings), let ticket = host.begin() else { return nil }
+        return Request(scope: upload.scope, ticket: ticket, pairingChanges: settings.localPairingChangeCount,
+                       upload: upload)
     }
 
     func activeScope(_ request: Request?, settings: SettingsStore) -> Host.Scope? {
@@ -1503,6 +1500,7 @@ struct WidgetAgendaSync {
         _ request: Request, settings: SettingsStore, batch: WidgetZoneBatch?, account: String?,
         at now: Date, localInvitations: () throws -> [EventInvitation]
     ) {
+        guard host.isPending(request.ticket) else { return }
         var result = Host.Read.incomplete
         let unchanged = activeScope(request, settings: settings) != nil
         let accountMatches = account == request.scope.viewer

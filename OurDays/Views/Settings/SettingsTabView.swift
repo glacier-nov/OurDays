@@ -718,11 +718,7 @@ struct SettingsTabView: View {
     private func syncNow() {
         guard settings.syncPhase != .syncing else { return }
         Task {
-            let coordinator = SyncCoordinator(
-                calendarAccess: services.calendarAccess,
-                eventMirrorService: services.eventMirrorService,
-                cloudKit: services.cloudKitIfAvailable
-            )
+            let coordinator = services.makeSyncCoordinator()
             await coordinator.foregroundSync(modelContext: modelContext, settings: settings)
         }
     }

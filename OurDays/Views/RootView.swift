@@ -787,11 +787,7 @@ struct RootView: View {
         isRunningForegroundSync = true
         defer { isRunningForegroundSync = false }
 
-        let coordinator = SyncCoordinator(
-            calendarAccess: services.calendarAccess,
-            eventMirrorService: services.eventMirrorService,
-            cloudKit: services.cloudKitIfAvailable
-        )
+        let coordinator = services.makeSyncCoordinator()
         // Own task, like `SyncCoordinator.syncIfIdle`: the root `.task` that can start
         // this must not cancel a sync that is already talking to CloudKit.
         await Task {

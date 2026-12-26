@@ -7,6 +7,14 @@ final class AppServices {
     let eventMirrorService: EventMirrorService
     let invitationService: InvitationService
     let commentService: CommentService
+    // One optional process owner. The regular app has no trusted provider.
+    let widgetSync: WidgetAgendaSync?
+
+    @MainActor
+    func makeSyncCoordinator() -> SyncCoordinator {
+        SyncCoordinator(calendarAccess: calendarAccess, eventMirrorService: eventMirrorService,
+                        cloudKit: cloudKitIfAvailable, widgetSync: widgetSync)
+    }
     @ObservationIgnored private var cloudKitStorage: CloudKitCoupleSpaceService?
 
     var cloudKit: CloudKitCoupleSpaceService {
@@ -37,12 +45,14 @@ final class AppServices {
         eventMirrorService: EventMirrorService = EventMirrorService(),
         cloudKit: CloudKitCoupleSpaceService? = nil,
         invitationService: InvitationService = InvitationService(),
-        commentService: CommentService = CommentService()
+        commentService: CommentService = CommentService(),
+        widgetSync: WidgetAgendaSync? = nil
     ) {
         self.calendarAccess = calendarAccess
         self.eventMirrorService = eventMirrorService
         self.cloudKitStorage = cloudKit
         self.invitationService = invitationService
         self.commentService = commentService
+        self.widgetSync = widgetSync
     }
 }
