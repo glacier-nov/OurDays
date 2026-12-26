@@ -245,7 +245,18 @@ struct OurDaysApp: App {
                 .environment(services)
                 .modelContainer(modelContainer)
                 .onChange(of: LiveAgenda.Context(settings), initial: true) { _, context in
+                    guard services.calendarAccess.authorizationState().canReadEvents else {
+                        LiveAgenda.shared?.invalidate()
+                        return
+                    }
                     LiveAgenda.shared?.observe(context)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                    guard services.calendarAccess.authorizationState().canReadEvents else {
+                        LiveAgenda.shared?.invalidate()
+                        return
+                    }
+                    LiveAgenda.shared?.observe(.init(settings), systemZoneChanged: true)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
                     LiveAgenda.shared?.invalidate()

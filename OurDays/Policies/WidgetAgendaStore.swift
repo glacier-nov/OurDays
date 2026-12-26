@@ -193,7 +193,7 @@ struct WidgetAgendaStore {
         }
 
         @discardableResult
-        func finish(_ ticket: Feed.Ticket, with update: Update, at now: Date) throws -> Bool {
+        func finish(_ ticket: Feed.Ticket, with update: Update, at now: Date, viewer: TimeZone = .current) throws -> Bool {
             var changed = false
             defer { if changed { reload() } }
             return try lock.withLock {
@@ -213,7 +213,8 @@ struct WidgetAgendaStore {
                 if case .offline = update { return false }
                 changed = true
                 if accepted, let record = feed.publishedRecord() {
-                    try replace(value: (record, display))
+                    let zone = display.zoneID.flatMap { TimeZone(identifier: $0) } ?? viewer
+                    try replace(value: (record.forDisplay(at: now, zone: zone), display))
                     return true
                 }
                 // A conflicting revision and clock must not leave a stale title.
@@ -242,7 +243,8 @@ struct WidgetAgendaStore {
                     try replace(reason: .waiting)
                     return
                 }
-                try replace(value: (record, display))
+                let zone = display.zoneID.flatMap { TimeZone(identifier: $0) } ?? viewer
+                try replace(value: (record.forDisplay(at: now, zone: zone), display))
             }
         }
 
