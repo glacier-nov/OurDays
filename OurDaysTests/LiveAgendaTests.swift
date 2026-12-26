@@ -23,6 +23,20 @@ final class LiveAgendaTests: XCTestCase {
                            name: "Lake", personal: [], shared: rows, invitations: [])
     }
 
+    func testOnlyTheFixedCalendarRouteIsAccepted() throws {
+        XCTAssertTrue(AgendaShared.opensToday(AgendaShared.destination))
+        for suffix in ["?event=1", "#person", "/tomorrow"] {
+            let url = try XCTUnwrap(URL(string: AgendaShared.destination.absoluteString + suffix))
+            XCTAssertFalse(AgendaShared.opensToday(url))
+        }
+    }
+
+    func testConflictingTombstoneCannotCertifyAnEmptyCalendar() throws {
+        let deleted = event()
+        deleted.deletedAt = now
+        XCTAssertThrowsError(try grant([event(), deleted]))
+    }
+
     func testOnlyConfirmedEmptyMaySayEmpty() throws {
         XCTAssertTrue(try snapshot(grant([]), []).items.isEmpty)
         XCTAssertThrowsError(try snapshot(grant([event()]), []))
@@ -140,6 +154,11 @@ final class LiveAgendaTests: XCTestCase {
         let plan = store.read(at: now, viewer: .current, fallback: .english)
         let frame = try XCTUnwrap(plan.frames.first)
         XCTAssertEqual(frame.resolve(in: store, renderedAt: now, viewer: .current, fallback: .english).entry.header?.name, "Lake")
+        let offline = try XCTUnwrap(host.begin(context))
+        host.disconnected(offline, context: context, error: URLError(.notConnectedToInternet))
+        host.abort(offline)
+        XCTAssertEqual(store.read(at: now, viewer: .current, fallback: .english).publication, plan.publication)
+        XCTAssertNil(store.read(at: value.validUntil, viewer: .current, fallback: .english).publication)
         let next = try XCTUnwrap(host.begin(context))
         settings.partnerShareOwnerID = nil
         host.observe(.init(settings))

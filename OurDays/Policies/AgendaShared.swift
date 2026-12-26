@@ -3,6 +3,8 @@ import Foundation
 enum AgendaShared {
     static let kind = "OurDaysAgenda"
     static let destination = URL(string: "ourdays-agenda://calendar/today")!
+    static func opensToday(_ url: URL) -> Bool { url.absoluteString == destination.absoluteString }
+
     static var language: AppLanguage {
         Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true ? .chinese : .english
     }
