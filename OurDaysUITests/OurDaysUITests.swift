@@ -7,6 +7,58 @@ final class OurDaysUITests: XCTestCase {
     /// 3s wait straddling such a transition expires mid-render on a healthy app.
     private static let transitionTimeout: TimeInterval = 30
 
+    func testOvernightCalendarPage() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-Phase94Overnight", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB",
+                               "-partnerShareOwnerID", "other", "-ShareCalSeedProfileName", "Alex"]
+        app.launch()
+        func cards(_ title: String) -> XCUIElementQuery {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ","))
+        }
+        let study = cards("Study").firstMatch
+        XCTAssertTrue(study.waitForExistence(timeout: Self.transitionTimeout))
+        XCTAssertTrue(study.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
+        let coffee = cards("Coffee").firstMatch
+        XCTAssertTrue(coffee.waitForExistence(timeout: Self.transitionTimeout))
+        captureBaseline("overnight")
+        XCTAssertEqual(cards("Coffee").count, 1)
+        XCTAssertLessThan(coffee.frame.minY, study.frame.minY)
+        let restored = true
+        XCTAssertEqual(cards("Studio").count, restored ? 1 : 0)
+        if restored {
+            let studio = cards("Studio").firstMatch
+            XCTAssertEqual(studio.frame.minY, coffee.frame.minY, accuracy: 2)
+            XCTAssertGreaterThan(studio.frame.midX, coffee.frame.midX)
+            XCTAssertGreaterThan(studio.frame.height, coffee.frame.height)
+        }
+    }
+
+    func testSyntheticDayReference() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-Phase9TimelineFixture", "-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
+        app.launch()
+        let cards = ["Study,", "Studio,", "Coffee,"].map { prefix in
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
+        }
+        for card in cards {
+            XCTAssertTrue(card.waitForExistence(timeout: Self.transitionTimeout))
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: Self.transitionTimeout))
+        }
+        XCTAssertEqual(cards[0].frame.minY, cards[1].frame.minY, accuracy: 2)
+        XCTAssertGreaterThan(cards[1].frame.height, cards[0].frame.height)
+        XCTAssertGreaterThan(cards[2].frame.width, cards[0].frame.width)
+        XCTAssertGreaterThan(cards[2].frame.minY, cards[1].frame.minY)
+        captureBaseline("synthetic-day")
+    }
+
+    private func captureBaseline(_ name: String) {
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(data: image.pngRepresentation, uniformTypeIdentifier: "public.png")
+        attachment.name = "phase0-" + name + ".png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testLaunches() {
         let app = XCUIApplication()
         app.launch()
@@ -15,6 +67,7 @@ final class OurDaysUITests: XCTestCase {
         XCTAssertTrue(app.buttons["compact-date-picker-button"].waitForExistence(timeout: Self.transitionTimeout))
         XCTAssertTrue(app.buttons["compact-create-invite-button"].exists)
         XCTAssertFalse(app.buttons["compact-sync-button"].exists)
+        captureBaseline("calendar")
     }
 
     func testSwipingContentAreaChangesSelectedDate() {
@@ -29,6 +82,7 @@ final class OurDaysUITests: XCTestCase {
         app.swipeLeft()
 
         XCTAssertNotEqual(datePickerButton.value as? String, initialTitle)
+        captureBaseline("after-swipe")
     }
 
     func testFirstLaunchGuidanceNavigatesToCalendarSettings() {
@@ -46,6 +100,7 @@ final class OurDaysUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["settings-calendar-access-button"].waitForExistence(timeout: Self.transitionTimeout))
         XCTAssertTrue(app.staticTexts["Calendars to Share"].exists || app.staticTexts["要共享的日历"].exists)
+        captureBaseline("settings")
     }
 
     /// End-to-end UI assertion for the two-simulator pairing smoke test
