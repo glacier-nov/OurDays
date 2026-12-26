@@ -87,7 +87,7 @@ struct WidgetAgendaStore {
         if case .unavailable(let reason) = input { return hidden(reason) }
         let timeline = WidgetAgendaTimeline.plan(
             for: input, at: now, viewerZone: viewer, activePartnerZone: zone,
-            partnerCity: payload.display.city, limit: limit
+            partnerCity: payload.display.city, limit: limit, publication: first.publication
         )
         guard gate() == first else { return hidden() }
         return Plan(publication: first.publication, language: payload.display.language, timeline: timeline)

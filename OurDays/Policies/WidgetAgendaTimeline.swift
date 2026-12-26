@@ -6,12 +6,26 @@ struct WidgetAgendaTimeline {
         let name: String
         let zone: TimeZone
         let city: String?
+        let publication: UUID?
     }
 
     struct Entry: Equatable {
         let date: Date
         let state: WidgetAgendaPolicy.State
         let header: Header?
+
+        /// The whole face changes together when a different publication or
+        /// agenda replaces it. Minute ticks keep the same identity. Never use
+        /// names, calendar titles or the spoken label as SwiftUI view IDs.
+        struct FaceID: Hashable {
+            let publication: UUID?
+            let boundary: Date
+        }
+
+        func faceID(at instant: Date) -> FaceID? {
+            guard isCurrent(at: instant), let header, case .ready(let agenda) = state else { return nil }
+            return FaceID(publication: header.publication, boundary: agenda.nextChange)
+        }
 
         // A provider can render a scheduled entry before its effective date.
         // Selection still uses isCurrent(at:) with the actual instant.
@@ -143,7 +157,7 @@ struct WidgetAgendaTimeline {
     static func plan(
         for input: WidgetAgendaPolicy.Input, at now: Date, viewerZone: TimeZone,
         activePartnerZone: TimeZone?, partnerCity: String?, verifiedName: String? = nil,
-        limit: Int = 64
+        limit: Int = 64, publication: UUID? = nil
     ) -> WidgetAgendaTimeline {
         func header(_ name: String?) -> Header? {
             guard let name else { return nil }
@@ -152,7 +166,7 @@ struct WidgetAgendaTimeline {
                 return custom.isEmpty ? String(zone.identifier.split(separator: "/").last ?? "")
                     .replacingOccurrences(of: "_", with: " ") : custom
             }
-            return Header(name: name, zone: activePartnerZone ?? viewerZone, city: city)
+            return Header(name: name, zone: activePartnerZone ?? viewerZone, city: city, publication: publication)
         }
         var entries: [Entry] = []
         var date = now

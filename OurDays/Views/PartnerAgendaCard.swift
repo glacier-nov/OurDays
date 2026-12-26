@@ -32,11 +32,8 @@ struct PartnerAgendaCard: View {
     }
 
     private func face(at now: Date) -> some View {
-        content(at: now)
-            // Remove outgoing identity and titles without blending the two cards.
-            .transition(.identity)
-            .contentTransition(.identity)
-            .animation(nil, value: entry)
+        let identity = entry.faceID(at: now)
+        return content(at: now)
             .font(.caption)
             .foregroundStyle(OurDaysTheme.ink)
             .padding(small ? 10 : 13)
@@ -47,6 +44,17 @@ struct PartnerAgendaCard: View {
             .accessibilityLabel(Text(verbatim: entry.spokenSummary(
                 at: now, language: language, includePrevious: !small
             )))
+            // Replace the label and the complete face together instead of
+            // independently transitioning the old and new event subtrees.
+            // WidgetKit still chooses when to display each widget's frame.
+            .contentTransition(.identity)
+            .id(identity)
+            .transition(.identity)
+            .animation(nil, value: identity)
+            .transaction { transaction in
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
     }
 
     @ViewBuilder

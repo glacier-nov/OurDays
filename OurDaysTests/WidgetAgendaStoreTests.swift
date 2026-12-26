@@ -84,8 +84,49 @@ final class WidgetAgendaStoreTests: XCTestCase {
             for frame in old.frames.prefix(2) {
                 let safe = frame.resolve(in: reader, renderedAt: now, viewer: viewer, fallback: .english).entry
                 XCTAssertNil(safe.header)
+                XCTAssertNil(safe.faceID(at: safe.date))
+                for medium in [false, true] {
+                    XCTAssertEqual(safe.spokenSummary(at: safe.date, language: .english, includePrevious: medium),
+                                   "Waiting for sync")
+                }
                 XCTAssertEqual(safe.state, .unavailable(.waiting))
             }
+        }
+    }
+
+    func testFaceIdentitySurvivesTicksButNotHandoffOrReplacement() throws {
+        XCTAssertTrue(try send(update()))
+        let frames = AgendaShared.schedule(plan()).frames
+        func resolve(_ offset: TimeInterval) throws -> WidgetAgendaTimeline.Entry {
+            let frame = try XCTUnwrap(frames.first { $0.date == at(offset) })
+            return frame.resolve(in: reader, renderedAt: now, viewer: viewer, fallback: .english).entry
+        }
+        let first = try resolve(0)
+        let firstID = try XCTUnwrap(first.faceID(at: now))
+        XCTAssertNil(first.faceID(at: at(60)))
+        let next = try resolve(60)
+        let nextID = try XCTUnwrap(next.faceID(at: at(60)))
+        XCTAssertNotEqual(firstID, nextID)
+        let tick = try resolve(120)
+        XCTAssertEqual(tick.faceID(at: at(120)), nextID)
+        for medium in [false, true] {
+            let label = next.spokenSummary(at: at(60), language: .english, includePrevious: medium)
+            XCTAssertFalse(label.contains("FIRST_PROBE"))
+            XCTAssertEqual(label.components(separatedBy: "NEXT_PROBE").count, 2)
+        }
+
+        // Same dates and display name; only the authorized publication changes.
+        try writer.reset(to: .busyOnly, display: display)
+        XCTAssertTrue(try send(update()))
+        let replacement = try XCTUnwrap(plan().timeline.entries.first)
+        let busyID = try XCTUnwrap(replacement.faceID(at: now))
+        XCTAssertEqual(firstID.boundary, busyID.boundary)
+        XCTAssertNotEqual(firstID, busyID)
+        XCTAssertNil(try resolve(60).faceID(at: at(60)))
+        for medium in [false, true] {
+            let label = replacement.spokenSummary(at: now, language: .english, includePrevious: medium)
+            XCTAssertTrue(label.contains("Busy"))
+            XCTAssertFalse(label.contains("PROBE"))
         }
     }
 
