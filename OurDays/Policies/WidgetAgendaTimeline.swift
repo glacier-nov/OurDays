@@ -45,6 +45,42 @@ struct WidgetAgendaTimeline {
             guard case .ready(let agenda) = state, let timer else { return nil }
             return (agenda.current?.start ?? agenda.today)...timer.upperBound
         }
+
+        // Announce absolute endpoints once, not a stream of changing seconds.
+        // Only use the resolved, already redacted entry. Never fetch a title.
+        func spokenSummary(at now: Date, language: AppLanguage, includePrevious: Bool) -> String {
+            let chinese = language == .chinese
+            func text(_ english: String, _ zh: String) -> String { chinese ? zh : english }
+            let waiting = WidgetAgendaPolicy.Unavailable.waiting.message(language)
+            guard isCurrent(at: now) else { return waiting }
+            if case .unavailable(let reason) = state { return reason.message(language) }
+            guard case .ready(let agenda) = state, let header else { return waiting }
+            let clock = WidgetAgendaClock(zone: header.zone, today: now, language: language)
+            var parts = [header.name, header.city ?? text("Local time", "本地时间"),
+                         clock.dateLabel(now), clock.time(now)]
+            let busy = text("Busy", "忙碌")
+            if let current = agenda.current {
+                parts += [text("Now", "当前"), current.title ?? busy, clock.range(current)]
+                let count = agenda.additionalCount
+                if count > 0 {
+                    parts.append(text(count == 1 ? "1 more event" : "\(count) more events", "另有 \(count) 项同时进行"))
+                }
+            } else {
+                parts.append(text("No current event", "暂无日程"))
+            }
+            switch agenda.upcoming {
+            case .event(let next):
+                parts += [text("Next", "下项"), next.title ?? busy, clock.range(next)]
+            case .noneInSevenDays:
+                parts.append(text("No upcoming events in 7 days", "七天内暂无下一项"))
+            case .incomplete:
+                parts.append(text("Upcoming events pending", "下项待同步"))
+            }
+            if includePrevious, agenda.current == nil, let previous = agenda.previous {
+                parts += [text("Previous", "上项"), previous.title ?? busy, text("Ended", "结束于"), clock.time(previous.end)]
+            }
+            return parts.joined(separator: chinese ? "，" : ", ")
+        }
     }
 
     let entries: [Entry]
@@ -94,6 +130,18 @@ struct WidgetAgendaTimeline {
         let reload = entries.last?.date ?? now
         entries.append(Entry(date: date, state: .unavailable(.waiting), header: nil))
         return WidgetAgendaTimeline(entries: entries, reloadAfter: reload)
+    }
+}
+
+extension WidgetAgendaPolicy.Unavailable {
+    func message(_ language: AppLanguage) -> String {
+        let chinese = language == .chinese
+        switch self {
+        case .unpaired: return chinese ? "尚未配对" : "Not paired"
+        case .restricted: return chinese ? "日历已停止共享" : "Calendar sharing stopped"
+        case .waiting: return chinese ? "等待同步" : "Waiting for sync"
+        case .missingCoverage, .expired: return chinese ? "日程待更新" : "Update needed"
+        }
     }
 }
 

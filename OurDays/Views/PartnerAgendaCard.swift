@@ -33,6 +33,10 @@ struct PartnerAgendaCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(OurDaysTheme.paper)
                 .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: entry.spokenSummary(
+                    at: now, language: language, includePrevious: !small
+                )))
         }
     }
 
@@ -248,16 +252,9 @@ struct PartnerAgendaCard: View {
     }
 
     private func unavailable(_ reason: WidgetAgendaPolicy.Unavailable) -> some View {
-        let message: String
-        switch reason {
-        case .unpaired: message = text("Not paired", "尚未配对")
-        case .restricted: message = text("Calendar sharing stopped", "日历已停止共享")
-        case .waiting: message = text("Waiting for sync", "等待同步")
-        case .missingCoverage, .expired: message = text("Update needed", "日程待更新")
-        }
         return VStack(spacing: 6) {
             if entry.header == nil { Text("OurDays").font(OurDaysTheme.displayFont(17)) }
-            Text(message).font(.caption).foregroundStyle(OurDaysTheme.secondaryInk)
+            Text(reason.message(language)).font(.caption).foregroundStyle(OurDaysTheme.secondaryInk)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)

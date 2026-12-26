@@ -28,6 +28,39 @@ final class WidgetAgendaTimelineTests: XCTestCase {
 
     private enum Failure: Error { case unavailable }
 
+    func testSpokenSummaryHonorsBusyOnlyAndHidesExpiredIdentity() {
+        let now = date("01-13T15:59")
+        let midnight = date("01-13T16:00")
+        let busy = WidgetAgendaPolicy.Item(title: nil, start: now, end: midnight.addingTimeInterval(60))
+        let later = WidgetAgendaPolicy.Item(title: nil, start: midnight, end: midnight.addingTimeInterval(180))
+        let entry = plan([busy, later], at: now, zone: shanghai).entries[0]
+        let label = entry.spokenSummary(at: now, language: .chinese, includePrevious: false)
+        XCTAssertTrue(label.hasPrefix("River，上海"))
+        XCTAssertTrue(label.contains("当前，忙碌"))
+        XCTAssertTrue(label.contains("下项，忙碌"))
+        XCTAssertTrue(label.contains("明天"))
+        XCTAssertEqual(label, entry.spokenSummary(at: now.addingTimeInterval(1), language: .chinese, includePrevious: false))
+        XCTAssertEqual(entry.spokenSummary(at: midnight, language: .english, includePrevious: true), "Waiting for sync")
+        for reason in [WidgetAgendaPolicy.Unavailable.unpaired, .restricted, .missingCoverage, .expired, .waiting] {
+            let hidden = WidgetAgendaTimeline.Entry(date: now, state: .unavailable(reason), header: entry.header)
+            XCTAssertEqual(hidden.spokenSummary(at: now, language: .english, includePrevious: true), reason.message(.english))
+        }
+    }
+
+    func testSpokenSummaryTracksOverlapAndMediumOnlyPreviousItem() {
+        let now = date("01-13T09:00")
+        let first = WidgetAgendaPolicy.Item(title: "Studio", start: now, end: date("01-13T09:30"))
+        let last = WidgetAgendaPolicy.Item(title: "Trail", start: now, end: date("01-13T10:00"))
+        let timeline = plan([first, last], at: now)
+        let active = timeline.entries[0].spokenSummary(at: now, language: .english, includePrevious: true)
+        XCTAssertTrue(active.contains("Now, Studio"))
+        XCTAssertTrue(active.contains("1 more event"))
+        XCTAssertFalse(active.contains("Trail"))
+        let gap = timeline.entry(at: last.end)
+        XCTAssertEqual(gap?.spokenSummary(at: last.end, language: .english, includePrevious: false).contains("Trail"), false)
+        XCTAssertEqual(gap?.spokenSummary(at: last.end, language: .english, includePrevious: true).contains("Previous, Trail"), true)
+    }
+
     func testTimerBoundsIgnoreIndependentRendersAcrossTicksAndMidnight() throws {
         let midnight = date("01-13T16:00")
         let item = WidgetAgendaPolicy.Item(title: "Studio", start: midnight.addingTimeInterval(-80.25),
