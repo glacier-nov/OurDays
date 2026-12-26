@@ -21,8 +21,12 @@ struct PartnerAgendaCard: View {
         #if AGENDA_EXTENSION
         face(at: referenceDate ?? entry.presentationDate(renderedAt: Date()))
         #else
-        TimelineView(.everyMinute) { context in
-            face(at: referenceDate ?? entry.presentationDate(renderedAt: max(Date(), context.date)))
+        if let referenceDate {
+            face(at: referenceDate)
+        } else {
+            TimelineView(.explicit([entry.date] + entry.displayTicks(before: .distantFuture))) { context in
+                face(at: entry.presentationDate(renderedAt: max(Date(), context.date)))
+            }
         }
         #endif
     }
@@ -85,13 +89,13 @@ struct PartnerAgendaCard: View {
                 .overlay(Circle().stroke(OurDaysIdentity.partner.color, lineWidth: 1.5))
                 .fixedSize()
                 .accessibilityHidden(true)
-            Text(header.name).font(.subheadline.bold())
+            Text(header.name).font(small ? .subheadline.bold() : .headline.bold())
         }
     }
 
     private func digits(_ clock: WidgetAgendaClock) -> some View {
         Text(clock.time(clock.today))
-            .font(OurDaysTheme.displayFont(small ? 21 : 32))
+            .font(OurDaysTheme.displayFont(small ? 21 : 27))
             .minimumScaleFactor(small ? 0.47 : 0.43)
             .layoutPriority(1)
     }
@@ -148,8 +152,12 @@ struct PartnerAgendaCard: View {
                             .font(.subheadline.bold())
                             .lineLimit(1).minimumScaleFactor(0.72)
                     }
-                    if showCountdown, let timer = entry.displayTimer {
-                        countdown(timer, current: agenda.current != nil, now: clock.today)
+                    if showCountdown, let remaining = entry.countdown(at: clock.today, language: language) {
+                        Text(verbatim: remaining)
+                            .font(.caption2)
+                            .foregroundStyle(accent)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
                     }
                 }
                 .padding(.horizontal, 7)
@@ -185,28 +193,6 @@ struct PartnerAgendaCard: View {
             .lineLimit(2)
             .minimumScaleFactor(0.75)
             .layoutPriority(1)
-    }
-
-    private func countdown(_ timer: ClosedRange<Date>, current: Bool, now: Date) -> some View {
-        HStack(spacing: 3) {
-            Text(current ? text("Left", "还剩") : text("Starts in", "距下项"))
-            if referenceDate != nil {
-                let minutes = Int(ceil(timer.upperBound.timeIntervalSince(now) / 60))
-                Text(text("\(minutes) min", "\(minutes) 分钟"))
-            } else {
-                // Keep the system timer alive across city clock ticks, but never
-                // interpolate digits between two different deadlines.
-                Text(timerInterval: timer, countsDown: true)
-                    .monospacedDigit()
-                    .contentTransition(.identity)
-                    .transition(.identity)
-                    .id(timer.upperBound)
-            }
-        }
-        .font(.caption2)
-        .foregroundStyle(accent)
-        .lineLimit(1)
-        .minimumScaleFactor(0.78)
     }
 
     @ViewBuilder

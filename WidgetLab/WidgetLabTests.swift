@@ -60,7 +60,7 @@ final class WidgetLabTests: XCTestCase {
         let plan = store.read(at: start, viewer: .current, fallback: .english)
         let frames = WidgetLab.frames(for: plan)
         XCTAssertEqual(frames.map { $0.date.timeIntervalSince(minute) },
-                       [17.25, 60, 77.25, 120, 180, 197.25])
+                       [17.25, 60, 77.25, 120, 137.25, 180, 197.25])
         XCTAssertNil(frames.last?.publication)
         XCTAssertEqual(frames.last?.reason, .expired)
         for frame in frames.dropLast() {

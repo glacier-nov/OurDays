@@ -108,7 +108,7 @@ enum WidgetAgendaPolicy {
         ))
     }
 
-    private static func endsFirst(_ a: Item, _ b: Item) -> Bool {
+    static func endsFirst(_ a: Item, _ b: Item) -> Bool {
         if a.end != b.end { return a.end < b.end }
         return startsFirst(a, b)
     }

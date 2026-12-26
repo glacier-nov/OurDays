@@ -31,10 +31,8 @@ enum AgendaShared {
             frames.append(frame)
             guard let publication = frame.publication else { return (frames, plan.timeline.reloadAfter) }
             let next = index + 1 < boundaries.count ? min(boundaries[index + 1].date, cutoff) : cutoff
-            var tick = Date(timeIntervalSinceReferenceDate: (floor(frame.date.timeIntervalSinceReferenceDate / 60) + 1) * 60)
-            while tick < next {
+            for tick in plan.timeline.entries[index].displayTicks(before: next) {
                 frames.append(.init(date: tick, publication: publication, reason: nil))
-                tick = tick.addingTimeInterval(60)
             }
         }
         frames.append(.placeholder(at: cutoff))

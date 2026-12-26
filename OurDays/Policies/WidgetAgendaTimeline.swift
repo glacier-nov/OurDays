@@ -1,6 +1,6 @@
 import Foundation
 
-/// Structural updates for either card size. Clocks and countdowns tick independently.
+/// Keep structural updates separate from the short horizon of display ticks.
 struct WidgetAgendaTimeline {
     struct Header: Equatable {
         let name: String
@@ -26,27 +26,72 @@ struct WidgetAgendaTimeline {
             return true
         }
 
-        /// The timer counts to the actual endpoint, not the next midnight or
-        /// the next overlapping start. A future-day gap uses a date instead.
+        /// A gap can span midnight. Only actual elapsed time controls its label.
+        private func deadline(at now: Date) -> Date? {
+            guard isCurrent(at: now), case .ready(let agenda) = state,
+                  let target = agenda.countdownTarget, now < target,
+                  agenda.current != nil || target.timeIntervalSince(now) < 86400 else { return nil }
+            return target
+        }
+
         var timer: ClosedRange<Date>? {
-            guard case .ready(let agenda) = state, let target = agenda.countdownTarget,
-                  date < target else { return nil }
-            if agenda.current == nil {
-                var calendar = Calendar(identifier: .gregorian)
-                calendar.timeZone = agenda.displayZone
-                guard calendar.isDate(date, inSameDayAs: target) else { return nil }
+            deadline(at: date).map { date...$0 }
+        }
+
+        func countdown(at now: Date, language: AppLanguage) -> String? {
+            guard let target = deadline(at: now), case .ready(let agenda) = state else { return nil }
+            let seconds = target.timeIntervalSince(now)
+            let chinese = language == .chinese
+            let prefix = agenda.current == nil ? (chinese ? "还有" : "Starts in") : (chinese ? "还剩" : "Left")
+            var parts = [prefix]
+            func append(_ value: Int, _ unit: String, _ zh: String) {
+                if value > 0 { parts.append(chinese ? "\(value) \(zh)" : "\(value) \(unit)") }
             }
-            return date...target
+            if seconds >= 86400 {
+                let hours = Int(seconds / 3600)
+                append(hours / 24, hours / 24 == 1 ? "day" : "days", "天")
+                append(hours % 24, "hr", "小时")
+            } else {
+                let minutes = Int(ceil(seconds / 60))
+                append(minutes / 60, "hr", "小时")
+                append(minutes % 60, "min", "分钟")
+            }
+            return parts.joined(separator: " ")
         }
 
-        /// WidgetKit may resolve each size at a different instant. Give both
-        /// system timers identical bounds even after a minute tick or reload.
-        var displayTimer: ClosedRange<Date>? {
-            guard case .ready(let agenda) = state, let timer else { return nil }
-            return (agenda.current?.start ?? agenda.today)...timer.upperBound
+        /// Wall minutes drive the clock. Countdown changes are measured backwards
+        /// from the endpoint, which can fall between two wall minutes.
+        func displayTicks(before cutoff: Date) -> [Date] {
+            guard case .ready(let agenda) = state else { return [] }
+            let end = min(cutoff, agenda.nextChange)
+            var ticks = Set<Date>()
+            var wall = Date(timeIntervalSinceReferenceDate: (floor(date.timeIntervalSinceReferenceDate / 60) + 1) * 60)
+            while wall < end {
+                ticks.insert(wall)
+                wall = wall.addingTimeInterval(60)
+            }
+            if let target = agenda.countdownTarget {
+                var cursor = date
+                while cursor < end {
+                    let seconds = target.timeIntervalSince(cursor)
+                    let next: Date
+                    if seconds >= 86400 {
+                        // At exactly 24h the old rule still applies. Schedule
+                        // the next second, not two dates a fraction of a ms apart.
+                        let boundary = agenda.current == nil ? 86400 : floor(seconds / 3600) * 3600
+                        next = target.addingTimeInterval(1 - boundary)
+                    } else {
+                        next = target.addingTimeInterval(-(ceil(seconds / 60) - 1) * 60)
+                    }
+                    guard next > cursor, next < end else { break }
+                    ticks.insert(next)
+                    cursor = next
+                }
+            }
+            return ticks.sorted()
         }
 
-        // Announce absolute endpoints once, not a stream of changing seconds.
+        // Announce the same authorized endpoints and countdown as the card.
         // Only use the resolved, already redacted entry. Never fetch a title.
         func spokenSummary(at now: Date, language: AppLanguage, includePrevious: Bool) -> String {
             let chinese = language == .chinese
@@ -68,6 +113,7 @@ struct WidgetAgendaTimeline {
             } else {
                 parts.append(text("No current event", "暂无日程"))
             }
+            if let remaining = countdown(at: now, language: language) { parts.append(remaining) }
             switch agenda.upcoming {
             case .event(let next):
                 parts += [text("Next", "下项"), next.title ?? busy, clock.range(next)]
@@ -88,7 +134,8 @@ struct WidgetAgendaTimeline {
     let reloadAfter: Date?
 
     func entry(at instant: Date) -> Entry? {
-        entries.last { $0.isCurrent(at: instant) }
+        guard let entry = entries.last(where: { $0.isCurrent(at: instant) }) else { return nil }
+        return Entry(date: instant, state: entry.state, header: entry.header)
     }
 
     /// The caller must revalidate identity independently of event freshness.
@@ -175,7 +222,9 @@ struct WidgetAgendaClock {
         case 0: return nil
         case 1: return language == .chinese ? "明天" : "Tomorrow"
         case -1: return language == .chinese ? "昨天" : "Yesterday"
-        default: return dateLabel(date)
+        default:
+            let style = Date.FormatStyle(locale: language.locale, timeZone: zone)
+            return date.formatted(style.month(.abbreviated).day())
         }
     }
 
@@ -209,7 +258,7 @@ struct WidgetAgendaClock {
         } else if span == 1 {
             end = language == .chinese ? "次日" : "Next day"
         } else {
-            end = dateLabel(item.end)
+            end = dayLabel(item.end)
         }
         var from = time(item.start, clarify: clarify)
         var to = time(item.end, clarify: clarify)

@@ -247,6 +247,7 @@ struct SyncCoordinator {
         var liveID: UUID?
         var discoveringPair = true
         var liveZone: CKRecordZone.ID?
+        var liveMirrors: [EventMirror]?
         defer { if let liveID { live?.abort(liveID) } }
         let widgetRequest = widgetSync?.begin(settings, writes: cloudKit?.widgetWrites)
         var widgetRead: ((WidgetAgendaHost.Scope) async throws -> WidgetZoneBatch?)?
@@ -438,6 +439,10 @@ struct SyncCoordinator {
                 ? try? AgendaCoverage.fingerprint(mirrors, owner: settings.currentMemberID, since: syncedAt,
                                                   busyOnly: settings.defaultVisibility == .busyOnly)
                 : nil
+            let previousDigest = expectedDigest != nil
+                ? try? AgendaCoverage.fingerprint(mirrors, owner: settings.currentMemberID, since: syncedAt,
+                                                  busyOnly: settings.defaultVisibility == .busyOnly, previous: true)
+                : nil
             // Shadows are recorded without an upload stamp; the stamp is set
             // only after CloudKit writes succeed, so events synced before
             // pairing still upload once a partner exists.
@@ -498,6 +503,7 @@ struct SyncCoordinator {
                 }
             )
             let canceledInvitations = invitationCheck.canceled
+            if let liveID { live?.receivedInvitations(localInvitations, id: liveID) }
             settings.invitationIDsWithLocalEventSeen = invitationCheck.seenInvitationIDs
             if !canceledInvitations.isEmpty {
                 try modelContext.save()
@@ -787,6 +793,10 @@ struct SyncCoordinator {
                     settings.partnerSyncedAvatar = partnerSyncedAvatar
                 }
                 let sharedMirrors = try await sharedMirrorsTask
+                if let liveID {
+                    live?.receivedMirrors(sharedMirrors, id: liveID)
+                    liveMirrors = sharedMirrors
+                }
                 if widgetRequest != nil, pairingChangedMeanwhile() { throw CancellationError() }
                 let importableSharedMirrors = CloudKitSharedDatabaseImportPolicy.importableMirrors(
                     sharedMirrors,
@@ -818,6 +828,7 @@ struct SyncCoordinator {
                     currentMemberID: settings.currentMemberID,
                     partnerID: resolution.partnerID
                 )
+                if let liveID { live?.receivedInvitations(cloudInvitations, id: liveID) }
                 try upsert(invitations: cloudInvitations, modelContext: modelContext)
                 timing.mark("cloudInvitationsFetched count=\(cloudInvitations.count)")
                 try ShareCalLocalDataCleanupService.purgeForeignPartnerData(
@@ -949,11 +960,11 @@ struct SyncCoordinator {
             try purgeShadows(mirrorKeys: hardDeletedMirrorKeys, modelContext: modelContext)
 
             await postPendingNotifications(modelContext: modelContext, settings: settings, syncedAt: syncedAt)
-            if let live, let liveID, let liveZone, let cloudKit, settings.lastSyncError == nil {
+            if let live, let liveID, let liveZone, let liveMirrors, let cloudKit, settings.lastSyncError == nil {
                 do {
                     try await live.finish(liveID, settings: settings, cloud: cloudKit, access: calendarAccess,
-                                          started: syncedAt, expectedDigest: expectedDigest,
-                                          zone: liveZone, modelContext: modelContext)
+                                          started: syncedAt, expectedDigest: expectedDigest, previousDigest: previousDigest,
+                                          zone: liveZone, imported: liveMirrors, modelContext: modelContext)
                 } catch {
                     syncInfo("Widget coverage unavailable")
                 }
