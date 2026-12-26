@@ -1,5 +1,84 @@
 import XCTest
 
+// Record the fixture and its measured viewport. Passing here means the intended
+// scene was captured, not that typography or label separation was acceptable.
+final class VisualProbeTests: XCTestCase {
+    private func capture(_ scene: String, viewport: Int? = nil, title: String = "Study") {
+        let app = XCUIApplication()
+        let english = scene == "narrow"
+        app.launchArguments = [
+            "--sharecal-reset-user-defaults", "-appLanguage", english ? "english" : "chinese",
+            "-AppleLanguages", english ? "(en)" : "(zh-Hans)", "-AppleLocale", english ? "en_US" : "zh_CN"
+        ]
+        app.launchEnvironment["CLOCK_SCENE"] = scene
+        app.launch()
+        if let viewport {
+            let marker = app.staticTexts["viewport-\(viewport)"].firstMatch
+            XCTAssertTrue(marker.waitForExistence(timeout: 20), scene)
+            print("VisualProbe \(scene) \(marker.exists ? marker.label : "viewport-not-confirmed")")
+        } else {
+            let card = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 30), scene)
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 30), scene)
+            if card.exists { print("VisualProbe \(scene) \(card.label) \(card.frame)") }
+        }
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(data: image.pngRepresentation, uniformTypeIdentifier: "public.png")
+        attachment.name = "probe-" + scene + ".png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func testReference() { capture("rail-reference", viewport: 900) }
+    func testScrolled() { capture("rail-scrolled", viewport: 1000) }
+    func testAzores() { capture("azores") }
+    func testNarrow() { capture("narrow", title: "International visual communication seminar") }
+    func testOff() { capture("off") }
+    func testSameZone() { capture("same-zone") }
+    func testChinese() { capture("zh-small", title: "International visual communication seminar") }
+    func testFractional() { capture("fractional") }
+    func testSpring() { capture("spring") }
+    func testAutumn() { capture("autumn") }
+
+    func testSettings() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--sharecal-reset-user-defaults", "-appLanguage", "chinese", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launchEnvironment["CLOCK_SCENE"] = "settings"
+        app.launch()
+        func element(_ id: String) -> XCUIElement {
+            app.descendants(matching: .any)[id].firstMatch
+        }
+        let link = element("settings-dual-zones")
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        link.tap()
+        let toggle = element("dual-zones-enabled")
+        let picker = element("dual-zones-picker")
+        let partner = element("dual-city-partner")
+        func flip() {
+            XCTAssertTrue(toggle.waitForExistence(timeout: 12))
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        flip()
+        XCTAssertTrue(picker.waitForExistence(timeout: 12))
+        XCTAssertFalse(partner.exists)
+        picker.tap()
+        let zone = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "dual-zone-")).firstMatch
+        XCTAssertTrue(zone.waitForExistence(timeout: 12))
+        zone.tap()
+        XCTAssertTrue(partner.waitForExistence(timeout: 12))
+        flip()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 12))
+        flip()
+        XCTAssertTrue(partner.waitForExistence(timeout: 12))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.55))
+        let attachment = XCTAttachment(data: app.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+        attachment.name = "probe-settings.png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
+
 final class OurDaysUITests: XCTestCase {
     /// Generous wait for an element that appears after an async UI state transition
     /// (e.g. sheet dismiss → root-flow re-evaluation → card render). On a loaded CI
