@@ -22,6 +22,10 @@ struct CalendarDisplayPreferences: Codable {
         partnerIdentifier.flatMap { TimeZone(identifier: $0) }
     }
 
+    func usesDualZoneDay(_ mode: CalendarMode) -> Bool {
+        mode == .day && isEnabled && partnerZone != nil
+    }
+
     // Some systems list both spellings. Keep the saved identifier and any
     // custom city associated with it, including after switching regions.
     func selectableZones(_ identifiers: [String]) -> [TimeZone] {
