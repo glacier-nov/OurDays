@@ -550,6 +550,7 @@ struct SettingsTabView: View {
                     settings.sentInviteBackToOwnerID = settings.partnerShareOwnerID
                 },
                 onStoppedSharing: {
+                    LiveAgenda.shared?.invalidate(.unpaired)
                     clearLocalPairingAfterSharingStopped()
                 }
             )
@@ -1147,7 +1148,6 @@ struct SettingsTabView: View {
         do {
             ShareCalOutgoingSharePrewarm.shared.discard()
             try await cloudKit.deleteICloudData(ownerMemberID: settings.currentMemberID)
-            LiveAgenda.shared?.invalidate(.unpaired)
             try ShareCalLocalDataCleanupService.purge(modelContext: modelContext)
             cloudKitDiagnosticMessage = nil
             settings.clearPairingState()
