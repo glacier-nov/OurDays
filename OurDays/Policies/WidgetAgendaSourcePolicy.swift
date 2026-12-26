@@ -1,5 +1,44 @@
 import Foundation
 
+/// Local negative evidence only. A quiet service does not prove that the
+/// remote sender has finished, or that a timed-out operation did not land.
+final class WidgetWriteFence {
+    private let lock = NSLock()
+    private var generation = UUID()
+    private var active = 0
+    private var observed: (upload: UUID, generation: UUID?)?
+
+    func begin() {
+        lock.withLock {
+            active += 1
+            generation = UUID()
+        }
+    }
+
+    func end() {
+        lock.withLock {
+            active -= 1
+            generation = UUID()
+        }
+    }
+
+    // An upload seen before or during a write cannot certify a later read,
+    // even if the next sync retries with the same upload identifier.
+    func observe(_ version: WidgetUploadReceipt.Version) {
+        lock.withLock {
+            if observed?.upload != version.upload {
+                observed = (version.upload, active == 0 ? generation : nil)
+            }
+        }
+    }
+
+    func allows(_ version: WidgetUploadReceipt.Version) -> Bool {
+        lock.withLock {
+            active == 0 && observed?.upload == version.upload && observed?.generation == generation
+        }
+    }
+}
+
 /// App side only. The caller supplies selected mirrors and visible invitations
 /// for the verified pair across the entire coverage interval, not a UI page.
 /// Invitation IDs use the creator's vocabulary, so pair scope is checked upstream.

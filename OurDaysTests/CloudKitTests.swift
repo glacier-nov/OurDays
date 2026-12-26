@@ -2512,7 +2512,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
                           stable: Bool = false,
                           writerAvailable: @escaping () -> Bool = { true },
                           reply: @escaping (WidgetUploadReceipt.Confirmation) -> WidgetUploadReceipt.Confirmation? = { $0 },
-                          _ body: (WidgetAgendaSync, SettingsStore, WidgetAgendaStore, Host.Scope) throws -> Void) throws {
+                          _ body: @MainActor (WidgetAgendaSync, SettingsStore, WidgetAgendaStore, Host.Scope) async throws -> Void) async throws {
         let name = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
@@ -2541,7 +2541,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
             guard let version else { return nil }
             return self.proof(batch, revision: version.revision, upload: changedDuringRead ? UUID() : version.upload)
         }, confirm: { writer.confirm($0).flatMap(reply) })
-        try body(sync, settings, store, scope)
+        try await body(sync, settings, store, scope)
     }
 
     private func state(_ store: WidgetAgendaStore) -> WidgetAgendaPolicy.State {
@@ -2549,9 +2549,122 @@ final class WidgetAgendaCloudTests: XCTestCase {
     }
 
     @MainActor
+    func testPostWriteReadRequiresNewConfirmationAndIgnoresPreImportTicket() async throws {
+        try await withSync { sync, settings, store, scope in
+            let writes = WidgetWriteFence()
+            let original = try XCTUnwrap(sync.begin(settings, writes: writes))
+            writes.begin()
+            writes.end()
+            var order: [String] = []
+            await sync.refreshAfterWrites(original, settings: settings, writes: writes, read: { selected in
+                order.append("zones")
+                XCTAssertEqual(selected, scope)
+                return try Batch(scope: selected, personal: read(own), shared: read(other, [event()]))
+            }, account: {
+                order.append("account")
+                return "_me"
+            }, now: { now }) {
+                order.append("local")
+                return []
+            }
+            XCTAssertEqual(order, ["zones", "account", "local"])
+            sync.finish(original, settings: settings, batch: nil, account: nil, at: now) { [] }
+            guard case .ready(let agenda) = state(store) else { return XCTFail("missing new publication") }
+            XCTAssertEqual(agenda.current?.title, "Planning")
+        }
+    }
+
+    @MainActor
+    func testOverlappingWritesDoNotReauthorizeOldVersionOnRetry() async throws {
+        try await withSync(stable: true) { sync, settings, store, _ in
+            let writes = WidgetWriteFence()
+            var original = try XCTUnwrap(sync.begin(settings, writes: writes))
+            writes.begin()
+            writes.begin()
+            for step in 0...2 {
+                if step > 0 {
+                    writes.end()
+                    original = try XCTUnwrap(sync.begin(settings, writes: writes))
+                }
+                await sync.refreshAfterWrites(original, settings: settings, writes: writes, read: { _ in
+                    XCTFail("old upload started another read")
+                    return nil
+                }, account: { "_me" }, now: { now }) { [] }
+                guard case .unavailable = state(store) else { return XCTFail("old upload published") }
+            }
+        }
+    }
+
+    @MainActor
+    func testDirectEditInvalidatesZonesAccountAndFinalConfirmation() async throws {
+        let writes = WidgetWriteFence()
+        var stage = 0
+        try await withSync(reply: { confirmation in
+            if stage == 2 { writes.begin(); writes.end() }
+            return confirmation
+        }) { sync, settings, store, scope in
+            let batch = try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))
+            for index in 0...3 {
+                stage = index
+                let original = try XCTUnwrap(sync.begin(settings, writes: writes))
+                await sync.refreshAfterWrites(original, settings: settings, writes: writes, read: { _ in
+                    if index == 0 { writes.begin(); writes.end() }
+                    return batch
+                }, account: {
+                    XCTAssertNotEqual(index, 0)
+                    if index == 1 { writes.begin(); writes.end() }
+                    return "_me"
+                }, now: { now }) { [] }
+                if index == 3 {
+                    guard case .ready = state(store) else { return XCTFail("fresh upload did not recover") }
+                } else {
+                    guard case .unavailable = state(store) else { return XCTFail("stale batch published") }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testPostWriteFailureAccountAndPairingChangesHideContent() async throws {
+        for scenario in 0...4 {
+            try await withSync { sync, settings, store, scope in
+                let writes = WidgetWriteFence()
+                let original = try XCTUnwrap(sync.begin(settings, writes: writes))
+                await sync.refreshAfterWrites(original, settings: settings, writes: writes, read: { _ in
+                    if scenario == 0 { throw Batch.Failure.incompleteRead }
+                    if scenario == 1 { settings.localPairingChangeCount += 1 }
+                    return try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))
+                }, account: {
+                    XCTAssertGreaterThan(scenario, 1)
+                    if scenario == 2 { return "_wrong" }
+                    if scenario == 3 { settings.iCloudSharingEnabled = false }
+                    if scenario == 4 { throw CancellationError() }
+                    return "_me"
+                }, now: { now }) { XCTFail("consulted local data without authority"); return [] }
+                guard case .unavailable = state(store) else { return XCTFail("unexpected publication") }
+            }
+        }
+    }
+
+    @MainActor
+    func testSupersededPostWriteReadCannotClearNewPublication() async throws {
+        try await withSync { sync, settings, store, scope in
+            let writes = WidgetWriteFence()
+            let original = try XCTUnwrap(sync.begin(settings, writes: writes))
+            let batch = try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))
+            await sync.refreshAfterWrites(original, settings: settings, writes: writes, read: { _ in
+                let next = try XCTUnwrap(sync.begin(settings, writes: writes))
+                sync.finish(next, settings: settings, batch: batch, account: "_me", at: now) { [] }
+                return batch
+            }, account: { XCTFail("obsolete read checked account"); return nil }, now: { now }) { [] }
+            guard case .ready = state(store) else { return XCTFail("lost successor") }
+        }
+    }
+
+    @MainActor
     func testForegroundAndBackgroundUseOneOwnerAndIgnoreLateReads() async throws {
         var online = true
-        try withSync(stable: true, writerAvailable: { online }) { sync, settings, store, scope in
+        try await withSync(stable: true, writerAvailable: { online }) { sync, settings, store, scope in
             let services = AppServices(widgetSync: sync)
             XCTAssertNil(AppServices().widgetSync)
             // A hostless XCTest process has no CloudKit container. Fail
@@ -2584,7 +2697,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
         var online = true
         var mode = 0
         var previous: WidgetUploadReceipt.Confirmation?
-        try withSync(writerAvailable: { online }, reply: { fresh in
+        try await withSync(writerAvailable: { online }, reply: { fresh in
             defer { previous = fresh }
             switch mode {
             case 1: return previous.map { .init(ticket: $0.ticket, version: fresh.version) }
@@ -2612,7 +2725,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
 
     @MainActor
     func testLaterReceiptCannotReplaceVersionObservedBeforeSync() async throws {
-        try withSync(changedDuringRead: true) { sync, settings, store, scope in
+        try await withSync(changedDuringRead: true) { sync, settings, store, scope in
             let request = try XCTUnwrap(sync.begin(settings))
             let batch = try Batch(scope: scope, personal: read(own), shared: read(other))
             sync.finish(request, settings: settings, batch: batch, account: "_me", at: now) { [] }
@@ -2622,7 +2735,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
 
     @MainActor
     func testPublishesFromZoneRecordsThenRemovesTombstoneAndDeletedRecord() async throws {
-        try withSync { sync, settings, store, scope in
+        try await withSync { sync, settings, store, scope in
             for records in [[event()], [event(deleted: true)], [event()], []] {
                 let request = try XCTUnwrap(sync.begin(settings))
                 let batch = try Batch(scope: scope, personal: read(own), shared: read(other, records))
@@ -2636,7 +2749,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
 
     @MainActor
     func testAccountChangeAndRepairInvalidateEvenWithSamePartner() async throws {
-        try withSync { sync, settings, store, scope in
+        try await withSync { sync, settings, store, scope in
             let batch = try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))
             let first = try XCTUnwrap(sync.begin(settings))
             sync.finish(first, settings: settings, batch: batch, account: "_otherAccount", at: now) { [] }
@@ -2652,7 +2765,7 @@ final class WidgetAgendaCloudTests: XCTestCase {
 
     @MainActor
     func testAbortedReadCannotClearSuccessorButCurrentFailureHidesContent() async throws {
-        try withSync { sync, settings, store, scope in
+        try await withSync { sync, settings, store, scope in
             let old = try XCTUnwrap(sync.begin(settings))
             let request = try XCTUnwrap(sync.begin(settings))
             let batch = try Batch(scope: scope, personal: read(own), shared: read(other, [event()]))

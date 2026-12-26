@@ -177,6 +177,7 @@ final class CloudKitCoupleSpaceService {
     let container: CKContainer
     let zoneID: CKRecordZone.ID
     private let zoneChanges = ZoneChangeFeed()
+    let widgetWrites = WidgetWriteFence()
 
     init(container: CKContainer = CKContainer.default()) {
         self.container = container
@@ -321,6 +322,8 @@ final class CloudKitCoupleSpaceService {
     }
 
     func stopSharing(ownerMemberID: String) async throws {
+        widgetWrites.begin()
+        defer { widgetWrites.end() }
         cloudKitSharingInfo("stopSharing begin ownerMemberIDPresent=\((!ownerMemberID.isEmpty).description)")
         try await ensureZone()
         let rootRecordID = CloudKitShareHierarchyPolicy.rootRecordID(zoneID: zoneID)
@@ -532,6 +535,8 @@ final class CloudKitCoupleSpaceService {
     }
 
     func acceptShare(metadata: CKShare.Metadata) async throws {
+        widgetWrites.begin()
+        defer { widgetWrites.end() }
         let containerIdentifier = metadata.containerIdentifier
         cloudKitSharingInfo("acceptShare begin container=\(containerIdentifier)")
         guard !CloudKitShareAccessRequestPolicy.isUninvitedStub(
@@ -1115,6 +1120,8 @@ final class CloudKitCoupleSpaceService {
             cloudKitSharingInfo("saveMirrorsForSync skipped; no mirrors")
             return
         }
+        widgetWrites.begin()
+        defer { widgetWrites.end() }
 
         let parentRecordID = CloudKitShareHierarchyPolicy.rootRecordID(zoneID: zoneID)
         let existingRecordsByID = try await fetchRecordsForUpsertIfPresent(
@@ -1154,6 +1161,8 @@ final class CloudKitCoupleSpaceService {
             cloudKitSharingInfo("deleteMirrorsForSync skipped; no mirrors")
             return
         }
+        widgetWrites.begin()
+        defer { widgetWrites.end() }
 
         cloudKitSharingInfo("deleteMirrorsForSync deleting records=\(recordIDs.map(\.recordName).joined(separator: ","))")
         for batch in CloudKitBatchSizePolicy.batches(recordIDs) {
@@ -1230,6 +1239,8 @@ final class CloudKitCoupleSpaceService {
         _ invitation: EventInvitation,
         currentMemberID: String
     ) async throws {
+        widgetWrites.begin()
+        defer { widgetWrites.end() }
         switch CloudKitInvitationWritePolicy.destination(
             creatorMemberID: invitation.creatorMemberID,
             currentMemberID: currentMemberID
@@ -1327,6 +1338,8 @@ final class CloudKitCoupleSpaceService {
         _ request: CalendarAccessRequest,
         currentMemberID: String
     ) async throws {
+        widgetWrites.begin()
+        defer { widgetWrites.end() }
         switch CloudKitAccessRequestWritePolicy.destination(
             for: request,
             currentMemberID: currentMemberID
@@ -1632,6 +1645,8 @@ final class CloudKitCoupleSpaceService {
     /// not authored by me and every invitation / history-access-request transport record.
     /// A missing zone means there is nothing to clean.
     func purgeExPartnerRecordsFromPrivateZone(currentMemberID: String) async throws {
+        widgetWrites.begin()
+        defer { widgetWrites.end() }
         let commentRecords: [CKRecord]
         let invitationRecords: [CKRecord]
         do {
@@ -1786,6 +1801,8 @@ final class CloudKitCoupleSpaceService {
     }
 
     func deleteAcceptedSharedZones(ownerIDs: [String]) async throws {
+        widgetWrites.begin()
+        defer { widgetWrites.end() }
         let ownerIDSet = Set(ownerIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         guard !ownerIDSet.isEmpty else { return }
         let zoneIDs = try await sharedCoupleSpaceZoneIDs()
@@ -2665,8 +2682,8 @@ extension CloudKitCoupleSpaceService {
         guard sharedZoneIDs.count == 1, let sharedID = sharedZoneIDs.first,
               sharedID.zoneName == Self.zoneName, sharedID.ownerName == scope.partner
         else { throw WidgetZoneBatch.Failure.incompleteRead }
-        async let own = zoneChanges.read(in: zoneID, database: privateDatabase)
-        async let partner = zoneChanges.read(in: sharedID, database: sharedDatabase)
+        async let own = zoneChanges.read(in: zoneID, database: privateDatabase, afterWrites: true)
+        async let partner = zoneChanges.read(in: sharedID, database: sharedDatabase, afterWrites: true)
         return try await WidgetZoneBatch(scope: scope, personal: own, shared: partner)
     }
 }
