@@ -1447,12 +1447,15 @@ struct WidgetAgendaSync {
     // Capture independently before any suspension or zone read.
     let uploadAtStart: () -> WidgetUploadReceipt.Version?
     let verify: (WidgetZoneBatch) -> WidgetZoneBatch.Evidence?
+    // Independent writer response for this specific read. Never derive it
+    // from the read batch or a previously cached upload receipt.
+    let confirm: (Host.Ticket) -> WidgetUploadReceipt.Confirmation?
 
     struct Request {
         let scope: Host.Scope
         let ticket: Host.Ticket
         let pairingChanges: Int
-        let upload: WidgetUploadReceipt.Version?
+        let upload: WidgetUploadReceipt.Version
     }
 
     private func current(_ settings: SettingsStore) -> Host.Authority {
@@ -1470,12 +1473,18 @@ struct WidgetAgendaSync {
     func begin(_ settings: SettingsStore) -> Request? {
         let value = current(settings)
         do {
-            try host.reconcile(value, display: .init(
+            let display = WidgetAgendaStore.Display(
                 language: settings.appLanguage, zones: settings.calendarDisplayZones(viewer: .current)
-            ))
-            guard case .paired(let scope) = value, let ticket = host.begin() else { return nil }
+            )
+            try host.reconcile(value, display: display)
+            guard case .paired(let scope) = value else { return nil }
+            guard let upload = uploadAtStart(), upload.scope == scope, upload.revision > 0 else {
+                try host.reconcile(.unknown, display: display)
+                return nil
+            }
+            guard let ticket = host.begin() else { return nil }
             return Request(scope: scope, ticket: ticket, pairingChanges: settings.localPairingChangeCount,
-                           upload: uploadAtStart())
+                           upload: upload)
         } catch {
             syncInfo("Widget store unavailable at sync start")
             return nil
@@ -1501,7 +1510,11 @@ struct WidgetAgendaSync {
             do {
                 let local = try localInvitations()
                 let evidence = verify(batch)
-                if evidence == nil || evidence?.before == request.upload {
+                if evidence == nil {
+                    result = .noSource
+                } else if evidence?.before == request.upload,
+                          let reply = confirm(request.ticket),
+                          reply.ticket == request.ticket, reply.version == request.upload {
                     result = try batch.publication(
                         evidence: evidence, partnerName: settings.partnerDisplayName,
                         localInvitations: local, at: now
