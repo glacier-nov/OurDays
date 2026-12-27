@@ -28,8 +28,8 @@ jobs:
       - name: Verify and select the exact widget commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "bbfdc00171fffa1db631765da19be30f427408f4"
-          git switch --detach "bbfdc00171fffa1db631765da19be30f427408f4"
+          test "$(git rev-parse HEAD^2)" = "8c0004ccc8033401a9e7ad45061d1ee7763a2f1a"
+          git switch --detach "8c0004ccc8033401a9e7ad45061d1ee7763a2f1a"
           git rev-parse HEAD
 
       - name: Show Xcode version
@@ -132,6 +132,16 @@ jobs:
             -retry-tests-on-failure \
             -test-iterations 3
 
+      - name: Compile with the pairing scripts' override without signing, launching or connecting an account
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -quiet -project OurDays.xcodeproj -scheme OurDays \
+            -configuration Debug -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/Override" ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG
+          ext="$RUNNER_TEMP/Override/Build/Products/Debug-iphonesimulator/OurDays.app/PlugIns/OurDaysAgendaWidget.appex"
+          test -x "$ext/OurDaysAgendaWidget"
+
       - name: Summarize the candidate tests
         if: always() && steps.tests.outcome != 'skipped'
         run: |
@@ -165,8 +175,8 @@ jobs:
       - name: Verify and select the exact widget commit
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "bbfdc00171fffa1db631765da19be30f427408f4"
-          git switch --detach "bbfdc00171fffa1db631765da19be30f427408f4"
+          test "$(git rev-parse HEAD^2)" = "8c0004ccc8033401a9e7ad45061d1ee7763a2f1a"
+          git switch --detach "8c0004ccc8033401a9e7ad45061d1ee7763a2f1a"
           git rev-parse HEAD
 
 
@@ -223,8 +233,8 @@ jobs:
       - name: Verify the release candidate
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "bbfdc00171fffa1db631765da19be30f427408f4"
-          git switch --detach "bbfdc00171fffa1db631765da19be30f427408f4"
+          test "$(git rev-parse HEAD^2)" = "8c0004ccc8033401a9e7ad45061d1ee7763a2f1a"
+          git switch --detach "8c0004ccc8033401a9e7ad45061d1ee7763a2f1a"
           xcodebuild -version
       - name: Start a dedicated simulator before compilation
         run: |

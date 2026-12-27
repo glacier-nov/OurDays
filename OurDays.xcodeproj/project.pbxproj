@@ -161,8 +161,8 @@ FACE00000000000000000007 = {
 FACE00000000000000000001 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OurDaysAgendaWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 FACE00000000000000000035 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysTests/LiveAgendaTests.swift; sourceTree = SOURCE_ROOT; };
 FACE00000000000000000034 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysAgenda/AgendaWidget.swift; sourceTree = SOURCE_ROOT; };
-FACE00000000000000000033 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDays/Services/LiveAgenda.swift; sourceTree = SOURCE_ROOT; };
-FACE00000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDays/Policies/AgendaShared.swift; sourceTree = SOURCE_ROOT; };
+FACE00000000000000000033 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAgenda.swift; sourceTree = "<group>"; };
+FACE00000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgendaShared.swift; sourceTree = "<group>"; };
 		11A000020000000000000001 /* OurDaysApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysApp.swift; sourceTree = "<group>"; };
 		11E1A0010000000000000001 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		11A000040000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -277,7 +277,7 @@ FACE00000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourceco
 
 /* Begin PBXGroup section */
 FACE0000000000000000000B = {
-    isa = PBXGroup; children = (FACE00000000000000000032, FACE00000000000000000033, FACE00000000000000000034, FACE00000000000000000035,);
+    isa = PBXGroup; children = (FACE00000000000000000034, FACE00000000000000000035,);
     name = OurDaysAgenda; sourceTree = "<group>";
 };
 		11A000210000000000000001 = {
@@ -429,6 +429,10 @@ FACE00000000000000000001,
 				11A0004C0000000000000001 /* CloudKitCoupleSpaceService.swift */,
 				11BFDB621FAA860BAFF077AB /* CloudKitRecordMappers.swift */,
 				11BFDB621FAA860BAFF077AC /* ZoneChangeFeed.swift */,
+				FACE00000000000000000033 /* LiveAgenda.swift */,
+				FACE00000000000000000032 /* AgendaShared.swift */,
+				F41A83D2B5CE4C319EE50F13 /* WidgetAgendaFeed.swift */,
+				A3E619DB90FF4F6D90B31813 /* WidgetAgendaStore.swift */,
 				11A0004E0000000000000001 /* CalendarAccessService.swift */,
 				11A0004A0000000000000001 /* EventServices.swift */,
 				11B21571EFF6DB73CEAAB6D5 /* SettingsStore.swift */,
@@ -463,8 +467,6 @@ FACE00000000000000000001,
 				5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */,
 				0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */,
 				7E452DCF35D24BCC8A0BE013 /* WidgetAgendaPolicy.swift */,
-				F41A83D2B5CE4C319EE50F13 /* WidgetAgendaFeed.swift */,
-				A3E619DB90FF4F6D90B31813 /* WidgetAgendaStore.swift */,
 				7E452DCF35D24BCC8A0BE043 /* WidgetAgendaTimeline.swift */,
 				7E452DCF35D24BCC8A0BE023 /* WidgetAgendaSourcePolicy.swift */,
 				11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */,
@@ -768,7 +770,8 @@ FACE00000000000000000005 = {isa = PBXTargetDependency; target = FACE000000000000
 /* Begin XCBuildConfiguration section */
 FACE0000000000000000000A = {
         isa = XCBuildConfiguration; name = Release; buildSettings = {
-            APPLICATION_EXTENSION_API_ONLY = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) AGENDA_EXTENSION";
+            APPLICATION_EXTENSION_API_ONLY = YES;
+            OTHER_SWIFT_FLAGS = "$(inherited) -DAGENDA_EXTENSION";
             CURRENT_PROJECT_VERSION = 41; MARKETING_VERSION = 2.1;
             ENABLE_DEBUG_DYLIB = NO; GENERATE_INFOPLIST_FILE = NO;
             INFOPLIST_FILE = OurDaysAgenda/Info.plist;
@@ -780,7 +783,10 @@ FACE0000000000000000000A = {
     };
 FACE00000000000000000009 = {
         isa = XCBuildConfiguration; name = Debug; buildSettings = {
-            APPLICATION_EXTENSION_API_ONLY = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) AGENDA_EXTENSION LOCAL_SIGNING";
+            APPLICATION_EXTENSION_API_ONLY = YES;
+            /* The pairing scripts override active conditions for all targets. */
+            OTHER_SWIFT_FLAGS = "$(inherited) -DAGENDA_EXTENSION";
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LOCAL_SIGNING";
             CURRENT_PROJECT_VERSION = 41; MARKETING_VERSION = 2.1;
             ENABLE_DEBUG_DYLIB = NO; GENERATE_INFOPLIST_FILE = NO;
             INFOPLIST_FILE = OurDaysAgenda/Info.plist;

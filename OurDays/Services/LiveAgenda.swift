@@ -4,6 +4,30 @@ import Foundation
 import SwiftData
 import WidgetKit
 
+/// Local negative evidence only. A quiet service does not prove that the
+/// remote sender has finished, or that a timed-out operation did not land.
+final class WidgetWriteFence {
+    private let lock = NSLock()
+    private var generation = UUID()
+    private var active = 0
+
+    var idleGeneration: UUID? { lock.withLock { active == 0 ? generation : nil } }
+
+    func begin() {
+        lock.withLock {
+            active += 1
+            generation = UUID()
+        }
+    }
+
+    func end() {
+        lock.withLock {
+            active -= 1
+            generation = UUID()
+        }
+    }
+}
+
 /// Sender's short-lived assertion about exactly the visible, timed mirrors.
 /// The marker contains no calendar names, event IDs, titles or invitation text.
 struct AgendaCoverage: Codable, Equatable {
