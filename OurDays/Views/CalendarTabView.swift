@@ -24,7 +24,11 @@ struct CalendarTabView: View {
     @Query(sort: \EventMirror.startDate) private var mirrors: [EventMirror]
     @Query(sort: \EventInvitation.startDate) private var invitations: [EventInvitation]
     @Query(sort: \EventComment.createdAt) private var comments: [EventComment]
+    #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+    @State private var selectedDate = CalendarHomeProbe.active?.day ?? Date()
+    #else
     @State private var selectedDate = Date()
+    #endif
     @State private var mode: CalendarMode = .day
     @State private var selectedEvent: EventMirror?
     @State private var selectedJointEvent: JointScheduleEvent?
@@ -308,6 +312,9 @@ struct CalendarTabView: View {
             .contentShape(Rectangle())
             .simultaneousGesture(swipeNavigationGesture)
             .refreshable {
+                #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+                if CalendarHomeProbe.active != nil { return }
+                #endif
                 await SyncCoordinator.syncIfIdle(services: services, settings: settings, modelContext: modelContext)
             }
             .accessibilityAction(named: Text(strings.previousDateAccessibilityLabel)) {
@@ -366,6 +373,12 @@ struct CalendarTabView: View {
     }
 
     private func refreshAuthorizationState() {
+        #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+        if CalendarHomeProbe.active != nil {
+            authorizationState = .fullAccess
+            return
+        }
+        #endif
         authorizationState = services.calendarAccess.authorizationState()
     }
 
@@ -402,10 +415,17 @@ struct CalendarTabView: View {
     }
 
     private func refreshLocalDisplayMirrors() {
+        #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+        let sourceEvents = CalendarHomeProbe.active?.mine ?? services.calendarAccess.authorizedEvents(
+            from: weekInterval.start,
+            to: weekInterval.end
+        )
+        #else
         let sourceEvents = services.calendarAccess.authorizedEvents(
             from: weekInterval.start,
             to: weekInterval.end
         )
+        #endif
         let selectedCalendarIDs = settings.selectedCalendarIDs
         let persistedOwn = mirrors.filter { $0.ownerMemberID == settings.currentMemberID }
         let shownEvents = sourceEvents.filter { selectedCalendarIDs.contains($0.calendarIdentifier) }

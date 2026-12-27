@@ -754,6 +754,9 @@ struct RootView: View {
         consumingAcceptedShareSignal: Bool,
         forceCloudKit: Bool = false
     ) async -> Bool {
+        #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+        if CalendarHomeProbe.active != nil { return false }
+        #endif
         guard !isRunningForegroundSync else { return false }
         guard settings.syncPhase != .syncing else { return false }
         if consumingAcceptedShareSignal {
