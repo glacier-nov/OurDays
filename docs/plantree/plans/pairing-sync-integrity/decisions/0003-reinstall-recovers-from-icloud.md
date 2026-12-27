@@ -1,7 +1,8 @@
 # Decision 0003 — 删除重装：从 iCloud 恢复，自有事件缺口打墓碑
 
-- **日期**：2026-10-23　**状态**：Accepted，#22 已落地
+- **日期**：2026-10-23　**状态**：Accepted，#22 已落地，部分已改（见后续）
 - **范围**：首次同步、「发现旧的 iCloud 数据」恢复流程、相关文案
+- **后续**：昵称改为先读云端、读不到才让用户起名（[0012](0012-new-device-adopts-cloud-nickname.md)）；「影响」里说会丢的备注名、对方头像、日历选择和已读位置，现在可以从 [0013](0013-settings-follow-me-to-my-other-devices.md) 的私有设置记录取回；从根记录反推的配对日期只在本机用、不上传，收到接力的日期就让位（[0014](0014-pairing-day-follows-me.md)）。
 
 ## 背景（原本的工作方式）
 SwiftData 是纯缓存，配对、评论、邀请、历史申请都在 CloudKit 里，重装后答了「继续使用现有 iCloud 数据」就能全部拉回来；配对关系由根记录的 share 和 sharedCloudDatabase 的 zone 重新推导。但有三个缺口：

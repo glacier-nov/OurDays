@@ -1,7 +1,8 @@
-# Decision 0005 — 删除评论要传到对方那边，而且不会被同步改回来
+# Decision 0007 — 删除评论要传到对方那边，而且不会被同步改回来
 
-- **日期**：2026-11-25　**状态**：Accepted
+- **日期**：2026-11-25　**状态**：Accepted　**PR**：#70
 - **范围**：`CommentDeletionPolicy`；`EventCommentsSection` 左滑删除；`SyncCoordinator.foregroundSync` 评论导入和补传；`CloudKitCoupleSpaceService.fetchEventCommentsByZone`
+- **编号**：原为 0005，和「整个重复系列改时间」重号，2026-12-27 改为 0007；内容没变。
 
 ## 背景（原本的工作方式）
 评论是软删除：左滑只在本地把 `EventComment.deletedAt` 设上并保存，没有把它写回 CloudKit。下一次同步导入评论时，`upsert(comments:)` 用云端的值覆盖本地字段，云端 `deletedAt` 还是空，评论就回来了；对方那边从头到尾都看得到。左滑对任何评论都可用，包括对方写的。

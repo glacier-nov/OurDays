@@ -1,7 +1,8 @@
 # Decision 0002 — 未读 / 互动 / 组织 / 范围 / 角标
 
 - **日期**：2026-06-14
-- **状态**：Accepted（用户确认 OQ2/OQ3a/OQ3b；OQ1/OQ4 由实现侧依据代码事实定，用户未反对）
+- **状态**：Accepted（用户确认 OQ2/OQ3a/OQ3b；OQ1/OQ4 由实现侧依据代码事实定，用户未反对），部分已改（见后续）
+- **后续**：已读位置现在跟着人走：`lastSeenActivityAt` 进了私有设置记录，自己的多台设备取较晚的（[pairing-sync-integrity 0013](../../pairing-sync-integrity/decisions/0013-settings-follow-me-to-my-other-devices.md)）。OQ1 里「已读状态按设备本地」不再成立。
 
 ## OQ1 未读机制 → 本地 `lastSeenActivityAt`（不复用 `isRead`）
 - 在 `SettingsStore`（UserDefaults-backed）新增 `lastSeenActivityAt: Date?`。

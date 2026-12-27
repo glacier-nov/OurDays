@@ -1,6 +1,6 @@
 # Decision 0017 — 每台设备都上传自己的日程，Mac 先认领 iPhone 已有的记录
 
-- **日期**：2026-11-25　**状态**：Accepted
+- **日期**：2026-11-25　**状态**：Accepted　**PR**：#73
 - **范围**：`OwnEventUploadPolicy`、`OwnRecordAdoptionPolicy`、`OwnRecordUploadFilterPolicy`；`SyncCoordinator.foregroundSync` 中自己日程的生成、上传、对账删除和硬删除；`OwnRelayedSettings.macUploadsOwnEventsAt`
 
 ## 背景（原本的工作方式）

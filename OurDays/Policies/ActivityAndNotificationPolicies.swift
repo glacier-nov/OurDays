@@ -71,7 +71,7 @@ struct ActivityFeedItem: Identifiable, Equatable {
 /// Pure aggregation for the activity feed. Groups non-deleted comments by event
 /// (newest-comment-first), and counts unread as partner-authored comments newer
 /// than the local `lastSeenActivityAt`. Deliberately does NOT use `EventComment.isRead`
-/// (that field is synced/shared with the partner) — see plan-tree decision 0002.
+/// (that field is synced/shared with the partner) — see activity-feed decision 0002.
 enum ActivityFeedPolicy {
     static func items(
         comments: [EventComment],
@@ -179,7 +179,7 @@ struct PlannedLocalNotification: Equatable, Identifiable {
 }
 
 /// Pure decision for which local notifications to post for the four user-selected
-/// triggers (plan-tree notifications/decision 0001): partner comments on MY events,
+/// triggers (notifications decision 0001): partner comments on MY events,
 /// new invitations to me, responses to my invitations, and history access requests/replies.
 /// `since` is the local high-water mark of the last notification check; a nil `since`
 /// means "no baseline yet" and produces nothing (so first launch doesn't flood).
@@ -202,7 +202,7 @@ enum LocalNotificationPolicy {
 
         // 1. Partner commented on one of MY events. Skipped only for a comment whose
         // visible push is known to have reached this device (CommentAlertPushPolicy,
-        // decision 0004); a push that never arrived still gets its local notification.
+        // notifications decision 0004); a push that never arrived still gets its local notification.
         for comment in comments
         where !pushedRecordNames.contains(comment.cloudKitRecordName ?? comment.id)
             && comment.deletedAt == nil
@@ -243,7 +243,7 @@ enum LocalNotificationPolicy {
             switch invite.status {
             case .accepted where PartnerNudgePolicy.isNudged(.invitationAccepted, invite, in: pushedRecordNames),
                  .declined where PartnerNudgePolicy.isNudged(.invitationDeclined, invite, in: pushedRecordNames):
-                // The nudge push for this answer reached this device (decision 0005).
+                // The nudge push for this answer reached this device (notifications decision 0005).
                 break
             case .accepted:
                 result.append(

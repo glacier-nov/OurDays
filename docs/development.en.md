@@ -17,7 +17,7 @@ Source files under `OurDays/` follow a strict one-way dependency graph: **App â†
 
 - Put all decision logic in stateless `enum XxxPolicy` types with pure `static` functions (no I/O, no SwiftData/CloudKit calls). Views and Services ask a Policy what to do, then perform the side effects.
 - The unit-test target (`OurDaysTests`) compiles non-UI source files directly without `@testable import`. Whenever you add a new non-UI `.swift` file, add it to **both** the `OurDays` and `OurDaysTests` targets in `OurDays.xcodeproj/project.pbxproj`. SwiftUI view files belong to the `OurDays` app target only.
-- See [`AGENTS.md`](../AGENTS.md) for identity invariants and shared helpers, and [`docs/plantree/`](plantree/) for design decision records before changing pairing, sync, invitation, comment, or notification rules.
+- See [`AGENTS.md`](../AGENTS.md) for identity invariants and shared helpers, and [`docs/plantree/`](plantree/) for design decision records before changing pairing, sync, invitation, comment, or notification rules, or how the calendar displays events.
 
 ## Running Unit & UI Tests
 

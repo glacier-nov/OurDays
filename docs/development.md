@@ -17,7 +17,7 @@
 
 - 所有决策逻辑收敛在无状态的 `enum XxxPolicy` 纯 `static` 函数中（零 I/O，不碰 SwiftData / CloudKit）；Views 与 Services 先向 Policy 询问决策，再动手执行副作用。
 - 单元测试 target（`OurDaysTests`）直接编译非 UI 源文件，不使用 `@testable import`。新增非 UI 的 `.swift` 文件时，必须同时加入 `OurDays.xcodeproj/project.pbxproj` 中的 `OurDays` 与 `OurDaysTests` 两个 target；SwiftUI 视图文件仅加入 `OurDays`。
-- 身份模型不变量与共享 helper 见 [`AGENTS.md`](../AGENTS.md)；修改配对、同步、邀请、评论或通知规则前，请先查阅 [`docs/plantree/`](plantree/) 中对应主题的设计决策记录。
+- 身份模型不变量与共享 helper 见 [`AGENTS.md`](../AGENTS.md)；修改配对、同步、邀请、评论、通知规则或日历的显示方式前，请先查阅 [`docs/plantree/`](plantree/) 中对应主题的设计决策记录。
 
 ## 运行单元测试与 UI 测试
 

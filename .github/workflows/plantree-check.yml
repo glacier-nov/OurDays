@@ -1,0 +1,33 @@
+name: Plantree check
+
+# Keeps docs/plantree consistent: unique decision numbers, working links, and code
+# comments that cite a decision that exists. A few seconds on Linux, so it runs on
+# every PR, including the docs-only ones that iOS CI skips.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plantree-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check decision records
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Check docs/plantree
+        run: python3 Scripts/check-plantree.py

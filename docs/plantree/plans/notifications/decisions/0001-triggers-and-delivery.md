@@ -1,7 +1,8 @@
 # Decision 0001 — 通知触发范围与交付架构
 
 - **日期**：2026-06-14
-- **状态**：触发范围 Accepted（用户确认全选）；交付架构 Proposed（待 phase 2 验证）
+- **状态**：触发范围 Accepted（用户确认全选）；交付架构已被取代（见后续）
+- **后续**：交付架构先被 [0002](0002-silent-push-and-background-sync.md) 改成静默推送 + 后台同步，文中「改为可见 alert 推送」的修订作废；之后评论和邀请各自有了可见推送（[0004](0004-comment-alert-push.md)、[0005](0005-partner-nudge-inbox.md)）。文末「Deferred 至 phase 2」已过时，通知早已上线。
 
 ## 触发范围（Accepted）
 1. 对方评论了我的日程

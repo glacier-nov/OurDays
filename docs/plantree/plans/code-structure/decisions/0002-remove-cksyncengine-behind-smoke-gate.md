@@ -1,6 +1,7 @@
 # Decision 0002 — 删除 CKSyncEngine 驱动，以两模拟器冒烟为合并门槛
 
 - **日期**：2026-10-22　**状态**：Accepted，#16 已落地（冒烟 PASS 后用户确认合并）
+- **后续**：增量拉取已经按这里说的方向做了（change token，不回到 CKSyncEngine），见 [pairing-sync-integrity 0018](../../pairing-sync-integrity/decisions/0018-zone-reads-are-incremental.md)。
 
 ## 背景（原本的工作方式）
 同步协调器每次前台同步都先调用 `cloudKit.foregroundSync()` 启动一个 CKSyncEngine 驱动。但它的入队方法在全仓没有任何调用者，所以每次 `sendChanges()` 发的都是空集；事件回调只存 stateSerialization 并记日志，取回的变更从不应用；每次冷启动都以 `stateSerialization: nil` 从头拉。真正的 CloudKit 读写（zone/根记录/share 管理、批量修改、按 zone 全量拉取）全部走服务里显式的代码路径。它唯一的副作用是维护 private database 上一条 id 为 `couplecalendar-database-subscription` 的订阅，并设了 `automaticallySync=true`。

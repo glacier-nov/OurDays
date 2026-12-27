@@ -1,7 +1,8 @@
 # Decision 0004 — 改了时间的日程沿用原来的记录，评论不丢
 
-- **日期**：2026-11-24　**状态**：Accepted
+- **日期**：2026-11-24　**状态**：Accepted，部分已改（见后续）　**PR**：#65
 - **范围**：`EventMirrorKeyPolicy.keptKeysForRescheduledEvents`；`SyncCoordinator.foregroundSync` 生成镜像和 shadow；日历页的显示镜像
+- **后续**：整个重复系列改时间由 [0005](0005-moved-series-keeps-its-records.md) 处理，不再是「暂不处理」；Mac 现在也上传自己的日程（[pairing-sync-integrity 0017](../../pairing-sync-integrity/decisions/0017-every-device-uploads-own-events.md)）。
 
 ## 背景（原本的工作方式）
 镜像的 key 是 `calendarIdentifier:eventIdentifier:occurrenceEpoch`，它同时是 CloudKit 记录名，评论按它挂在日程上（`EventComment.eventMirrorID`）。`occurrenceEpoch` 取 EventKit 的 `occurrenceDate`，对不重复的日程它就等于开始时间。所以把一条普通日程从 20:00 挪到 21:00，key 就变了：旧记录被标成删除，新 key 建一条新记录，对方留的评论还挂在旧记录上，两边都看不到了。重复日程的单次改期不受影响，`occurrenceDate` 是这一次原来的日期，不会变。

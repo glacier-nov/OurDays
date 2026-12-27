@@ -496,7 +496,7 @@ OWN_COMMENT="$OWN_COMMENT_EDITED"
 # ---------- 9d. Delete: each side deletes its own comment; it disappears on BOTH sides ----------
 # A delete is a soft delete (deletedAt) written to the comment's own record in the event
 # owner's zone. The partner's reply lives in the OWNER's zone (written via the shared DB),
-# so this covers both routes; a following sync must not bring either back (decision 0005).
+# so this covers both routes; a following sync must not bring either back (comment-visibility decision 0007).
 log "Partner: deleting its reply ('$OWN_REPLY')..."
 launch_app "$PARTNER_UDID" "partner-own-delete" -ShareCalDeleteEventComment "$OWN_REPLY" -ShareCalEventCommentTitle "$OWN_EVENT_TITLE"
 wait_for_console "$CONSOLE_LOG" "ShareCalDiag deleteEventComment succeeded .*stillDeletedAfterSync=true" $DIAG_TIMEOUT \

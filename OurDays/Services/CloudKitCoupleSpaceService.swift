@@ -804,7 +804,7 @@ final class CloudKitCoupleSpaceService {
         let linkShare = CKShare(rootRecord: linkRoot)
         CloudKitSharePermissionPolicy.configureForLinkInvitation(linkShare)
         let privateRoot = probeRoot("probe-private")
-        // What Start Pairing makes where link shares are refused (decision 0023).
+        // What Start Pairing makes where link shares are refused (pairing-sync-integrity decision 0023).
         let requestsRoot = probeRoot("probe-requests")
         let requestsShare = CKShare(rootRecord: requestsRoot)
         CloudKitSharePermissionPolicy.configureForInviteOnly(requestsShare)
@@ -2120,8 +2120,8 @@ final class CloudKitCoupleSpaceService {
         }
     }
 
-    /// One visible-push subscription per nudge kind on my private database (decision
-    /// 0005): each kind has its own fixed title, the body is the nudge's `text`.
+    /// One visible-push subscription per nudge kind on my private database (notifications
+    /// decision 0005): each kind has its own fixed title, the body is the nudge's `text`.
     func configureNudgeSubscriptions(titles: [PartnerNudgeKind: String]) async throws {
         let subscriptions: [CKSubscription] = PartnerNudgeKind.allCases.compactMap { kind in
             guard let title = titles[kind] else { return nil }
@@ -2156,7 +2156,7 @@ final class CloudKitCoupleSpaceService {
         let subscription = CKDatabaseSubscription(subscriptionID: subscriptionID)
         let notificationInfo = CKSubscription.NotificationInfo()
         // Deliver a SILENT (content-available) push, NOT a visible alert (notifications
-        // plan, decision 0002). A database subscription fires on EVERY record change and
+        // decision 0002). A database subscription fires on EVERY record change and
         // cannot filter by record type or embed fields, so a visible alert was forced to
         // be generic ("有新的共享日程动态") — and it fired on the partner's *calendar
         // event* edits (the common case), steering users to the comments-only 动态 tab

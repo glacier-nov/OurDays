@@ -11,7 +11,7 @@ enum ShareCalRemoteChangeSignal {
 }
 
 /// Pure policy for the `BGAppRefreshTask` fallback that keeps partner data fresh when
-/// silent CloudKit pushes get throttled or dropped (notifications plan, decision 0002).
+/// silent CloudKit pushes get throttled or dropped (notifications decision 0002).
 /// The OS glue (`BGTaskScheduler` register/submit, running the sync) lives in the app
 /// delegate; this enum holds only the decisions worth unit-testing: whether scheduling
 /// is even worthwhile, and the earliest the next refresh may run.
@@ -160,7 +160,7 @@ enum CloudKitForegroundSyncPolicy {
         if forceCloudKit { return true }
         if hasStartedPairing { return true }
         // I asked to join someone's invite-only share: only sync notices that they
-        // let me in (decision 0023).
+        // let me in (pairing-sync-integrity decision 0023).
         if hasPendingShareAccessRequest { return true }
         if MemberIDPolicy.normalized(partnerShareOwnerID) != nil { return true }
         return outgoingShareParticipantIDs.contains { MemberIDPolicy.normalized($0) != nil }
@@ -229,17 +229,13 @@ enum CloudKitMirrorSyncPolicy {
 /// "previous state" for the ordinary tombstone diff. Shadows are written before the
 /// cloud step, so "no shadows at all" would stop after the first attempt even if that
 /// attempt failed; the upload stamp is the signal that the memory is trustworthy.
-/// Which device of one Apple ID uploads my own events. A mirror's key is built from
-/// EventKit's `calendarIdentifier` + `eventIdentifier`, which are only valid on the
-/// device that read them, so the iPhone and a Mac reading the same iCloud calendar
-/// would each upload their own copy and the partner would see every event twice.
-/// The iPhone stays the only uploader; a Mac keeps its mirrors local (for its own
-/// display) and its new events reach the partner through iCloud Calendar and the
-/// iPhone (pairing-sync-integrity decision 0010). The delay is until the iPhone app
-/// next syncs: EventKit changes don't wake it.
-/// Every device of mine uploads its own events (decision 0017). The iPhone always could;
-/// a Mac, whose EventKit identifiers differ from the iPhone's, uploads by first finding the
-/// iPhone's record for the same event (`OwnRecordAdoptionPolicy`).
+/// Which device of one Apple ID uploads my own events: every one of them
+/// (pairing-sync-integrity decision 0017, which replaced 0010's "only the iPhone uploads").
+/// A mirror's key is built from EventKit's `calendarIdentifier` + `eventIdentifier`, which
+/// are only valid on the device that read them, so an iPhone and a Mac reading the same
+/// iCloud calendar would each start a record of their own and the partner would see every
+/// event twice. The iPhone always could upload; a Mac uploads by first finding the iPhone's
+/// record for the same event (`OwnRecordAdoptionPolicy`).
 enum OwnEventUploadPolicy {
     /// How long a Mac's last upload makes the iPhone look for the Mac's records.
     static let macActivityLifetime: TimeInterval = 45 * 24 * 3_600
@@ -494,7 +490,7 @@ enum EventTombstonePurgePolicy {
     /// tombstones made before it). A record whose event exists again (`liveKeys`) and a
     /// `deletedAt` in the future (another device's clock) are left alone.
     ///
-    /// Every device of mine uploads (decision 0017), so each purges only the records it
+    /// Every device of mine uploads (pairing-sync-integrity decision 0017), so each purges only the records it
     /// looks after: ones it confirmed uploading (`confirmedKeys`), or last written from
     /// one of its own calendars (`ownCalendarIDs`; EventKit calendar IDs are per device
     /// and survive a reinstall). A Mac never purges the iPhone's tombstones or the reverse.

@@ -400,7 +400,7 @@ final class LocalNotificationPolicyTests: XCTestCase {
     }
 
     func testEventOnlyChangesProduceNoNotifications() {
-        // Decision 0002 (silent-push model): a sync whose only changes are the
+        // notifications decision 0002 (silent-push model): a sync whose only changes are the
         // partner's calendar events (EventMirror) must produce zero user-facing
         // notifications. This is the invariant that keeps switching the CloudKit
         // push to silent from resurrecting the phantom "动态" notifications — the

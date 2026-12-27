@@ -47,8 +47,7 @@ COPYFILE_DISABLE=1 tar czf - -C docs/site index.html privacy.html support.html a
 
 > ⚠️ **SSH 限流**:短时间频繁 ssh/scp(尤其大文件)会触发服务器 SSH 防爆破,报
 > `Connection closed by ... port 22`。规避:连接间隔 ≥100s、每轮单连接;传大图优先
-> 「让服务器自己 `curl` 从公网源拉取」而非本机 scp 推。首页/图资源:
-> `https://leeberty.uk/sharecal/assets/{calendar,activity,invites}.png`。
+> 「让服务器自己 `curl` 从公网源拉取」而非本机 scp 推。
 
 ## 证书续期(自动,平时不用管)
 

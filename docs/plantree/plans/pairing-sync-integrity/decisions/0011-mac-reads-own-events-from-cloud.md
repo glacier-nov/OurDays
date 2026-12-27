@@ -1,7 +1,8 @@
 # Decision 0011 — Mac 上自己的日程以 iPhone 上传的那份为准
 
-- **日期**：2026-11-24　**状态**：Accepted　**PR**：#59
+- **日期**：2026-11-24　**状态**：Accepted，部分已改（见后续）　**PR**：#59
 - **范围**：不上传自己日程的设备（Mac，见 0010）上，持久化的自己镜像，以及显示用镜像的 key
+- **后续**：Mac 现在也上传自己的日程（[0017](0017-every-device-uploads-own-events.md)）。第 1 条改为：Mac 存的是这次自己生成的，加上云端其余的记录（0017 第 7 条）。第 2 条改为先按 `stableKey` 认，认不到才退回标题和时间（[0016](0016-stable-key-finds-the-same-record.md) 第 6 条）。
 
 ## 背景（原本的工作方式）
 自己的日程显示时，直接从 EventKit 生成临时的 `display:` 镜像。评论、红点和动态都按 `mirrorKey` 找到持久化的那条（`EventDetailMirrorResolutionPolicy.persistedTwin`、`persistedMirrorIDByKey`）。`mirrorKey` 由本机的日历 ID 和事件 ID 组成。

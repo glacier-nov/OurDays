@@ -1,6 +1,6 @@
 # Decision 0003 — 「+」新建日程：可邀请也可只建自己的，发送不等 iCloud
 
-- **日期**：2026-11-26　**状态**：Accepted
+- **日期**：2026-11-26　**状态**：Accepted　**PR**：#85
 - **范围**：`CreateInviteView`、`InviteCalendarChoicePolicy`、`CalendarAccessService.createEvent(from:inCalendarWithID:)`
 
 ## 背景（原本的工作方式）

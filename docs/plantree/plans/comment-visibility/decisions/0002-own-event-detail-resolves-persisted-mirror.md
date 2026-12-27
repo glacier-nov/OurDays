@@ -1,8 +1,9 @@
 # Decision 0002 —— 我的事件详情：解析持久化孪生以放开评论；保留「邀请对方」
 
 - **日期**: 2026-07-03
-- **状态**: Accepted（用户在澄清问题中选定「保留邀请 + 下方加评论串」）
+- **状态**: Accepted（用户在澄清问题中选定「保留邀请 + 下方加评论串」），部分已改（见后续）
 - **范围**: req2
+- **后续**: 「无孪生则不显示评论区」的门槛被 [0003](0003-own-events-comment-before-sync.md) 取代：我的日程不等同步也能先评论。
 
 ## 背景
 日历里「我的事件」是 transient display mirror（`id="display:..."`），`canComment` 排除 display 前缀，导致点开我的事件恒只有「邀请对方」、看不到对方写入我 private zone 的评论。见 topic req2。

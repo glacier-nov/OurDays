@@ -42,7 +42,7 @@ struct OwnRelayedSettings: Codable, Equatable {
         let partnerID: String
         let date: Date
         /// The last time a device of mine saw this pairing still in place after an
-        /// unpair was recorded (decision 0021). A clear stamped by one device while
+        /// unpair was recorded (pairing-sync-integrity decision 0021). A clear stamped by one device while
         /// another stays paired to the same person doesn't end the pairing.
         var confirmedAt: Date? = nil
     }
@@ -188,7 +188,7 @@ enum OwnSettingsRelayAdoptionPolicy {
     }
 }
 
-/// The pairing day follows the user to their other devices (decision 0014). A device
+/// The pairing day follows the user to their other devices (pairing-sync-integrity decision 0014). A device
 /// that joins later can't know it: the first sync there would count from today, and the
 /// share root's creation date (used after a reinstall) is the day the invitation was
 /// made, which can be days before the partner accepted.
@@ -215,7 +215,7 @@ enum PairingDateRelayPolicy {
     }
 
     /// A pairing is over once an unpair was recorded after it began, unless a device
-    /// confirmed it still in place since then (decision 0021).
+    /// confirmed it still in place since then (pairing-sync-integrity decision 0021).
     static func isLive(_ pairing: OwnRelayedSettings.Pairing, clearedAt: Date?, calendar: Calendar = .current) -> Bool {
         guard let clearedAt else { return true }
         if let confirmedAt = pairing.confirmedAt, confirmedAt >= clearedAt { return true }

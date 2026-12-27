@@ -957,7 +957,7 @@ final class CloudKitSharedDatabaseImportPolicyTests: XCTestCase {
         XCTAssertEqual(localized.map(\.cloudKitRecordName), ["first", "second"])
         XCTAssertEqual(
             localized.map(\.stableKey), [nil, "s1:abc"],
-            "a Mac adopts the iPhone's record by this key (decision 0017); dropping it here made it upload duplicates"
+            "a Mac adopts the iPhone's record by this key (pairing-sync-integrity decision 0017); dropping it here made it upload duplicates"
         )
     }
 }

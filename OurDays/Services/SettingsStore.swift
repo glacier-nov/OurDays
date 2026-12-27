@@ -112,7 +112,7 @@ final class SettingsStore {
         didSet { saveOptionalDate(pairingDate, forKey: Key.pairingDate) }
     }
     /// The pairing date came from the share root after a reinstall or on a new device,
-    /// not from seeing the pairing begin here; a relayed date replaces it (decision 0014).
+    /// not from seeing the pairing begin here; a relayed date replaces it (pairing-sync-integrity decision 0014).
     var pairingDateIsRecovered: Bool {
         didSet { defaults.set(pairingDateIsRecovered, forKey: Key.pairingDateIsRecovered) }
     }
@@ -121,7 +121,7 @@ final class SettingsStore {
         didSet { saveOptionalDate(pairingClearedAt, forKey: Key.pairingClearedAt) }
     }
     /// When this device last found its pairing still in place after an unpair was on
-    /// record (decision 0021).
+    /// record (pairing-sync-integrity decision 0021).
     var pairingConfirmedAt: Date? {
         didSet { saveOptionalDate(pairingConfirmedAt, forKey: Key.pairingConfirmedAt) }
     }

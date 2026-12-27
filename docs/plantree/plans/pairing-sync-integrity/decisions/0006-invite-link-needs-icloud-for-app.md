@@ -1,7 +1,8 @@
 # Decision 0006 — 邀请链接要求登录 iCloud：先查本 App 的 iCloud，再给粘贴入口
 
-- **日期**：2026-10-29　**状态**：Accepted
+- **日期**：2026-10-29　**状态**：Accepted，部分已改（见后续）　**PR**：#38
 - **范围**：「我们」页未配对时的配对卡片、`UICloudSharingController` 的权限选项
+- **后续**：第 1 条有例外：建不了链接分享的账户改用仅受邀者分享，它的共享面板只给「仅受邀者」一个选项（[0022](0022-invite-only-share-where-links-are-refused.md)、[0023](0023-pair-through-share-access-requests.md)）。两种面板都不能互相切换。
 
 ## 背景（原本的工作方式）
 用户反馈：点对方发来的 OurDays 邀请链接，提示需要登录 iCloud；但同一个人点开备忘录的协作链接，能直接看到邀请。

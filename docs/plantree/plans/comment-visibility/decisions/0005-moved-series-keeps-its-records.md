@@ -1,6 +1,6 @@
 # Decision 0005 — 整个重复系列改时间，每一次沿用原来的记录
 
-- **日期**：2026-11-24　**状态**：Accepted
+- **日期**：2026-11-24　**状态**：Accepted　**PR**：#66
 - **范围**：`EventMirrorKeyPolicy.keptKeysForRescheduledEvents`；`SyncCoordinator.foregroundSync`；日历页的显示镜像
 
 ## 背景（原本的工作方式）

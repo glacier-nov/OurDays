@@ -21,7 +21,7 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
 
 ## Before you change something
 
-- **Pairing, sync, invitations, comments or notifications**: read that topic's decisions in `docs/plantree/plans/<topic>/decisions/`, so a rejected approach isn't rebuilt. When a PR changes user-visible behavior or a sync/pairing/CloudKit rule, add a decision in the same PR (format in `docs/plantree/README.md`).
+- **Pairing, sync, invitations, comments, notifications, or how the calendar and tabs lay out events**: read that topic's decisions in `docs/plantree/plans/<topic>/decisions/` (topic table in `docs/plantree/README.md`), so a rejected approach isn't rebuilt. Check each one's status first: a Superseded decision, or the items its 后续 line lists, give way to the decision it links. When a PR changes user-visible behavior or a sync/pairing/CloudKit rule, add a decision in the same PR and mark the decision it replaces (format in the same README).
 - **Adding a Swift file**: the project lists files explicitly in `project.pbxproj`. SwiftUI files go in the `OurDays` target only. Policies, models and services go in both `OurDays` and `OurDaysTests`, because the tests compile the sources directly (no `@testable import`). Everything must build for Catalyst.
 - **Changing a CloudKit record type or field**: update `CloudKit/ShareCalSchema.ckdb`. The schema must reach Development and then Production before a Release build can use it.
 - **Renaming**: keep the old `ShareCal` prefix (types, launch arguments, the local calendar's name) and `CoupleCalendar` in the bundle ID, CloudKit container, BGTask identifier and OSLog subsystem. Changing the identifiers breaks installed users.
@@ -54,7 +54,7 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
 - The partner's data is read from the shared database, where the zone owner decides `ownerMemberID`. Comments and replies on the partner's records are written to the partner's zone.
 - History access requests travel as `EventInvitation` records whose name starts with `history-access-request:`.
 - `ZoneChangeFeed` downloads only changes but always returns the whole zone. `purgeStalePartnerMirrors` and `replaceOwnMirrors` treat a missing record as deleted, so never pass them a partial list. List any new record type or key that sync reads this way in `CloudKitForegroundQueryPolicy`.
-- Every device uploads its own events. A Mac first adopts the iPhone's existing record by `stableKey`, so the partner doesn't see duplicates (decision 0017).
+- Every device uploads its own events. A Mac first adopts the iPhone's existing record by `stableKey`, so the partner doesn't see duplicates (`pairing-sync-integrity` decision 0017).
 
 ## Build configurations
 

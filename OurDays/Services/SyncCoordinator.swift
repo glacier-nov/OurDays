@@ -311,7 +311,7 @@ struct SyncCoordinator {
             timing.mark(
                 "localStateLoaded accessRequests=\(localAccessRequests.count) shadows=\(existingShadows.count) mirrors=\(existingLocalMirrors.count)"
             )
-            // Every device uploads its own events (decision 0017). A Mac, whose EventKit
+            // Every device uploads its own events (pairing-sync-integrity decision 0017). A Mac, whose EventKit
             // identifiers differ from the iPhone's, first finds the iPhone's record for
             // each event by its stable key, so the partner sees every event once.
             let isRunningOnMac = ProcessInfo.processInfo.isMacCatalystApp || ProcessInfo.processInfo.isiOSAppOnMac
@@ -545,7 +545,7 @@ struct SyncCoordinator {
                 var pairingDayConfirmed = false
                 // Still paired to the same person although an unpair is on record (one
                 // of my devices went through a clear this one never saw): say so, so the
-                // pairing day keeps travelling (decision 0021).
+                // pairing day keeps travelling (pairing-sync-integrity decision 0021).
                 if let confirmedAt = PairingDateRelayPolicy.confirmation(
                     previousPartnerID: previousPartnerShareOwnerID,
                     resolvedPartnerID: resolution.partnerID,
@@ -806,7 +806,7 @@ struct SyncCoordinator {
                 // hasn't caught up to, so a failed/missed one-shot upload self-heals on
                 // a later sync rather than being made permanent by the merge guard.
                 // Compares against post-import local state; self-limiting once the
-                // server agrees. See decision 0003.
+                // server agrees. See notifications decision 0003.
                 let localRequestsForReupload = try modelContext.fetch(FetchDescriptor<CalendarAccessRequest>())
                 let requestsToReupload = CalendarAccessRequestReuploadPolicy.ownerDecisionsNeedingReupload(
                     local: localRequestsForReupload,
@@ -956,7 +956,7 @@ struct SyncCoordinator {
             let seen = Set(settings.seenPushRecordNames)
             planned = pending(pushedRecordNames: seen)
             // Something a visible push may already have shown: look at what is still
-            // in Notification Center before repeating it (decision 0004).
+            // in Notification Center before repeating it (notifications decision 0004).
             if SeenPushPolicy.mayHaveBeenPushed(planned) {
                 let delivered = await notificationScheduler.deliveredPushRecordNames()
                 if !delivered.isEmpty {
@@ -1121,7 +1121,7 @@ struct SyncCoordinator {
             if let existing = try modelContext.fetch(descriptor).first {
                 // Same status-aware guard as access requests: never let a stale `pending`
                 // server copy roll back a local accept/decline whose upload is still in
-                // flight. See InvitationImportMergePolicy / decision 0003.
+                // flight. See InvitationImportMergePolicy / notifications decision 0003.
                 guard InvitationImportMergePolicy.shouldApplyIncoming(
                     existingStatus: existing.status,
                     existingUpdatedAt: existing.updatedAt,

@@ -1,8 +1,9 @@
 # Decision 0002 — 改静默推送（抑制纯事件推送）+ 后台同步
 
 - **日期**：2026-06-16
-- **状态**：Accepted + **Code landed（2026-06-16）** —— 220 单测全过；剩两真机端到端验证（见 roadmap「Needs manual verification」）。
+- **状态**：Accepted，部分已改（见后续） + **Code landed（2026-06-16）** —— 220 单测全过；剩两真机端到端验证（见 roadmap「Needs manual verification」）。
 - **关系**：**部分推翻** [0001](0001-triggers-and-delivery.md) 的「交付可靠性修订（改为可见 alert 推送）」。触发范围（0001 的 4 类）不变。
+- **后续**：「只为评论推送在订阅层做不到」被 [0004](0004-comment-alert-push.md) 修正：对方的评论写在我的私有库，可以用查询订阅发可见推送；邀请和邀请回应见 [0005](0005-partner-nudge-inbox.md)。两条静默订阅和后台同步仍在用。
 
 ## 背景（来自上线后用户反馈，2 条）
 1. **动态推送不断，但点进「动态」tab 没有变化。**

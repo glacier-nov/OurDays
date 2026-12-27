@@ -243,7 +243,7 @@ enum CalendarDisplayMirrorPolicy {
 enum OwnEventTwinPolicy {
     /// A display mirror is keyed from this device's EventKit IDs, which only match the
     /// persisted (cloud) copy on the device that uploaded it. On another device of the
-    /// same Apple ID (a Mac, which doesn't upload: `OwnEventUploadPolicy`) the same event
+    /// same Apple ID (a Mac showing a record the iPhone started) the same event
     /// gets a different key, so comments and red dots anchored to the uploaded copy
     /// wouldn't find it. A display mirror with no key match takes the key of the one
     /// persisted own mirror with the same stable key (`EventStableKeyPolicy`), which holds
