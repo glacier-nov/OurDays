@@ -106,8 +106,7 @@ struct CalendarTabView: View {
     var visibleOrdinaryMirrors: [EventMirror] {
         JointSchedulePolicy.ordinaryMirrors(
             visibleLocalDisplayMirrors + visiblePartnerMirrors,
-            excluding: visibleJointEvents,
-            dayInvitations: settings.calendarDisplay.usesDualZoneDay(mode) ? invitations : []
+            excluding: visibleJointEvents
         )
     }
 
