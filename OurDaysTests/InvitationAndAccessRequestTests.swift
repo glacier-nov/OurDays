@@ -609,47 +609,23 @@ final class InvitationConflictPolicyTests: XCTestCase {
 }
 
 final class InviteTimeAdjustmentPolicyTests: XCTestCase {
-    func testMovingStartSlidesEndByTheSameAmount() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        let end = start.addingTimeInterval(90 * 60) // custom 90-minute duration
-        let newStart = start.addingTimeInterval(45 * 60)
-
-        let newEnd = InviteTimeAdjustmentPolicy.endDate(
-            forNewStart: newStart,
-            previousStart: start,
-            previousEnd: end
-        )
-
-        XCTAssertEqual(newEnd, newStart.addingTimeInterval(90 * 60))
-    }
-
-    func testPreservesAtLeastOneHourWhenPriorDurationIsTooShort() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        let end = start.addingTimeInterval(10 * 60) // shorter than the 1h floor
-        let newStart = start.addingTimeInterval(60 * 60)
-
-        let newEnd = InviteTimeAdjustmentPolicy.endDate(
-            forNewStart: newStart,
-            previousStart: start,
-            previousEnd: end
-        )
-
-        XCTAssertEqual(newEnd, newStart.addingTimeInterval(60 * 60))
-    }
-
-    func testKeepsEndAfterStartWhenMovingStartBackward() {
+    func testMovingStartKeepsTheDurationWithAOneHourFloor() {
         let start = Date(timeIntervalSince1970: 5_000)
-        let end = start.addingTimeInterval(60 * 60)
-        let newStart = start.addingTimeInterval(-30 * 60)
+        let rows: [(label: String, durationMinutes: Double, shiftMinutes: Double, expectedMinutes: Double)] = [
+            ("a custom 90-minute duration slides with the start", 90, 45, 90),
+            ("a duration shorter than the 1h floor becomes one hour", 10, 60, 60),
+            ("moving the start backward keeps the end after it", 60, -30, 60),
+        ]
 
-        let newEnd = InviteTimeAdjustmentPolicy.endDate(
-            forNewStart: newStart,
-            previousStart: start,
-            previousEnd: end
-        )
-
-        XCTAssertGreaterThan(newEnd, newStart)
-        XCTAssertEqual(newEnd, newStart.addingTimeInterval(60 * 60))
+        for row in rows {
+            let newStart = start.addingTimeInterval(row.shiftMinutes * 60)
+            let newEnd = InviteTimeAdjustmentPolicy.endDate(
+                forNewStart: newStart,
+                previousStart: start,
+                previousEnd: start.addingTimeInterval(row.durationMinutes * 60)
+            )
+            XCTAssertEqual(newEnd, newStart.addingTimeInterval(row.expectedMinutes * 60), row.label)
+        }
     }
 }
 
@@ -1020,29 +996,21 @@ final class InviteDefaultStartPolicyTests: XCTestCase {
         calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
     }
 
-    func testAnotherDayStartsAtTen() {
-        XCTAssertEqual(
-            InviteTimeAdjustmentPolicy.defaultStart(forDay: date(28, 0), now: date(26, 13, 15), calendar: calendar),
-            date(28, 10)
-        )
-    }
+    func testDefaultStartIsTenOrTheNextFullHourToday() {
+        let rows: [(label: String, day: Date, now: Date, expected: Date)] = [
+            ("another day starts at 10:00", date(28, 0), date(26, 13, 15), date(28, 10)),
+            ("today before 10:00 starts at 10:00", date(26, 0), date(26, 8, 30), date(26, 10)),
+            ("today after 10:00 starts at the next full hour", date(26, 0), date(26, 13, 15), date(26, 14)),
+            ("today at 10:00 sharp starts at 11:00", date(26, 0), date(26, 10), date(26, 11)),
+        ]
 
-    func testTodayBeforeTenStartsAtTen() {
-        XCTAssertEqual(
-            InviteTimeAdjustmentPolicy.defaultStart(forDay: date(26, 0), now: date(26, 8, 30), calendar: calendar),
-            date(26, 10)
-        )
-    }
-
-    func testTodayAfterTenStartsAtTheNextFullHour() {
-        XCTAssertEqual(
-            InviteTimeAdjustmentPolicy.defaultStart(forDay: date(26, 0), now: date(26, 13, 15), calendar: calendar),
-            date(26, 14)
-        )
-        XCTAssertEqual(
-            InviteTimeAdjustmentPolicy.defaultStart(forDay: date(26, 0), now: date(26, 10), calendar: calendar),
-            date(26, 11)
-        )
+        for row in rows {
+            XCTAssertEqual(
+                InviteTimeAdjustmentPolicy.defaultStart(forDay: row.day, now: row.now, calendar: calendar),
+                row.expected,
+                row.label
+            )
+        }
     }
 }
 
@@ -1192,61 +1160,39 @@ final class CalendarAccessRequestImportMergePolicyTests: XCTestCase {
     private let older = Date(timeIntervalSince1970: 1_000)
     private let newer = Date(timeIntervalSince1970: 2_000)
 
-    func testPendingNeverRollsBackLocalApprovalEvenIfPendingTimestampIsNewer() {
-        // Cross-device clock skew: the requester's still-`pending` copy carries a NEWER
-        // updatedAt than the owner's approval. A purely timestamp-based guard would roll
-        // the approval back; the status-aware rule must not.
-        XCTAssertFalse(
-            CalendarAccessRequestImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .approved, existingUpdatedAt: older,
-                incomingStatus: .pending, incomingUpdatedAt: newer
-            )
-        )
-    }
+    func testADecisionBeatsPendingAndEqualRanksFallBackToTheNewerWrite() {
+        let rows: [(
+            label: String,
+            existing: CalendarAccessRequestStatus, existingAt: Date,
+            incoming: CalendarAccessRequestStatus, incomingAt: Date,
+            applies: Bool
+        )] = [
+            // Cross-device clock skew: the requester's still-pending copy carries a NEWER
+            // updatedAt than the owner's approval. A purely timestamp-based guard would
+            // roll the approval back; the status-aware rule must not.
+            ("a newer pending copy never rolls back a local approval", .approved, older, .pending, newer, false),
+            // The common race: approval saved locally, upload not yet landed, sync re-reads
+            // the older pending server copy.
+            ("a stale pending copy does not roll back an approval", .approved, newer, .pending, older, false),
+            // The requester importing the owner's approval: it must land even if the owner's
+            // clock is behind the requester's.
+            ("an incoming decision wins over local pending even if older", .pending, newer, .approved, older, true),
+            ("both pending: the newer one applies", .pending, older, .pending, newer, true),
+            ("both pending at the same time: applies (idempotent)", .pending, newer, .pending, newer, true),
+            // Both decided: last writer wins (the owner's own sequential writes).
+            ("both decided: the older one is skipped", .approved, newer, .declined, older, false),
+        ]
 
-    func testStalePendingDoesNotRollBackApproval() {
-        // The common race: approval saved locally, upload not yet landed, sync re-reads
-        // the older pending server copy.
-        XCTAssertFalse(
-            CalendarAccessRequestImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .approved, existingUpdatedAt: newer,
-                incomingStatus: .pending, incomingUpdatedAt: older
+        for row in rows {
+            XCTAssertEqual(
+                CalendarAccessRequestImportMergePolicy.shouldApplyIncoming(
+                    existingStatus: row.existing, existingUpdatedAt: row.existingAt,
+                    incomingStatus: row.incoming, incomingUpdatedAt: row.incomingAt
+                ),
+                row.applies,
+                row.label
             )
-        )
-    }
-
-    func testIncomingDecisionAlwaysWinsOverLocalPendingEvenIfOlder() {
-        // The requester importing the owner's approval: it must land even if the owner's
-        // clock is behind the requester's (decision wins over pending, ignoring clocks).
-        XCTAssertTrue(
-            CalendarAccessRequestImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .pending, existingUpdatedAt: newer,
-                incomingStatus: .approved, incomingUpdatedAt: older
-            )
-        )
-    }
-
-    func testSameTerminalityFallsBackToLastWriterWins() {
-        // Both pending: newer applies, equal applies (idempotent), older skips.
-        XCTAssertTrue(
-            CalendarAccessRequestImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .pending, existingUpdatedAt: older,
-                incomingStatus: .pending, incomingUpdatedAt: newer
-            )
-        )
-        XCTAssertTrue(
-            CalendarAccessRequestImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .pending, existingUpdatedAt: newer,
-                incomingStatus: .pending, incomingUpdatedAt: newer
-            )
-        )
-        // Both terminal: last-writer-wins by timestamp (owner's own sequential writes).
-        XCTAssertFalse(
-            CalendarAccessRequestImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .approved, existingUpdatedAt: newer,
-                incomingStatus: .declined, incomingUpdatedAt: older
-            )
-        )
+        }
     }
 }
 
@@ -1254,35 +1200,31 @@ final class InvitationImportMergePolicyTests: XCTestCase {
     private let older = Date(timeIntervalSince1970: 1_000)
     private let newer = Date(timeIntervalSince1970: 2_000)
 
-    func testStalePendingDoesNotRollBackAcceptedInvitation() {
-        // Invitee accepted locally; a concurrent sync re-reads the still-pending server
-        // copy before the accept upload lands — must not flip the invite back to pending.
-        XCTAssertFalse(
-            InvitationImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .accepted, existingUpdatedAt: older,
-                incomingStatus: .pending, incomingUpdatedAt: newer
-            )
-        )
-    }
+    func testAnInvitationDecisionIsNeverRolledBackByPending() {
+        let rows: [(
+            label: String,
+            existing: InvitationStatus, existingAt: Date,
+            incoming: InvitationStatus, incomingAt: Date,
+            applies: Bool
+        )] = [
+            // Invitee accepted locally; a concurrent sync re-reads the still-pending server
+            // copy before the accept upload lands. It must not flip the invite back.
+            ("pending does not roll back an accepted invitation", .accepted, older, .pending, newer, false),
+            // The creator receiving the invitee's accept must land it, regardless of clock skew.
+            ("an incoming decision applies over local pending", .pending, newer, .accepted, older, true),
+            ("canceled is a decision too", .canceled, older, .pending, newer, false),
+        ]
 
-    func testIncomingDecisionAppliesOverLocalPending() {
-        // The creator receiving the invitee's accept must land it over local pending,
-        // regardless of clock skew.
-        XCTAssertTrue(
-            InvitationImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .pending, existingUpdatedAt: newer,
-                incomingStatus: .accepted, incomingUpdatedAt: older
+        for row in rows {
+            XCTAssertEqual(
+                InvitationImportMergePolicy.shouldApplyIncoming(
+                    existingStatus: row.existing, existingUpdatedAt: row.existingAt,
+                    incomingStatus: row.incoming, incomingUpdatedAt: row.incomingAt
+                ),
+                row.applies,
+                row.label
             )
-        )
-    }
-
-    func testCanceledIsTerminalAndNotRolledBackByPending() {
-        XCTAssertFalse(
-            InvitationImportMergePolicy.shouldApplyIncoming(
-                existingStatus: .canceled, existingUpdatedAt: older,
-                incomingStatus: .pending, incomingUpdatedAt: newer
-            )
-        )
+        }
     }
 }
 
@@ -1290,34 +1232,23 @@ final class StatusReuploadPolicyTests: XCTestCase {
     private let me = "me"
     private let partner = "you"
 
-    func testReuploadsOwnerApprovalWhenServerStillPending() {
-        // Owner approved locally; the server copy is still pending (one-shot upload
-        // failed). Must be returned for re-upload so it self-heals.
+    func testReuploadsOwnerApprovalUntilTheServerHasIt() {
         let local = [request(id: "r1", owner: me, status: .approved, source: .privateOwnerZone)]
-        let cloud = [request(id: "r1", owner: me, status: .pending, source: .privateOwnerZone)]
-        let result = CalendarAccessRequestReuploadPolicy.ownerDecisionsNeedingReupload(
-            local: local, cloud: cloud, currentMemberID: me
-        )
-        XCTAssertEqual(result.map(\.id), ["r1"])
-    }
+        let rows: [(label: String, cloud: [CalendarAccessRequest], expected: [String])] = [
+            // Owner approved locally and the one-shot upload failed: returned for re-upload,
+            // so it self-heals.
+            ("the server copy is still pending", [request(id: "r1", owner: me, status: .pending, source: .privateOwnerZone)], ["r1"]),
+            ("the server has no copy", [], ["r1"]),
+            // Self-limiting: once the server has the decision, nothing is re-uploaded.
+            ("the server agrees", [request(id: "r1", owner: me, status: .approved, source: .privateOwnerZone)], []),
+        ]
 
-    func testReuploadsOwnerApprovalWhenMissingFromServer() {
-        let local = [request(id: "r1", owner: me, status: .approved, source: .privateOwnerZone)]
-        let result = CalendarAccessRequestReuploadPolicy.ownerDecisionsNeedingReupload(
-            local: local, cloud: [], currentMemberID: me
-        )
-        XCTAssertEqual(result.map(\.id), ["r1"])
-    }
-
-    func testDoesNotReuploadWhenServerAgrees() {
-        // Self-limiting: once the server has the decision, nothing is re-uploaded.
-        let local = [request(id: "r1", owner: me, status: .approved, source: .privateOwnerZone)]
-        let cloud = [request(id: "r1", owner: me, status: .approved, source: .privateOwnerZone)]
-        XCTAssertTrue(
-            CalendarAccessRequestReuploadPolicy.ownerDecisionsNeedingReupload(
-                local: local, cloud: cloud, currentMemberID: me
-            ).isEmpty
-        )
+        for row in rows {
+            let result = CalendarAccessRequestReuploadPolicy.ownerDecisionsNeedingReupload(
+                local: local, cloud: row.cloud, currentMemberID: me
+            )
+            XCTAssertEqual(result.map(\.id), row.expected, row.label)
+        }
     }
 
     func testIgnoresPendingAndNonOwnerAndOutgoingRequests() {

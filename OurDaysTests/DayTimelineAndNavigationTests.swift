@@ -227,71 +227,33 @@ final class DayTimelineScrollTargetPolicyTests: XCTestCase {
         XCTAssertEqual(targetY, 870, accuracy: 0.001)
     }
 
-    func testOpensAtCurrentTimeWithLeadWhenViewingToday() throws {
-        let calendar = Calendar(identifier: .gregorian)
-        let dayStart = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 7)))
-        let now = dayStart.addingTimeInterval(20 * 60 * 60 + 15 * 60) // 20:15
-
-        let targetY = DayTimelineScrollTargetPolicy.initialTargetY(
-            now: now,
-            dayStart: dayStart,
-            eventStartDates: [dayStart.addingTimeInterval(9 * 60 * 60)],
-            hourHeight: 60,
-            calendar: calendar
-        )
-
-        // 20:15 minus the 30-minute lead = 19:45 → 19.75 h × 60 pt.
-        XCTAssertEqual(targetY, 1185, accuracy: 0.001)
-    }
-
-    func testOpensAtFirstEventWhenViewingAnotherDay() throws {
+    func testOpensAtNowThenAtTheFirstEventThenAtTheDefaultMorningHour() throws {
         let calendar = Calendar(identifier: .gregorian)
         let dayStart = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 7)))
         let otherDay = dayStart.addingTimeInterval(3 * 24 * 60 * 60)
+        func hour(_ value: Double) -> Date { dayStart.addingTimeInterval(value * 60 * 60) }
+        // 58 pt an hour on purpose: at 60 pt, points and minutes are the same number.
+        let rows: [(label: String, now: Date, starts: [Date], expected: CGFloat)] = [
+            ("today: 20:15 minus the 30-minute lead = 19:45", hour(20.25), [hour(9)], 1145.5),
+            ("another day: the first event, 13:00, minus the lead = 12:30", otherDay, [hour(15), hour(13)], 725),
+            ("an event in the first half hour is clamped to the top", otherDay, [hour(1.0 / 6)], 0),
+            ("another day without events: 08:00", otherDay, [], 464),
+        ]
 
-        let targetY = DayTimelineScrollTargetPolicy.initialTargetY(
-            now: otherDay,
-            dayStart: dayStart,
-            eventStartDates: [
-                dayStart.addingTimeInterval(15 * 60 * 60),
-                dayStart.addingTimeInterval(13 * 60 * 60),
-            ],
-            hourHeight: 60,
-            calendar: calendar
-        )
-
-        // 13:00 minus the 30-minute lead = 12:30.
-        XCTAssertEqual(targetY, 750, accuracy: 0.001)
-    }
-
-    func testClampsEarlyMorningTargetToTopAndFallsBackToDefaultWithoutEvents() throws {
-        let calendar = Calendar(identifier: .gregorian)
-        let dayStart = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 7)))
-        let otherDay = dayStart.addingTimeInterval(3 * 24 * 60 * 60)
-
-        XCTAssertEqual(
-            DayTimelineScrollTargetPolicy.initialTargetY(
-                now: otherDay,
-                dayStart: dayStart,
-                eventStartDates: [dayStart.addingTimeInterval(10 * 60)],
-                hourHeight: 60,
-                calendar: calendar
-            ),
-            0,
-            accuracy: 0.001
-        )
-        // 08:00 at 58 pt an hour. At 60 pt, points and minutes are the same number.
-        XCTAssertEqual(
-            DayTimelineScrollTargetPolicy.initialTargetY(
-                now: otherDay,
-                dayStart: dayStart,
-                eventStartDates: [],
-                hourHeight: 58,
-                calendar: calendar
-            ),
-            464,
-            accuracy: 0.001
-        )
+        for row in rows {
+            XCTAssertEqual(
+                DayTimelineScrollTargetPolicy.initialTargetY(
+                    now: row.now,
+                    dayStart: dayStart,
+                    eventStartDates: row.starts,
+                    hourHeight: 58,
+                    calendar: calendar
+                ),
+                row.expected,
+                accuracy: 0.001,
+                row.label
+            )
+        }
     }
 }
 

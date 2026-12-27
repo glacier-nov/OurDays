@@ -517,86 +517,38 @@ final class CalendarMirrorVisibilityPolicyTests: XCTestCase {
 }
 
 final class CalendarSetupGuidancePolicyTests: XCTestCase {
-    func testHidesGuidanceUntilInitialProfileIsComplete() {
-        XCTAssertNil(CalendarSetupGuidancePolicy.step(
-            hasCompletedInitialProfilePrompt: false,
-            currentDisplayName: "",
-            authorizationState: .notDetermined,
-            selectedCalendarIDs: [],
-            pairingStatus: .notPaired
-        ))
-    }
+    func testGuidanceStepFollowsTheSetupOrder() {
+        func step(
+            prompt: Bool = true,
+            name: String = "Yoki",
+            auth: CalendarAuthorizationState = .fullAccess,
+            selected: Set<String> = ["work"],
+            status: PairingStatus = .notPaired,
+            sentBack: Bool = false
+        ) -> CalendarSetupGuidanceStep? {
+            CalendarSetupGuidancePolicy.step(
+                hasCompletedInitialProfilePrompt: prompt,
+                currentDisplayName: name,
+                authorizationState: auth,
+                selectedCalendarIDs: selected,
+                pairingStatus: status,
+                hasSentInviteBack: sentBack
+            )
+        }
 
-    func testShowsCalendarAccessGuidanceWhenCalendarPermissionIsMissing() {
-        XCTAssertEqual(CalendarSetupGuidancePolicy.step(
-            hasCompletedInitialProfilePrompt: true,
-            currentDisplayName: "Yoki",
-            authorizationState: .notDetermined,
-            selectedCalendarIDs: ["work"],
-            pairingStatus: .notPaired
-        ), .calendarAccess)
-    }
-
-    func testShowsCalendarAccessGuidanceWhenNoCalendarsAreSelected() {
-        XCTAssertEqual(CalendarSetupGuidancePolicy.step(
-            hasCompletedInitialProfilePrompt: true,
-            currentDisplayName: "Yoki",
-            authorizationState: .fullAccess,
-            selectedCalendarIDs: [],
-            pairingStatus: .notPaired
-        ), .calendarAccess)
-    }
-
-    func testShowsPairingGuidanceAfterCalendarSetupBeforePairingStarts() {
-        XCTAssertEqual(CalendarSetupGuidancePolicy.step(
-            hasCompletedInitialProfilePrompt: true,
-            currentDisplayName: "Yoki",
-            authorizationState: .fullAccess,
-            selectedCalendarIDs: ["work"],
-            pairingStatus: .notPaired
-        ), .pairing)
-    }
-
-    func testShowsShareBackGuidanceWhenWaitingForYouToShareBack() {
-        XCTAssertEqual(CalendarSetupGuidancePolicy.step(
-            hasCompletedInitialProfilePrompt: true,
-            currentDisplayName: "Yoki",
-            authorizationState: .fullAccess,
-            selectedCalendarIDs: ["work"],
-            pairingStatus: .waitingForYouToShare
-        ), .shareBack)
-    }
-
-    func testShareBackGuidanceComesBeforeCalendarAccess() {
-        XCTAssertEqual(CalendarSetupGuidancePolicy.step(
-            hasCompletedInitialProfilePrompt: true,
-            currentDisplayName: "Yoki",
-            authorizationState: .notDetermined,
-            selectedCalendarIDs: [],
-            pairingStatus: .waitingForYouToShare
-        ), .shareBack)
-    }
-
-    func testHidesShareBackGuidanceOnceTheLinkWasSentBack() {
-        XCTAssertNil(CalendarSetupGuidancePolicy.step(
-            hasCompletedInitialProfilePrompt: true,
-            currentDisplayName: "Yoki",
-            authorizationState: .fullAccess,
-            selectedCalendarIDs: ["work"],
-            pairingStatus: .waitingForYouToShare,
-            hasSentInviteBack: true
-        ))
-    }
-
-    func testHidesGuidanceAfterOutgoingPairingStartsOrCompletes() {
+        XCTAssertNil(step(prompt: false), "nothing until the first profile prompt is done")
+        XCTAssertNil(step(name: " "), "nothing without a nickname")
+        XCTAssertEqual(step(auth: .notDetermined), .calendarAccess, "calendar permission missing")
+        XCTAssertEqual(step(selected: []), .calendarAccess, "no calendar selected")
+        XCTAssertEqual(step(), .pairing, "calendars ready, pairing not started")
+        XCTAssertEqual(step(status: .waitingForYouToShare), .shareBack, "I accepted the partner's link and still owe mine")
+        XCTAssertEqual(
+            step(auth: .notDetermined, selected: [], status: .waitingForYouToShare), .shareBack,
+            "sending the link back comes before calendar access"
+        )
+        XCTAssertNil(step(status: .waitingForYouToShare, sentBack: true), "hidden once the link was sent back")
         for status in [PairingStatus.waitingForPartner, .waitingForPartnerToShare, .paired] {
-            XCTAssertNil(CalendarSetupGuidancePolicy.step(
-                hasCompletedInitialProfilePrompt: true,
-                currentDisplayName: "Yoki",
-                authorizationState: .fullAccess,
-                selectedCalendarIDs: ["work"],
-                pairingStatus: status
-            ))
+            XCTAssertNil(step(status: status), "nothing left to guide once pairing has started: \(status)")
         }
     }
 }
@@ -612,29 +564,25 @@ final class ShareCalSmokeTestEventPolicyTests: XCTestCase {
 }
 
 final class EventDetailMirrorResolutionPolicyTests: XCTestCase {
-    func testRealMirrorResolvesToItself() {
+    func testResolvesAMirrorToThePersistedOneItsThreadHangsOn() {
         let real = mirror(id: "real-1", mirrorKey: "key-1", recordName: "real-1")
-
-        let twin = EventDetailMirrorResolutionPolicy.persistedTwin(for: real, in: [real])
-
-        XCTAssertEqual(twin?.id, "real-1")
-    }
-
-    func testDisplayMirrorResolvesToPersistedTwinByMirrorKey() {
         // My own event opens as a "display:" mirror; resolve to the synced twin so the comment
         // thread anchors to the real id (where the partner's comment on my event landed).
         let display = mirror(id: "display:key-1", mirrorKey: "key-1", recordName: nil)
-        let persisted = mirror(id: "real-1", mirrorKey: "key-1", recordName: "real-1")
+        let unsynced = mirror(id: "display:key-2", mirrorKey: "key-2", recordName: nil)
 
-        let twin = EventDetailMirrorResolutionPolicy.persistedTwin(for: display, in: [persisted])
-
-        XCTAssertEqual(twin?.id, "real-1")
-    }
-
-    func testDisplayMirrorWithoutTwinResolvesToNil() {
-        let display = mirror(id: "display:key-2", mirrorKey: "key-2", recordName: nil)
-
-        XCTAssertNil(EventDetailMirrorResolutionPolicy.persistedTwin(for: display, in: []))
+        XCTAssertEqual(
+            EventDetailMirrorResolutionPolicy.persistedTwin(for: real, in: [])?.id, "real-1",
+            "a persisted mirror is its own twin, without a lookup"
+        )
+        XCTAssertEqual(
+            EventDetailMirrorResolutionPolicy.persistedTwin(for: display, in: [real])?.id, "real-1",
+            "a display mirror resolves to the persisted mirror with its mirrorKey"
+        )
+        XCTAssertNil(
+            EventDetailMirrorResolutionPolicy.persistedTwin(for: unsynced, in: [real]),
+            "a display mirror with no persisted twin"
+        )
     }
 
     private func mirror(id: String, mirrorKey: String, recordName: String?) -> EventMirror {

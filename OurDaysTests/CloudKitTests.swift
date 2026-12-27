@@ -294,57 +294,40 @@ final class CloudKitStopSharingPolicyTests: XCTestCase {
     }
 
     @MainActor
-    func testSharedOwnerCleanupPurgesStableAndLegacyPartnerMirrorsOnly() throws {
+    func testSharedOwnerDataCleanupDropsThePartnersMirrorsAndEverythingTiedToThem() throws {
         let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
         let context = ModelContext(container)
+        // The partner is known by a stable owner ID and, on old data, by a legacy one.
         context.insert(cleanupMirror(owner: "me", key: "mine"))
         context.insert(cleanupMirror(owner: "icloud-owner", key: "stable-partner"))
         context.insert(cleanupMirror(owner: "partner", key: "legacy-partner"))
         context.insert(cleanupMirror(owner: "someone-else", key: "stranger"))
-        context.insert(EventComment(
-            eventMirrorID: "stable-partner",
-            authorMemberID: "icloud-owner",
-            body: "cached",
-            createdAt: Date(timeIntervalSince1970: 3_000)
-        ))
-        context.insert(EventComment(
-            eventMirrorID: "mine",
-            authorMemberID: "me",
-            body: "keep",
-            createdAt: Date(timeIntervalSince1970: 4_000)
-        ))
+        context.insert(EventComment(eventMirrorID: "stable-partner", authorMemberID: "icloud-owner", body: "theirs on theirs"))
+        context.insert(EventComment(eventMirrorID: "stable-partner", authorMemberID: "me", body: "mine on theirs"))
+        context.insert(EventComment(eventMirrorID: "mine", authorMemberID: "icloud-owner", body: "theirs on mine"))
+        context.insert(EventComment(eventMirrorID: "mine", authorMemberID: "me", body: "mine on mine"))
+        for (invitee, title) in [("icloud-owner", "old invite"), ("someone-else", "other invite")] {
+            context.insert(EventInvitation(
+                creatorMemberID: "me", inviteeMemberID: invitee, title: title,
+                startDate: Date(timeIntervalSince1970: 1_000), endDate: Date(timeIntervalSince1970: 2_000),
+                location: nil, notes: nil
+            ))
+        }
+        for requester in ["partner", "someone-else"] {
+            context.insert(CalendarAccessRequest(
+                requesterMemberID: requester, ownerMemberID: "me",
+                requestedStartDate: Date(timeIntervalSince1970: 1_000), requestedEndDate: Date(timeIntervalSince1970: 2_000)
+            ))
+        }
         try context.save()
 
-        try ShareCalLocalDataCleanupService.purgeSharedOwnerMirrors(
-            ownerMemberIDs: ["icloud-owner", "partner"],
-            modelContext: context
-        )
+        try ShareCalLocalDataCleanupService.purgeSharedOwnerData(ownerMemberIDs: ["icloud-owner", "partner"], modelContext: context)
 
-        let remainingMirrors = try context.fetch(FetchDescriptor<EventMirror>()).map(\.mirrorKey).sorted()
-        let remainingComments = try context.fetch(FetchDescriptor<EventComment>()).map(\.body).sorted()
-        XCTAssertEqual(remainingMirrors, ["mine", "stranger"])
-        XCTAssertEqual(remainingComments, ["keep"])
-    }
-
-    @MainActor
-    func testSharedOwnerDataCleanupAlsoDropsCommentsThePartnerWroteOnMyEvents() throws {
-        let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
-        let context = ModelContext(container)
-        context.insert(cleanupMirror(owner: "_me", key: "mine"))
-        context.insert(EventComment(eventMirrorID: "mine", authorMemberID: "_ex", body: "theirs on mine"))
-        context.insert(EventComment(eventMirrorID: "mine", authorMemberID: "_me", body: "mine on mine"))
-        context.insert(EventInvitation(
-            creatorMemberID: "_me", inviteeMemberID: "_ex", title: "old invite",
-            startDate: Date(timeIntervalSince1970: 1_000), endDate: Date(timeIntervalSince1970: 2_000),
-            location: nil, notes: nil
-        ))
-        try context.save()
-
-        try ShareCalLocalDataCleanupService.purgeSharedOwnerData(ownerMemberIDs: ["_ex"], modelContext: context)
-
+        XCTAssertEqual(try context.fetch(FetchDescriptor<EventMirror>()).map(\.mirrorKey).sorted(), ["mine", "stranger"])
+        // Gone: comments under the partner's mirrors (mine included) and the partner's on my events.
         XCTAssertEqual(try context.fetch(FetchDescriptor<EventComment>()).map(\.body), ["mine on mine"])
-        XCTAssertEqual(try context.fetch(FetchDescriptor<EventInvitation>()).count, 0)
-        XCTAssertEqual(try context.fetch(FetchDescriptor<EventMirror>()).count, 1)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<EventInvitation>()).map(\.title), ["other invite"])
+        XCTAssertEqual(try context.fetch(FetchDescriptor<CalendarAccessRequest>()).map(\.requesterMemberID), ["someone-else"])
     }
 
     @MainActor
@@ -451,72 +434,49 @@ final class CloudKitInvitationWritePolicyTests: XCTestCase {
 }
 
 final class CloudKitAccessRequestWritePolicyTests: XCTestCase {
-    func testRequesterWritesNewHistoryRequestToAcceptedSharedZone() {
-        let request = CalendarAccessRequest(
-            requesterMemberID: "me",
-            ownerMemberID: "_partnerOwner",
-            requestedStartDate: Date(timeIntervalSince1970: 10_000),
-            requestedEndDate: Date(timeIntervalSince1970: 20_000),
-            sourceRawValue: CalendarAccessRequestSource.localOutgoing.rawValue
-        )
+    func testHistoryRequestIsWrittenWhereItsSourceSays() {
+        // The requester's new request and the copy read back from the owner's zone go to the
+        // accepted shared zone; the owner's own copy (where the status is answered) stays private.
+        let rows: [(source: CalendarAccessRequestSource, expected: CloudKitAccessRequestWriteDestination)] = [
+            (.localOutgoing, .acceptedSharedZone),
+            (.acceptedSharedZone, .acceptedSharedZone),
+            (.privateOwnerZone, .privateOwnerZone),
+        ]
 
-        XCTAssertEqual(
-            CloudKitAccessRequestWritePolicy.destination(for: request, currentMemberID: "me"),
-            .acceptedSharedZone
-        )
+        for row in rows {
+            let request = CalendarAccessRequest(
+                requesterMemberID: "me",
+                ownerMemberID: "_partnerOwner",
+                requestedStartDate: Date(timeIntervalSince1970: 10_000),
+                requestedEndDate: Date(timeIntervalSince1970: 20_000),
+                sourceRawValue: row.source.rawValue
+            )
+            XCTAssertEqual(
+                CloudKitAccessRequestWritePolicy.destination(for: request, currentMemberID: "me"),
+                row.expected,
+                row.source.rawValue
+            )
+        }
     }
 
-    func testApproverWritesHistoryRequestStatusToPrivateOwnerZone() {
-        let request = CalendarAccessRequest(
-            requesterMemberID: "me",
-            ownerMemberID: "me",
-            requestedStartDate: Date(timeIntervalSince1970: 10_000),
-            requestedEndDate: Date(timeIntervalSince1970: 20_000),
-            statusRawValue: CalendarAccessRequestStatus.approved.rawValue,
-            sourceRawValue: CalendarAccessRequestSource.privateOwnerZone.rawValue
-        )
-
-        XCTAssertEqual(
-            CloudKitAccessRequestWritePolicy.destination(for: request, currentMemberID: "me"),
-            .privateOwnerZone
-        )
-    }
-
-    func testRequesterTargetsSharedZoneOwnedByHistoryOwner() {
-        let staleZone = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_staleOwner")
-        let targetZone = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_manuOwner")
-
-        XCTAssertEqual(
-            CloudKitAccessRequestSharedZonePolicy.targetZoneID(
-                ownerMemberID: "_manuOwner",
-                acceptedSharedZoneIDs: [staleZone, targetZone]
-            ),
-            targetZone
-        )
-    }
-
-    func testRequesterDoesNotTargetFirstSharedZoneWhenOwnerDoesNotMatchAnyZone() {
+    func testRequesterTargetsTheHistoryOwnersSharedZone() {
         let staleZone = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_staleOwner")
         let otherZone = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_otherOwner")
+        let ownerZone = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_manuOwner")
+        let rows: [(label: String, owner: String, zones: [CKRecordZone.ID], expected: CKRecordZone.ID?)] = [
+            ("the zone owned by the history owner, wherever it sits in the list", "_manuOwner", [staleZone, ownerZone], ownerZone),
+            ("no match among several zones: never the first one by position", "_manuOwner", [staleZone, otherZone], nil),
+            ("a legacy owner ID falls back to the only accepted zone", "马努", [ownerZone], ownerZone),
+            ("a blank owner targets nothing", "  ", [ownerZone], nil),
+        ]
 
-        XCTAssertNil(
-            CloudKitAccessRequestSharedZonePolicy.targetZoneID(
-                ownerMemberID: "_manuOwner",
-                acceptedSharedZoneIDs: [staleZone, otherZone]
+        for row in rows {
+            XCTAssertEqual(
+                CloudKitAccessRequestSharedZonePolicy.targetZoneID(ownerMemberID: row.owner, acceptedSharedZoneIDs: row.zones),
+                row.expected,
+                row.label
             )
-        )
-    }
-
-    func testRequesterFallsBackToOnlyAcceptedSharedZoneForLegacyOwnerID() {
-        let onlyZone = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_manuOwner")
-
-        XCTAssertEqual(
-            CloudKitAccessRequestSharedZonePolicy.targetZoneID(
-                ownerMemberID: "马努",
-                acceptedSharedZoneIDs: [onlyZone]
-            ),
-            onlyZone
-        )
+        }
     }
 }
 
@@ -680,14 +640,6 @@ final class CloudKitSharePermissionPolicyTests: XCTestCase {
         XCTAssertFalse(CloudKitSharePermissionPolicy.needsLinkInvitationUpgrade(share, acceptedParticipantCount: 1))
     }
 
-    func testControllerPermissionsOfferOnlyPublicReadWriteInviteLinks() {
-        let permissions = CloudKitSharePermissionPolicy.controllerAvailablePermissions
-
-        XCTAssertTrue(permissions.contains(.allowPublic))
-        XCTAssertTrue(permissions.contains(.allowReadWrite))
-        XCTAssertFalse(permissions.contains(.allowPrivate))
-    }
-
     func testInviteOnlyShareOffersOnlyInvitedPeople() {
         let root = CKRecord(recordType: "CoupleSpace", recordID: CKRecord.ID(recordName: "root"))
         let share = CKShare(rootRecord: root)
@@ -708,7 +660,8 @@ final class CloudKitSharePermissionPolicyTests: XCTestCase {
         CloudKitSharePermissionPolicy.configureForLinkInvitation(share)
 
         XCTAssertFalse(CloudKitSharePermissionPolicy.isInviteOnly(share))
-        XCTAssertFalse(CloudKitSharePermissionPolicy.controllerAvailablePermissions(for: share).contains(.allowPrivate))
+        // Never .allowPrivate here: the sheet must not let a link share be flipped to invite-only.
+        XCTAssertEqual(CloudKitSharePermissionPolicy.controllerAvailablePermissions(for: share), [.allowPublic, .allowReadWrite])
     }
 }
 
@@ -832,31 +785,21 @@ final class CloudKitSharedReadDiagnosticTests: XCTestCase {
         XCTAssertFalse(diagnostic.provesNoSharedCalendarReadAccess)
     }
 
-    func testZeroSharedZonesAndRecordsProvesNoSharedCalendarReadAccess() {
-        let diagnostic = CloudKitSharedReadDiagnostic(
-            sharedZoneCount: 0,
-            eventMirrorCount: 0,
-            commentCount: 0,
-            invitationCount: 0,
-            accessRequestCount: 0,
-            errorDescription: nil
-        )
+    func testOnlyAnEmptyReadWithoutAnErrorProvesNoSharedCalendarReadAccess() {
+        func diagnostic(error: String?) -> CloudKitSharedReadDiagnostic {
+            CloudKitSharedReadDiagnostic(
+                sharedZoneCount: 0,
+                eventMirrorCount: 0,
+                commentCount: 0,
+                invitationCount: 0,
+                accessRequestCount: 0,
+                errorDescription: error
+            )
+        }
 
-        XCTAssertTrue(diagnostic.provesNoSharedCalendarReadAccess)
-    }
-
-    func testErrorDoesNotProveNoSharedCalendarReadAccess() {
-        let diagnostic = CloudKitSharedReadDiagnostic(
-            sharedZoneCount: 0,
-            eventMirrorCount: 0,
-            commentCount: 0,
-            invitationCount: 0,
-            accessRequestCount: 0,
-            errorDescription: "not authenticated"
-        )
-
-        XCTAssertFalse(diagnostic.provesNoSharedCalendarReadAccess)
-        XCTAssertTrue(diagnostic.displayText.contains("Error: not authenticated"))
+        XCTAssertTrue(diagnostic(error: nil).provesNoSharedCalendarReadAccess)
+        XCTAssertFalse(diagnostic(error: "not authenticated").provesNoSharedCalendarReadAccess)
+        XCTAssertTrue(diagnostic(error: "not authenticated").displayText.contains("Error: not authenticated"))
     }
 }
 
@@ -1000,7 +943,8 @@ final class CloudKitSharedDatabaseImportPolicyTests: XCTestCase {
             calendarColorHex: "#FF2D55",
             visibilityRawValue: EventVisibility.fullDetails.rawValue,
             deletedAt: nil,
-            cloudKitRecordName: "second"
+            cloudKitRecordName: "second",
+            stableKey: "s1:abc"
         )
 
         let localized = CloudKitSharedDatabaseImportPolicy.identifiedMirrors(
@@ -1011,32 +955,10 @@ final class CloudKitSharedDatabaseImportPolicyTests: XCTestCase {
         XCTAssertEqual(localized.map(\.mirrorKey), ["first", "second"])
         XCTAssertEqual(localized.map(\.ownerMemberID), ["icloud-owner", "icloud-owner"])
         XCTAssertEqual(localized.map(\.cloudKitRecordName), ["first", "second"])
-    }
-
-    func testIdentifiedMirrorsKeepTheStableKey() {
-        let mirror = EventMirror(
-            id: "k",
-            ownerMemberID: "_other",
-            mirrorKey: "k",
-            sourceCalendarID: "cal",
-            sourceCalendarTitle: "Home",
-            occurrenceStartDate: Date(timeIntervalSince1970: 1),
-            startDate: Date(timeIntervalSince1970: 1),
-            endDate: Date(timeIntervalSince1970: 2),
-            isAllDay: false,
-            timeZoneIdentifier: "Asia/Shanghai",
-            title: "Dinner",
-            location: nil,
-            notes: nil,
-            urlString: nil,
-            calendarColorHex: "#3A86FF",
-            visibilityRawValue: EventVisibility.fullDetails.rawValue,
-            deletedAt: nil,
-            cloudKitRecordName: "k",
-            stableKey: "s1:abc"
+        XCTAssertEqual(
+            localized.map(\.stableKey), [nil, "s1:abc"],
+            "a Mac adopts the iPhone's record by this key (decision 0017); dropping it here made it upload duplicates"
         )
-        let localized = CloudKitSharedDatabaseImportPolicy.identifiedMirrors([mirror], sharedOwnerID: "_owner")
-        XCTAssertEqual(localized.first?.stableKey, "s1:abc")
     }
 }
 
@@ -1283,34 +1205,26 @@ final class CloudKitSharingFailureMessageTests: XCTestCase {
         XCTAssertEqual(CloudKitSharingFailureMessage.userFacingMessage(for: error), "Missing file")
     }
 
-    func testExplainsMissingProductionSchemaRecordType() {
-        let error = NSError(
-            domain: CKError.errorDomain,
-            code: CKError.Code.invalidArguments.rawValue,
-            userInfo: [
-                NSLocalizedDescriptionKey: "Cannot create new type CoupleSpace in production schema"
-            ]
-        )
+    func testExplainsWhichRecordTypeTheProductionSchemaIsMissing() {
+        let rows = [
+            (
+                "Cannot create new type CoupleSpace in production schema",
+                "CloudKit Production schema is missing ShareCal record types. Run Scripts/import-cloudkit-schema.sh development, deploy schema changes to Production in CloudKit Console, then retry Start Pairing."
+            ),
+            (
+                "Cannot create new type cloudkit.share in production schema",
+                "CloudKit Production schema is missing the CloudKit Sharing system record type. Create one Development share, run Scripts/import-cloudkit-schema.sh development, deploy schema changes to Production in CloudKit Console, then retry Start Pairing."
+            ),
+        ]
 
-        XCTAssertEqual(
-            CloudKitSharingFailureMessage.userFacingMessage(for: error),
-            "CloudKit Production schema is missing ShareCal record types. Run Scripts/import-cloudkit-schema.sh development, deploy schema changes to Production in CloudKit Console, then retry Start Pairing."
-        )
-    }
-
-    func testExplainsMissingProductionCloudKitShareRecordType() {
-        let error = NSError(
-            domain: CKError.errorDomain,
-            code: CKError.Code.invalidArguments.rawValue,
-            userInfo: [
-                NSLocalizedDescriptionKey: "Cannot create new type cloudkit.share in production schema"
-            ]
-        )
-
-        XCTAssertEqual(
-            CloudKitSharingFailureMessage.userFacingMessage(for: error),
-            "CloudKit Production schema is missing the CloudKit Sharing system record type. Create one Development share, run Scripts/import-cloudkit-schema.sh development, deploy schema changes to Production in CloudKit Console, then retry Start Pairing."
-        )
+        for (description, message) in rows {
+            let error = NSError(
+                domain: CKError.errorDomain,
+                code: CKError.Code.invalidArguments.rawValue,
+                userInfo: [NSLocalizedDescriptionKey: description]
+            )
+            XCTAssertEqual(CloudKitSharingFailureMessage.userFacingMessage(for: error), message)
+        }
     }
 }
 
@@ -1422,13 +1336,22 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
         XCTAssertNil(ShareCalLaunchDiagnosticPolicy.moveSeriesTitle(arguments: ["ShareCal"]))
     }
 
-    func testPreparesPairingShareOnlyWhenLaunchArgumentIsPresent() {
-        XCTAssertTrue(
-            ShareCalLaunchDiagnosticPolicy.shouldPreparePairingShare(
-                arguments: ["ShareCal", "-ShareCalPreparePairingShare"]
-            )
-        )
-        XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.shouldPreparePairingShare(arguments: ["ShareCal"]))
+    func testEachProbeRunsOnlyWhenItsOwnLaunchArgumentIsPresent() {
+        // The names are spelled out on purpose: Scripts/dev-pairing-smoke.sh, the docs and
+        // OurDaysUITests pass them, and AGENTS.md says launch arguments keep their names.
+        let rows: [(flag: String, isOn: ([String]) -> Bool)] = [
+            ("-ShareCalPreparePairingShare", ShareCalLaunchDiagnosticPolicy.shouldPreparePairingShare(arguments:)),
+            ("-ShareCalForceSync", ShareCalLaunchDiagnosticPolicy.shouldForceSync(arguments:)),
+            ("-ShareCalCloudKitWriteProbe", ShareCalLaunchDiagnosticPolicy.shouldRunCloudKitWriteProbe(arguments:)),
+            ("-ShareCalSeedCalendarEvent", ShareCalLaunchDiagnosticPolicy.shouldSeedCalendarEvent(arguments:)),
+            ("-ShareCalStopICloudSharing", ShareCalLaunchDiagnosticPolicy.shouldRunStopSharingProbe(arguments:)),
+            ("-ShareCalSharedReadProbe", ShareCalLaunchDiagnosticPolicy.shouldRunSharedReadProbe(arguments:)),
+        ]
+
+        for row in rows {
+            XCTAssertTrue(row.isOn(["ShareCal", row.flag]), row.flag)
+            XCTAssertFalse(row.isOn(["ShareCal"] + rows.map(\.flag).filter { $0 != row.flag }), row.flag)
+        }
     }
 
     func testParsesAcceptShareURLArgumentValue() {
@@ -1442,39 +1365,6 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
             ShareCalLaunchDiagnosticPolicy.acceptShareURL(arguments: ["ShareCal", "-ShareCalAcceptShareURL"])
         )
         XCTAssertNil(ShareCalLaunchDiagnosticPolicy.acceptShareURL(arguments: ["ShareCal"]))
-    }
-
-    func testForcesSyncOnlyWhenLaunchArgumentIsPresent() {
-        XCTAssertTrue(
-            ShareCalLaunchDiagnosticPolicy.shouldForceSync(arguments: ["ShareCal", "-ShareCalForceSync"])
-        )
-        XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.shouldForceSync(arguments: ["ShareCal"]))
-    }
-
-    func testRunsCloudKitWriteProbeOnlyWhenLaunchArgumentIsPresent() {
-        XCTAssertTrue(
-            ShareCalLaunchDiagnosticPolicy.shouldRunCloudKitWriteProbe(
-                arguments: ["ShareCal", "-ShareCalCloudKitWriteProbe"]
-            )
-        )
-        XCTAssertFalse(
-            ShareCalLaunchDiagnosticPolicy.shouldRunCloudKitWriteProbe(
-                arguments: ["ShareCal"]
-            )
-        )
-    }
-
-    func testSeedsCalendarEventOnlyWhenLaunchArgumentIsPresent() {
-        XCTAssertTrue(
-            ShareCalLaunchDiagnosticPolicy.shouldSeedCalendarEvent(
-                arguments: ["ShareCal", "-ShareCalSeedCalendarEvent"]
-            )
-        )
-        XCTAssertFalse(
-            ShareCalLaunchDiagnosticPolicy.shouldSeedCalendarEvent(
-                arguments: ["ShareCal"]
-            )
-        )
     }
 
     func testBuildsSeedCalendarDraftFromISODateArguments() throws {
@@ -1515,32 +1405,6 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
         )
 
         XCTAssertEqual(draft, ShareCalSmokeTestEventPolicy.draft(now: now, title: "Fallback"))
-    }
-
-    func testRunsStopSharingProbeOnlyWhenLaunchArgumentIsPresent() {
-        XCTAssertTrue(
-            ShareCalLaunchDiagnosticPolicy.shouldRunStopSharingProbe(
-                arguments: ["ShareCal", "-ShareCalStopICloudSharing"]
-            )
-        )
-        XCTAssertFalse(
-            ShareCalLaunchDiagnosticPolicy.shouldRunStopSharingProbe(
-                arguments: ["ShareCal"]
-            )
-        )
-    }
-
-    func testRunsSharedReadProbeOnlyWhenLaunchArgumentIsPresent() {
-        XCTAssertTrue(
-            ShareCalLaunchDiagnosticPolicy.shouldRunSharedReadProbe(
-                arguments: ["ShareCal", "-ShareCalSharedReadProbe"]
-            )
-        )
-        XCTAssertFalse(
-            ShareCalLaunchDiagnosticPolicy.shouldRunSharedReadProbe(
-                arguments: ["ShareCal"]
-            )
-        )
     }
 }
 

@@ -376,29 +376,6 @@ enum ShareCalLocalDataCleanupService {
         try modelContext.save()
     }
 
-    static func purgeSharedOwnerMirrors(
-        ownerMemberIDs: Set<String>,
-        modelContext: ModelContext
-    ) throws {
-        guard !ownerMemberIDs.isEmpty else { return }
-
-        let existingMirrors = try modelContext.fetch(FetchDescriptor<EventMirror>())
-        var deletedMirrorIDs = Set<String>()
-        for mirror in existingMirrors where ownerMemberIDs.contains(mirror.ownerMemberID) {
-            deletedMirrorIDs.insert(mirror.id)
-            modelContext.delete(mirror)
-        }
-
-        if !deletedMirrorIDs.isEmpty {
-            let existingComments = try modelContext.fetch(FetchDescriptor<EventComment>())
-            for comment in existingComments where deletedMirrorIDs.contains(comment.eventMirrorID) {
-                modelContext.delete(comment)
-            }
-        }
-
-        try modelContext.save()
-    }
-
     static func purgeSharedOwnerData(
         ownerMemberIDs: Set<String>,
         modelContext: ModelContext

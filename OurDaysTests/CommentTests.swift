@@ -33,34 +33,6 @@ final class EventCommentAnchorPolicyTests: XCTestCase {
     }
 }
 
-final class EventCommentOwnDisplayMirrorAnchorTests: XCTestCase {
-    func testOwnDisplayMirrorWithoutTwinIsKeyedByMirrorKeyAndWritesToMyZone() {
-        // The persisted mirror (mine, and the partner's import of it) is named after the
-        // mirrorKey, so an unsynced own event already knows the key its thread will live under.
-        let display = TestMirrors.mirror(id: "display:cal:ev:100", mirrorKey: "cal:ev:100", ownerMemberID: "_me")
-
-        let anchor = EventCommentAnchorPolicy.anchor(forOwnDisplayMirror: display, persistedTwin: nil)
-
-        XCTAssertEqual(anchor.key, "cal:ev:100")
-        XCTAssertEqual(anchor.recordName, "cal:ev:100")
-        XCTAssertEqual(anchor.ownerMemberID, "_me")
-        XCTAssertEqual(
-            CloudKitCommentWritePolicy.destination(eventOwnerMemberID: anchor.ownerMemberID, currentMemberID: "_me"),
-            .privateOwnerZone
-        )
-    }
-
-    func testOwnDisplayMirrorWithTwinKeepsTheTwinsThread() {
-        let display = TestMirrors.mirror(id: "display:cal:ev:100", mirrorKey: "cal:ev:100", ownerMemberID: "_me")
-        let twin = TestMirrors.mirror(id: "legacy-id", mirrorKey: "cal:ev:100", ownerMemberID: "_me", recordName: "legacy-id")
-
-        let anchor = EventCommentAnchorPolicy.anchor(forOwnDisplayMirror: display, persistedTwin: twin)
-
-        XCTAssertEqual(anchor.key, "legacy-id")
-        XCTAssertEqual(anchor.recordName, "legacy-id")
-    }
-}
-
 final class EventDetailCommentPolicyTests: XCTestCase {
     private let pairingDay = Date(timeIntervalSince1970: 1_000_000)
     private var windows: [DateInterval] { CalendarSharingWindowPolicy.defaultWindows(now: pairingDay) }
@@ -73,66 +45,50 @@ final class EventDetailCommentPolicyTests: XCTestCase {
         XCTAssertEqual(availability, .available(EventCommentAnchorPolicy.anchor(forMirror: partner)))
     }
 
-    func testOwnUnsyncedEventInsideSharingWindowCanStartAThread() {
-        // No persisted twin yet (the event was just created) — the thread still opens, keyed
-        // by the mirrorKey, so I can comment first and the partner replies after the sync.
-        let display = TestMirrors.mirror(
-            id: "display:cal:ev:1", mirrorKey: "cal:ev:1", ownerMemberID: "_me",
-            occurrenceStart: pairingDay.addingTimeInterval(3_600)
-        )
-
-        let availability = EventDetailCommentPolicy.availability(for: display, mirrors: [], sharingWindows: windows)
-
-        guard case .available(let anchor) = availability else {
-            return XCTFail("expected an available thread, got \(availability)")
+    func testOwnUnsyncedEventCanStartAThreadOnlyInsideASharingWindow() {
+        // No persisted twin yet (the event was just created). Inside a sharing window the
+        // thread still opens, so I can comment first and the partner replies after the sync.
+        // The persisted mirror (mine, and the partner's import of it) is named after the
+        // mirrorKey, so the unsynced event already knows the key its thread will live under.
+        func availability(key: String, offset: TimeInterval, extraWindows: [DateInterval] = []) -> EventCommentAvailability {
+            let display = TestMirrors.mirror(
+                id: "display:\(key)", mirrorKey: key, ownerMemberID: "_me",
+                occurrenceStart: pairingDay.addingTimeInterval(offset)
+            )
+            return EventDetailCommentPolicy.availability(for: display, mirrors: [], sharingWindows: windows + extraWindows)
         }
-        XCTAssertEqual(anchor.key, "cal:ev:1")
-        XCTAssertEqual(anchor.ownerMemberID, "_me")
-    }
-
-    func testOwnEventBeforePairingDayWithoutTwinIsNotShared() {
-        let display = TestMirrors.mirror(
-            id: "display:cal:ev:0", mirrorKey: "cal:ev:0", ownerMemberID: "_me",
-            occurrenceStart: pairingDay.addingTimeInterval(-3_600)
-        )
-
-        let availability = EventDetailCommentPolicy.availability(for: display, mirrors: [], sharingWindows: windows)
-
-        XCTAssertEqual(availability, .notSharedWithPartner)
-    }
-
-    func testOwnEventBeforePairingDayCoveredByApprovedHistoryRequestCanComment() {
-        let display = TestMirrors.mirror(
-            id: "display:cal:ev:0", mirrorKey: "cal:ev:0", ownerMemberID: "_me",
-            occurrenceStart: pairingDay.addingTimeInterval(-3_600)
-        )
+        func thread(_ key: String) -> EventCommentAvailability {
+            .available(EventCommentAnchor(key: key, ownerMemberID: "_me", recordName: key))
+        }
         let history = DateInterval(start: pairingDay.addingTimeInterval(-86_400), end: pairingDay)
 
-        let availability = EventDetailCommentPolicy.availability(
-            for: display, mirrors: [], sharingWindows: windows + [history]
+        XCTAssertEqual(availability(key: "cal:ev:1", offset: 3_600), thread("cal:ev:1"), "after the pairing day")
+        XCTAssertEqual(availability(key: "cal:ev:0", offset: -3_600), .notSharedWithPartner, "before the pairing day")
+        XCTAssertEqual(
+            availability(key: "cal:ev:0", offset: -3_600, extraWindows: [history]), thread("cal:ev:0"),
+            "before the pairing day, inside an approved history request"
         )
-
-        guard case .available(let anchor) = availability else {
-            return XCTFail("expected an available thread, got \(availability)")
-        }
-        XCTAssertEqual(anchor.key, "cal:ev:0")
     }
 
     func testOwnEventWithPersistedTwinStaysAvailableEvenOutsideWindow() {
         // A twin means the event was shared (e.g. the window moved after a sync); the
-        // existing thread must not vanish.
+        // existing thread must not vanish. The twin's own id and record name win over the
+        // mirrorKey, so a legacy twin whose id is not its mirrorKey keeps its thread.
         let display = TestMirrors.mirror(
             id: "display:cal:ev:0", mirrorKey: "cal:ev:0", ownerMemberID: "_me",
             occurrenceStart: pairingDay.addingTimeInterval(-3_600)
         )
         let twin = TestMirrors.mirror(
-            id: "cal:ev:0", mirrorKey: "cal:ev:0", ownerMemberID: "_me", recordName: "cal:ev:0",
+            id: "legacy-id", mirrorKey: "cal:ev:0", ownerMemberID: "_me", recordName: "legacy-id",
             occurrenceStart: pairingDay.addingTimeInterval(-3_600)
         )
 
         let availability = EventDetailCommentPolicy.availability(for: display, mirrors: [twin], sharingWindows: windows)
 
-        XCTAssertEqual(availability, .available(EventCommentAnchorPolicy.anchor(forMirror: twin)))
+        XCTAssertEqual(
+            availability,
+            .available(EventCommentAnchor(key: "legacy-id", ownerMemberID: "_me", recordName: "legacy-id"))
+        )
     }
 }
 
@@ -181,68 +137,35 @@ final class EventCommentIndicatorPolicyTests: XCTestCase {
         XCTAssertEqual(keys, ["real-1", "invite-9"])
     }
 
-    func testPartnerRealMirrorWithCommentsShowsIndicator() {
-        let partnerMirror = mirror(id: "real-1", mirrorKey: "key-1")
+    func testIndicatorFollowsTheKeyTheThreadIsStoredUnder() {
+        let rows: [(label: String, id: String, mirrorKey: String, commented: Set<String>, twins: [String: String], expected: Bool)] = [
+            ("persisted mirror with comments under its id (comment-visibility 0001)",
+             "real-1", "key-1", ["real-1"], ["key-1": "real-1"], true),
+            // My own calendar event is a transient "display:" mirror; the partner's comment is
+            // keyed to the persisted twin's real id. Resolve via the shared mirrorKey.
+            ("display mirror resolves to its persisted twin (comment-visibility 0002)",
+             "display:key-1", "key-1", ["real-1"], ["key-1": "real-1"], true),
+            ("display mirror with no twin and no comments of its own",
+             "display:key-2", "key-2", ["real-1"], ["key-1": "real-1"], false),
+            // I commented on my own event before it synced: the thread is keyed by the mirrorKey
+            // (EventCommentAnchorPolicy.anchor(forOwnDisplayMirror:)), so the dot shows right away.
+            ("display mirror with no twin, comments keyed by its mirrorKey (comment-visibility 0003)",
+             "display:key-2", "key-2", ["key-2"], [:], true),
+            ("persisted mirror whose id has no comments",
+             "real-3", "key-3", ["real-1"], ["key-3": "real-3"], false),
+        ]
 
-        XCTAssertTrue(
-            EventCommentIndicatorPolicy.hasComments(
-                mirror: partnerMirror,
-                commentedKeys: ["real-1"],
-                persistedIDByMirrorKey: ["key-1": "real-1"]
+        for row in rows {
+            XCTAssertEqual(
+                EventCommentIndicatorPolicy.hasComments(
+                    mirror: mirror(id: row.id, mirrorKey: row.mirrorKey),
+                    commentedKeys: row.commented,
+                    persistedIDByMirrorKey: row.twins
+                ),
+                row.expected,
+                row.label
             )
-        )
-    }
-
-    func testMyDisplayMirrorResolvesToPersistedTwinForIndicator() {
-        // My own calendar event is a transient "display:" mirror; the partner's comment is
-        // keyed to the persisted twin's real id. Resolve via the shared mirrorKey.
-        let displayMirror = mirror(id: "display:key-1", mirrorKey: "key-1", recordName: nil)
-
-        XCTAssertTrue(
-            EventCommentIndicatorPolicy.hasComments(
-                mirror: displayMirror,
-                commentedKeys: ["real-1"],
-                persistedIDByMirrorKey: ["key-1": "real-1"]
-            )
-        )
-    }
-
-    func testDisplayMirrorWithoutPersistedTwinHasNoIndicator() {
-        let displayMirror = mirror(id: "display:key-2", mirrorKey: "key-2", recordName: nil)
-
-        XCTAssertFalse(
-            EventCommentIndicatorPolicy.hasComments(
-                mirror: displayMirror,
-                commentedKeys: ["real-1"],
-                persistedIDByMirrorKey: ["key-1": "real-1"]
-            )
-        )
-    }
-
-    func testDisplayMirrorWithoutTwinShowsIndicatorForCommentsKeyedByMirrorKey() {
-        // I commented on my own event before it synced: the thread is keyed by the mirrorKey
-        // (EventCommentAnchorPolicy.anchor(forOwnDisplayMirror:)), so the dot shows right away.
-        let displayMirror = mirror(id: "display:key-2", mirrorKey: "key-2", recordName: nil)
-
-        XCTAssertTrue(
-            EventCommentIndicatorPolicy.hasComments(
-                mirror: displayMirror,
-                commentedKeys: ["key-2"],
-                persistedIDByMirrorKey: [:]
-            )
-        )
-    }
-
-    func testMirrorWithoutCommentsHasNoIndicator() {
-        let partnerMirror = mirror(id: "real-3", mirrorKey: "key-3")
-
-        XCTAssertFalse(
-            EventCommentIndicatorPolicy.hasComments(
-                mirror: partnerMirror,
-                commentedKeys: ["real-1"],
-                persistedIDByMirrorKey: ["key-3": "real-3"]
-            )
-        )
+        }
     }
 
     func testJointEventIndicatorKeysOffInvitationId() {
