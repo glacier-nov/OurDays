@@ -72,6 +72,48 @@ struct ShareCalStrings {
         self.language = language
     }
 
+    private func text(_ english: String, _ chinese: String) -> String {
+        switch language {
+        case .english: english
+        case .chinese: chinese
+        }
+    }
+}
+
+// MARK: - Agenda widget
+
+extension ShareCalStrings {
+    var agendaShortLocal: String { text("Local", "本地时间") }
+    var agendaLocal: String { text("Local time", "本地时间") }
+    var agendaFree: String { text("No current event", "暂无日程") }
+    var agendaPreviousEnd: String { text("Ended", "上项") }
+    var agendaBusy: String { text("Busy", "忙碌") }
+    var agendaNext: String { text("Next", "下项") }
+    var agendaEmpty: String { text("No upcoming events in 7 days", "七天内暂无下一项") }
+    var agendaPending: String { text("Upcoming events pending", "下项待同步") }
+    var agendaNow: String { text("Now", "当前") }
+    var agendaPrevious: String { text("Previous", "上项") }
+    var agendaEnded: String { text("Ended", "结束于") }
+    var agendaUnpaired: String { text("Not paired", "尚未配对") }
+    var agendaRestricted: String { text("Calendar sharing stopped", "日历已停止共享") }
+    var agendaWaiting: String { text("Waiting for sync", "等待同步") }
+    var agendaUpdate: String { text("Update needed", "日程待更新") }
+    var agendaTomorrow: String { text("Tomorrow", "明天") }
+    var agendaYesterday: String { text("Yesterday", "昨天") }
+    var agendaNextDay: String { text("Next day", "次日") }
+    var agendaStartsIn: String { text("Starts in", "还有") }
+    var agendaLeft: String { text("Left", "还剩") }
+    var agendaHour: String { text("hr", "小时") }
+    var agendaMinute: String { text("min", "分钟") }
+
+    func agendaDays(_ count: Int) -> String { text(count == 1 ? "day" : "days", "天") }
+    func agendaMore(_ count: Int) -> String {
+        text(count == 1 ? "1 more event" : "\(count) more events", "另有 \(count) 项同时进行")
+    }
+}
+
+#if !AGENDA_EXTENSION
+extension ShareCalStrings {
     var calendarTab: String { text("Calendar", "日历") }
     var activityTab: String { text("Activity", "动态") }
     var invitesTab: String { text("Invites", "邀请") }
@@ -948,13 +990,6 @@ struct ShareCalStrings {
         case .ink: text("Ink", "墨")
         }
     }
-
-    private func text(_ english: String, _ chinese: String) -> String {
-        switch language {
-        case .english: english
-        case .chinese: chinese
-        }
-    }
 }
 
 // MARK: - Pairing guide
@@ -1191,3 +1226,5 @@ extension ShareCalStrings {
         )
     }
 }
+
+#endif
