@@ -6,7 +6,7 @@ This guide covers local build configurations, the Policy enum convention, runnin
 
 ## Build Configurations & Entitlements
 
-- **Debug (`LOCAL_SIGNING`)**: defines the `LOCAL_SIGNING` compilation condition, which disables CloudKit entirely (`AppServices.isCloudKitEnabled == false`) and uses the local entitlements (`OurDaysLocal.entitlements` / `OurDaysMacLocal.entitlements`). Anyone can build the UI and run all unit tests locally without a paid Apple Developer account.
+- **Debug (`LOCAL_SIGNING`)**: defines the `LOCAL_SIGNING` compilation condition, which disables CloudKit entirely (`AppServices.isCloudKitEnabled == false`) and uses the local entitlements (`OurDaysLocal.entitlements` / `OurDaysMacLocal.entitlements`). Anyone can build the UI and run all unit tests locally without a paid Apple Developer account; to install on a device, see [Run on a Device](run-on-device.en.md).
 - **CloudKit Development**: used by `Scripts/dev-pairing-smoke.sh` (which overrides entitlements at build time) against container `iCloud.com.leeberty.CoupleCalendar` (`OurDays.entitlements` / `OurDaysMac.entitlements`).
 - **Release (Production)**: connects to the Production CloudKit environment (`OurDaysProduction.entitlements` / `OurDaysMacProduction.entitlements`). Mac DMG builds additionally set `DIRECT_DISTRIBUTION` (see [Mac DMG Guide](mac-dmg.en.md)).
 - **All 6 entitlements files** live under `OurDays/App/`. The four CloudKit-enabled files include `com.apple.developer.icloud-extended-share-access = [InProcessShareAccessRequests]` for iOS 26 / macOS 26 share access requests; the three Mac files add App Sandbox, network client, and calendar permissions.

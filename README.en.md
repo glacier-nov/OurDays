@@ -81,7 +81,7 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=macOS,variant=Mac Catalyst' test
 ```
 
-See [Development & Operations Guide](docs/development.en.md) for CloudKit schema deployment, two-simulator smoke testing, and CI details.
+To install on your own iPhone, see [Run on a Device with Your Own Apple Account](docs/run-on-device.en.md). See [Development & Operations Guide](docs/development.en.md) for CloudKit schema deployment, two-simulator smoke testing, and CI details.
 
 ## Documentation
 

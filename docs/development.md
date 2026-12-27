@@ -6,7 +6,7 @@
 
 ## 构建配置与 Entitlements
 
-- **Debug（`LOCAL_SIGNING`）**：默认定义 `LOCAL_SIGNING` 编译条件，整体关闭 CloudKit（`AppServices.isCloudKitEnabled == false`），并使用本地 entitlements（`OurDaysLocal.entitlements` / `OurDaysMacLocal.entitlements`）。无需付费 Apple 开发者账号即可在本地构建运行 UI 并执行全部单元测试。
+- **Debug（`LOCAL_SIGNING`）**：默认定义 `LOCAL_SIGNING` 编译条件，整体关闭 CloudKit（`AppServices.isCloudKitEnabled == false`），并使用本地 entitlements（`OurDaysLocal.entitlements` / `OurDaysMacLocal.entitlements`）。无需付费 Apple 开发者账号即可在本地构建运行 UI 并执行全部单元测试；装到真机见 [用自己的 Apple 账号跑到真机](run-on-device.md)。
 - **CloudKit Development**：由 `Scripts/dev-pairing-smoke.sh` 在构建时通过覆盖 entitlements 启用，连接容器 `iCloud.com.leeberty.CoupleCalendar` 的 Development 环境（`OurDays.entitlements` / `OurDaysMac.entitlements`）。
 - **Release（Production）**：连接 Production CloudKit 环境（`OurDaysProduction.entitlements` / `OurDaysMacProduction.entitlements`）。Mac 公证 DMG 归档会额外启用 `DIRECT_DISTRIBUTION`（见 [Mac DMG 指南](mac-dmg.md)）。
 - **全部 6 套 entitlements 文件** 均位于 `OurDays/App/` 下。其中 4 个启用 CloudKit 的文件包含 `com.apple.developer.icloud-extended-share-access = [InProcessShareAccessRequests]`（用于 iOS 26 / macOS 26 仅受邀者分享的「请求加入」能力）；3 个 Mac 文件额外声明了应用沙盒、网络客户端与日历访问权限。
