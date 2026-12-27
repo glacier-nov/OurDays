@@ -16,6 +16,7 @@ enum CalendarSheet: Identifiable {
 struct CalendarTabView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var systemTimeZone
     @Environment(SettingsStore.self) private var settings
     @Environment(AppServices.self) private var services
     @Binding var focusRequest: CalendarFocusRequest?
@@ -216,6 +217,7 @@ struct CalendarTabView: View {
 
     var body: some View {
         let strings = settings.strings
+        let zones = mode == .day ? settings.calendarDisplayZones(viewer: systemTimeZone) : nil
 
         VStack(spacing: 10) {
             CompactCalendarTopBar(
@@ -260,7 +262,8 @@ struct CalendarTabView: View {
                     }
                     .padding(.horizontal)
                     .frame(maxHeight: .infinity, alignment: .center)
-                } else if visibleLocalDisplayMirrors.isEmpty && visiblePartnerMirrors.isEmpty && visibleJointEvents.isEmpty {
+                } else if visibleLocalDisplayMirrors.isEmpty && visiblePartnerMirrors.isEmpty &&
+                            visibleJointEvents.isEmpty && (zones?.usesOriginalDay(on: selectedDayStart) ?? true) {
                     ScrollView {
                         ShareCalEmptyState()
                             .padding(.horizontal)
@@ -284,7 +287,8 @@ struct CalendarTabView: View {
                                 onSelect: { selectedEvent = $0 },
                                 onSelectJoint: { selectedJointEvent = $0 },
                                 commentedAnchorKeys: commentedAnchorKeys,
-                                persistedMirrorIDByKey: persistedMirrorIDByKey
+                                persistedMirrorIDByKey: persistedMirrorIDByKey,
+                                zones: zones
                             )
                         case .week:
                             WeekAgendaView(
