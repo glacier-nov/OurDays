@@ -2365,3 +2365,74 @@ final class CloudKitShareAccessRequestPolicyTests: XCTestCase {
         XCTAssertEqual(CloudKitShareAccessRequestPolicy.logDescription([]), "count=0 requesters=[]")
     }
 }
+
+final class WidgetAgendaCloudTests: XCTestCase {
+    typealias Batch = WidgetZoneBatch
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let own = CKRecordZone.ID(zoneName: "CoupleSpace")
+    let other = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_other")
+
+    private func pair() -> Batch.Scope {
+        .init(viewer: "_me", partner: "_other",
+              outgoingParticipants: ["_other"], incomingOwners: ["_other"], hasConflict: false,
+              calendars: ["work"], occurrenceWindows: [now.addingTimeInterval(-3600)..<now.addingTimeInterval(7200)])
+    }
+
+    private func read(_ zone: CKRecordZone.ID, _ records: [CKRecord] = [], account: String = "_me",
+                      failures: Int = 0, end: Bool = true) -> ZoneChangeFeed.Read {
+        .init(zoneID: zone, records: records, quality: .init(
+            accountID: account, source: zone == own ? .personal : .shared(owner: zone.ownerName),
+            failedRecordCount: failures, reachedEnd: end
+        ))
+    }
+
+    private func invite(creator: String = "_me", recipient: String = "_other") -> CKRecord {
+        let value = EventInvitation(
+            id: "invite", creatorMemberID: creator, inviteeMemberID: recipient, title: "Call",
+            startDate: now, endDate: now.addingTimeInterval(600), location: nil, notes: nil,
+            statusRawValue: InvitationStatus.accepted.rawValue
+        )
+        return InvitationRecordMapper.record(from: value, zoneID: own)
+    }
+
+    func testRejectsPartialAndMisdirectedReadsEvenWhenEmpty() {
+        let scope = pair()
+        for invalid in [read(own, failures: 1), read(own, end: false), read(own, account: "_old")] {
+            XCTAssertThrowsError(try Batch(scope: scope, personal: invalid, shared: read(other)))
+        }
+        for invalid in [read(other, failures: 1), read(other, end: false), read(other, account: "_old"),
+                        read(.init(zoneName: "Other", ownerName: "_other")),
+                        read(.init(zoneName: "CoupleSpace", ownerName: "_old")), read(other, [invite()])] {
+            XCTAssertThrowsError(try Batch(scope: scope, personal: read(own), shared: invalid))
+        }
+    }
+
+    func testRejectsUnboundParticipantsAndLocalCancellation() throws {
+        for record in [invite(creator: "local-user", recipient: "partner"),
+                       invite(recipient: "_old"), invite(creator: "_other", recipient: "_me")] {
+            let batch = try Batch(scope: pair(), personal: read(own, [record]), shared: read(other))
+            let local = try InvitationRecordMapper.invitation(from: record)
+            XCTAssertThrowsError(try batch.checkedInvitations(local: [local]))
+        }
+        let record = invite()
+        let transport = CKRecord(recordType: "EventInvitation",
+                                 recordID: .init(recordName: "history-access-request:1", zoneID: other))
+        let batch = try Batch(scope: pair(), personal: read(own, [record]), shared: read(other, [transport]))
+        let local = try InvitationRecordMapper.invitation(from: record)
+        XCTAssertEqual(try batch.checkedInvitations(local: [local]).count, 1)
+        local.status = .canceled
+        XCTAssertThrowsError(try batch.checkedInvitations(local: [local]))
+    }
+
+    func testConcurrentWritesInvalidateTheGenerationEvenAfterFinishing() throws {
+        let writes = WidgetWriteFence()
+        let before = try XCTUnwrap(writes.idleGeneration)
+        writes.begin()
+        writes.begin()
+        XCTAssertNil(writes.idleGeneration)
+        writes.end()
+        XCTAssertNil(writes.idleGeneration)
+        writes.end()
+        XCTAssertNotEqual(try XCTUnwrap(writes.idleGeneration), before)
+    }
+}

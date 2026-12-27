@@ -148,6 +148,7 @@ struct DayTimelineNowIndicatorOverlay: View {
 
     var scale: DayTimelineScale? = nil
     var referenceNow: Date? = nil
+    var openedToday: Bool = false
 
     private func indicator(at instant: Date) -> DayTimelineNowIndicator? {
         if let scale { return scale.indicator(at: instant) }
@@ -171,7 +172,7 @@ struct DayTimelineNowIndicatorOverlay: View {
         TimelineView(.everyMinute) { context in
             if let indicator = indicator(at: referenceNow ?? context.date), indicator.y >= offsetY {
                 let y = indicator.y - offsetY
-                let chipY = scale == nil ? y - 9 : indicator.boundedChipTop(
+                let chipY = scale == nil && !openedToday ? y - 9 : indicator.boundedChipTop(
                     offsetY: offsetY, visibleHeight: visibleHeight, chipHeight: 18
                 )
                 let width = contentWidth - lineX - (scale?.hasRightRail == true ? lineX : 0)

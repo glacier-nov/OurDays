@@ -17,6 +17,8 @@ struct DayAlignedTimelineView: View {
     let persistedMirrorIDByKey: [String: String]
     var zones: CalendarDisplayZones? = nil
     var referenceNow: Date? = nil
+    var todayID: UUID? = nil
+    @State private var viewportReady = false
 
     private let hourHeight: CGFloat = 60
     private let railWidth: CGFloat = 40
@@ -57,8 +59,17 @@ struct DayAlignedTimelineView: View {
         jointEvents.map { timedSpan(id: $0.id, startDate: $0.startDate, endDate: $0.endDate, isAllDay: $0.isAllDay) }
     }
 
+    // On a 23/25-hour local day the current line may be outside the
+    // fixed 24-hour scale. Reuse the existing single rail for this visit,
+    // without enabling a second clock or changing the user's preferences.
+    private var displayZones: CalendarDisplayZones? {
+        guard zones == nil, todayID != nil else { return zones }
+        let viewer = TimeZone.current
+        return CalendarDisplayZones(viewer: viewer, partner: viewer, viewerCity: "", partnerCity: "")
+    }
+
     private var usesOriginalScale: Bool {
-        zones?.usesOriginalDay(on: dayStart) ?? true
+        displayZones?.usesOriginalDay(on: dayStart) ?? true
     }
 
     var visibleStartHour: Int { usesOriginalScale ? startHour(isExpanded: isNightExpanded) : 0 }
@@ -66,7 +77,7 @@ struct DayAlignedTimelineView: View {
     var offsetY: CGFloat { CGFloat(visibleStartHour) * hourHeight }
 
     var body: some View {
-        let scale = usesOriginalScale ? nil : zones.flatMap { DayTimelineScale(dayStart: dayStart, zones: $0, hourHeight: hourHeight) }
+        let scale = usesOriginalScale ? nil : displayZones.flatMap { DayTimelineScale(dayStart: dayStart, zones: $0, hourHeight: hourHeight) }
         let split = scale?.hasRightRail == true
         let collapsedStartHour = scale == nil ? startHour(isExpanded: false) : 0
         let dayHeight = scale?.height ?? DayTimelineLayoutPolicy.dayHeight(hourHeight: hourHeight) - offsetY
@@ -219,7 +230,8 @@ struct DayAlignedTimelineView: View {
                                 railSpacing: railSpacing,
                                 contentWidth: contentWidth,
                                 scale: scale,
-                                referenceNow: referenceNow
+                                referenceNow: referenceNow,
+                                openedToday: todayID != nil
                             )
                         }
                         .frame(width: contentWidth, height: dayHeight, alignment: .topLeading)
@@ -227,14 +239,29 @@ struct DayAlignedTimelineView: View {
                     .padding(.horizontal, horizontalPadding)
                     .padding(.bottom, 24)
                 }
+                .onGeometryChange(for: Bool.self) { viewport in
+                    viewport.size.width > 0 && viewport.size.height > 0
+                } action: { ready in
+                    viewportReady = ready
+                }
+                // Wait for layout only on a widget open. A second tap on
+                // the same day gets a new ID and cancels the previous task.
+                .task(id: viewportReady ? todayID : nil) { @MainActor in
+                    guard viewportReady, todayID != nil else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        proxy.scrollTo(defaultScrollID, anchor: .top)
+                    }
+                }
                 .onAppear {
-                    scrollToInitialTimelinePosition(with: proxy)
+                    if todayID == nil { scrollToInitialTimelinePosition(with: proxy) }
                 }
                 .onChange(of: focusedJointEventID) { _, _ in
-                    scrollToInitialTimelinePosition(with: proxy)
+                    if todayID == nil { scrollToInitialTimelinePosition(with: proxy) }
                 }
                 .onChange(of: dayStart) { _, _ in
-                    scrollToInitialTimelinePosition(with: proxy)
+                    if todayID == nil { scrollToInitialTimelinePosition(with: proxy) }
                 }
             }
         }

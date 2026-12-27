@@ -191,7 +191,9 @@ enum ShareCalUITestLaunchPolicy {
 
 @main
 struct OurDaysApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @UIApplicationDelegateAdaptor(ShareCalAppDelegate.self) private var appDelegate
+    @State private var agendaRequest: CalendarTodayRequest?
     @State private var settings: SettingsStore
     @State private var services: AppServices
 
@@ -233,10 +235,38 @@ struct OurDaysApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(todayRequest: agendaRequest)
+                .onOpenURL { url in
+                    if AgendaShared.opensToday(url) {
+                        agendaRequest = CalendarTodayRequest(action: CalendarTodayRequest.action)
+                    }
+                }
                 .environment(settings)
                 .environment(services)
                 .modelContainer(modelContainer)
+                .onChange(of: LiveAgenda.Context(settings), initial: true) { _, context in
+                    guard services.calendarAccess.authorizationState().canReadEvents else {
+                        LiveAgenda.shared?.invalidate()
+                        return
+                    }
+                    LiveAgenda.shared?.observe(context)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                    guard services.calendarAccess.authorizationState().canReadEvents else {
+                        LiveAgenda.shared?.invalidate()
+                        return
+                    }
+                    LiveAgenda.shared?.observe(.init(settings), systemZoneChanged: true)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+                    LiveAgenda.shared?.invalidate()
+                }
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    guard phase == .active || phase == .background else { return }
+                    if !services.calendarAccess.authorizationState().canReadEvents {
+                        LiveAgenda.shared?.invalidate()
+                    }
+                }
                 .task {
                     await ShareCalLaunchDiagnostics.runIfRequested(
                         services: services,
