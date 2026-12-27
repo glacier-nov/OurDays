@@ -14,9 +14,8 @@ struct WidgetAgendaTimeline {
         let state: WidgetAgendaPolicy.State
         let header: Header?
 
-        /// The whole face changes together when a different publication or
-        /// agenda replaces it. Minute ticks keep the same identity. Never use
-        /// names, calendar titles or the spoken label as SwiftUI view IDs.
+        /// Animation key only. Minute ticks share it until the next agenda
+        /// boundary or publication. It must not change SwiftUI view identity.
         struct FaceID: Hashable {
             let publication: UUID?
             let boundary: Date

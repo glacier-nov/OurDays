@@ -207,6 +207,65 @@ final class WidgetAgendaStoreTests: XCTestCase {
         XCTAssertNotNil(plan(61).publication)
     }
 
+    func testDenseAgendaRequestsMoreTimeWithoutMovingTheTerminalFrame() throws {
+        let items = (0..<70).map { index in
+            Agenda.Item(title: "Item \(index)", start: at(Double(index * 10)), end: at(Double(index * 10 + 10)))
+        }
+        let snapshot = Agenda.Snapshot(partnerName: "River", coverage: now..<at(700_000),
+                                       validUntil: at(7200), items: items)
+        XCTAssertTrue(try send(.verified(snapshot, verifiedAt: now, revision: 1)))
+        let source = plan()
+        XCTAssertEqual(source.timeline.reloadAfter, at(630))
+        let schedule = AgendaShared.schedule(source)
+        XCTAssertEqual(schedule.reload, at(320))
+        XCTAssertEqual(schedule.frames.last?.date, at(640))
+        XCTAssertEqual(schedule.frames.last?.reason, .waiting)
+        let tick = try XCTUnwrap(schedule.frames.first)
+        XCTAssertNotNil(tick.resolve(in: reader, renderedAt: at(639), viewer: viewer, fallback: .english).entry.header)
+        XCTAssertNil(tick.resolve(in: reader, renderedAt: at(640), viewer: viewer, fallback: .english).entry.header)
+    }
+
+    func testInterruptedReadRetriesOnlyInsideTheOriginalLease() throws {
+        XCTAssertNil(AgendaShared.schedule(plan()).reload)
+        XCTAssertTrue(try send(update()))
+        let original = try Data(contentsOf: payload)
+        try FileManager.default.removeItem(at: payload)
+        let interrupted = plan()
+        assertHidden(interrupted)
+        let schedule = AgendaShared.schedule(interrupted)
+        XCTAssertEqual(schedule.reload, at(90))
+        XCTAssertNil(AgendaShared.schedule(plan(120)).reload)
+        XCTAssertNil(AgendaShared.schedule(plan(180)).reload)
+        try original.write(to: payload)
+        let retry = try XCTUnwrap(schedule.reload)
+        XCTAssertNotNil(reader.read(at: retry, viewer: viewer, fallback: .english).publication)
+        let old = try XCTUnwrap(schedule.frames.first)
+        XCTAssertNil(old.resolve(in: reader, renderedAt: retry, viewer: viewer, fallback: .english).entry.header)
+        XCTAssertNil(AgendaShared.schedule(plan(180)).reload)
+        for access in [Store.Feed.Access.restricted, .unpaired] {
+            try writer.reset(to: access, display: nil)
+            XCTAssertNil(AgendaShared.schedule(plan()).reload)
+        }
+    }
+
+    func testRetryHintIsOptionalAndNeverGrantsAccess() throws {
+        let snapshot = Agenda.Snapshot(partnerName: "River", coverage: now..<at(700_000),
+                                       validUntil: at(7200), items: [])
+        XCTAssertTrue(try send(.verified(snapshot, verifiedAt: now, revision: 1)))
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: gate)) as? [String: Any])
+        fields.removeValue(forKey: "retryUntil")
+        let original = try Data(contentsOf: payload)
+        try Data().write(to: payload)
+        assertHidden(plan())
+        XCTAssertEqual(AgendaShared.schedule(plan()).reload, at(900))
+        try JSONSerialization.data(withJSONObject: fields).write(to: gate)
+        assertHidden(plan())
+        XCTAssertNil(AgendaShared.schedule(plan()).reload)
+        try original.write(to: payload)
+        XCTAssertNotNil(plan().publication)
+        assertHidden(plan(7200))
+    }
+
     func testOfflineAndChangingZonesCannotExtendExpiry() throws {
         XCTAssertTrue(try send(update()))
         let original = plan()

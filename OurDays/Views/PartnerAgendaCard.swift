@@ -32,11 +32,9 @@ struct PartnerAgendaCard: View {
             .accessibilityLabel(Text(verbatim: entry.spokenSummary(
                 at: now, language: language, includePrevious: !small
             )))
-            // Replace the label and the complete face together instead of
-            // independently transitioning the old and new event subtrees.
-            // WidgetKit still chooses when to display each widget's frame.
+            // Keep the card mounted across publications and event changes.
+            // The key suppresses animation without replacing the whole view.
             .contentTransition(.identity)
-            .id(identity)
             .transition(.identity)
             .animation(nil, value: identity)
             .transaction { transaction in

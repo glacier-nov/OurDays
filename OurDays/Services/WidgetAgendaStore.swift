@@ -33,6 +33,17 @@ struct WidgetAgendaStore {
         let access: Feed.Access
         let ticket: Feed.Ticket?
         let reason: Agenda.Unavailable?
+        // Scheduling hint only. Older gates omit it. The payload remains
+        // mandatory for every display and is checked against its own expiry.
+        let retryUntil: Date?
+
+        func retryDate(after now: Date) -> Date? {
+            guard access.blocked == nil, reason == nil, ticket != nil,
+                  let retryUntil, retryUntil > now else { return nil }
+            let remaining = retryUntil.timeIntervalSince(now)
+            let delay = min(900, max(60, remaining / 2))
+            return delay < remaining ? now.addingTimeInterval(delay) : nil
+        }
     }
 
     private struct Payload: Codable {
@@ -55,9 +66,10 @@ struct WidgetAgendaStore {
             }
         }
 
-        static func neutral(at date: Date, language: AppLanguage, reason: Agenda.Unavailable = .waiting) -> Plan {
+        static func neutral(at date: Date, language: AppLanguage, reason: Agenda.Unavailable = .waiting,
+                            reloadAfter: Date? = nil) -> Plan {
             Plan(publication: nil, language: language, timeline: .init(
-                entries: [.init(date: date, state: .unavailable(reason), header: nil)], reloadAfter: nil
+                entries: [.init(date: date, state: .unavailable(reason), header: nil)], reloadAfter: reloadAfter
             ))
         }
     }
@@ -75,11 +87,14 @@ struct WidgetAgendaStore {
         func hidden(_ reason: Agenda.Unavailable = .waiting) -> Plan {
             .neutral(at: now, language: fallback, reason: reason)
         }
+        func interruptedRead() -> Plan {
+            .neutral(at: now, language: fallback, reloadAfter: gate()?.retryDate(after: now))
+        }
         guard let first = gate() else { return hidden() }
         if let reason = first.access.blocked ?? first.reason { return hidden(reason) }
         guard let ticket = first.ticket, let data = try? Data(contentsOf: payloadURL),
               let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.publication == first.publication else { return hidden() }
+              payload.publication == first.publication else { return interruptedRead() }
         let zone = payload.display.zoneID.flatMap { TimeZone(identifier: $0) }
         guard (payload.display.zoneID == nil && payload.display.city == nil)
                 || (zone != nil && payload.display.city?.isEmpty == false) else { return hidden() }
@@ -89,7 +104,7 @@ struct WidgetAgendaStore {
             for: input, at: now, viewerZone: viewer, activePartnerZone: zone,
             partnerCity: payload.display.city, limit: limit, publication: first.publication
         )
-        guard gate() == first else { return hidden() }
+        guard gate() == first else { return interruptedRead() }
         return Plan(publication: first.publication, language: payload.display.language, timeline: timeline)
     }
 
@@ -231,7 +246,7 @@ struct WidgetAgendaStore {
 
         /// Changing presentation must neither renew the original expiry nor
         /// bring a discarded or externally damaged publication back to life.
-        func redisplay(_ display: Display, at now: Date, viewer: TimeZone) throws {
+        func redisplay(_ display: Display, at now: Date, viewer: TimeZone, partnerName: String? = nil) throws {
             defer { reload() }
             try lock.withLock {
                 guard enabled else { throw Failure.invalidated }
@@ -244,14 +259,15 @@ struct WidgetAgendaStore {
                     return
                 }
                 let zone = display.zoneID.flatMap { TimeZone(identifier: $0) } ?? viewer
-                try replace(value: (record.forDisplay(at: now, zone: zone), display))
+                try replace(value: (record.forDisplay(at: now, zone: zone, name: partnerName), display))
             }
         }
 
         private func replace(value: (Feed.Record, Display)? = nil, reason: Agenda.Unavailable? = nil) throws {
             let encoder = JSONEncoder()
             let id = UUID()
-            let gate = Gate(version: 1, publication: id, access: access, ticket: value?.0.ticket, reason: reason)
+            let gate = Gate(version: 1, publication: id, access: access, ticket: value?.0.ticket, reason: reason,
+                            retryUntil: value.map { min($0.0.validUntil, $0.0.until) })
             do {
                 // Revoke before removing or replacing bytes. A crash between
                 // writes leaves either a closed gate or nonmatching identifiers.

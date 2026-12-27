@@ -132,7 +132,7 @@ final class WidgetAgendaFeed {
 
         /// Keep the zone-independent candidate in the app only. A display
         /// change can republish it from the same verified, redacted record.
-        func forDisplay(at now: Date, zone: TimeZone) -> Self {
+        func forDisplay(at now: Date, zone: TimeZone, name: String? = nil) -> Self {
             let today = ZonedDayTimeline.days(startingWith: now, count: 1, in: zone)
             var visible = items.filter { $0.end > now }
             if let today, !visible.contains(where: { $0.start <= now }),
@@ -141,7 +141,7 @@ final class WidgetAgendaFeed {
                 visible.append(last)
             }
             return .init(version: version, ticket: ticket, verifiedAt: verifiedAt, validUntil: validUntil,
-                         from: from, until: until, partnerName: partnerName, items: visible)
+                         from: from, until: until, partnerName: name ?? partnerName, items: visible)
         }
 
         static func encode(

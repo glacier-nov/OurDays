@@ -179,13 +179,29 @@ final class LiveAgenda {
         let changes: Int
         let selected: Set<String>
         let visibility: EventVisibility
-        let language: AppLanguage
+        private(set) var language: AppLanguage
         private(set) var zones: CalendarDisplayZones?
-        let name: String
+        private let note: String
+        private let syncedName: String?
+
+        // Compare the underlying names, not a localized fallback or the
+        // language-specific punctuation between a nickname and a note.
+        var displayName: String? {
+            let ids = MemberIDPolicy.normalizedList([viewer, partner ?? ""])
+            let names = MemberIDPolicy.normalizedList([note, syncedName ?? ""])
+            guard !names.contains(where: { ids.contains($0) }) else { return nil }
+            let value = PairingSettingsPolicy.partnerStatusDisplayName(
+                partnerNoteName: note, partnerSyncedDisplayName: syncedName,
+                fallback: ShareCalStrings(language: language).partnerTitle, language: language
+            )
+            guard let name = MemberIDPolicy.normalized(value), name != viewer, name != partner else { return nil }
+            return name
+        }
 
         func sameSource(as other: Context) -> Bool {
             var adjusted = self
             adjusted.zones = other.zones
+            adjusted.language = other.language
             return adjusted == other
         }
 
@@ -201,7 +217,8 @@ final class LiveAgenda {
             visibility = settings.defaultVisibility
             language = settings.appLanguage
             zones = settings.calendarDisplayZones(viewer: .current)
-            name = settings.partnerStatusDisplayName
+            note = settings.partnerNoteName
+            syncedName = settings.partnerSyncedDisplayName
         }
     }
 
@@ -252,7 +269,8 @@ final class LiveAgenda {
             // Preserve the in-flight check as well: it may return a withdrawal.
             self.observed = context
             if published != nil {
-                do { try writer.redisplay(context.display, at: now, viewer: viewer) }
+                guard let name = context.displayName else { invalidate(); return }
+                do { try writer.redisplay(context.display, at: now, viewer: viewer, partnerName: name) }
                 catch { invalidate() }
             }
             return
@@ -268,16 +286,25 @@ final class LiveAgenda {
         conceal(.waiting)
     }
 
-    func receivedCoverage(_ marker: AgendaCoverage?, id: UUID, at now: Date = .now) {
-        guard pending == id else { return }
-        // An early read may close an existing grant, never establish a new
-        // source. Only the final share-root check can establish that binding.
+    @discardableResult
+    func receivedCoverage(_ marker: AgendaCoverage?, id: UUID, at now: Date = .now,
+                          stillCurrent: () -> Bool = { true }) -> Bool {
+        guard pending == id else { return false }
+        // Even the first read can report a downgrade before a sync fails.
+        // Remember it as a veto only. Publishing still requires the verified
+        // share root and both matching reads.
         if let marker, let context = observed, let partner = context.partner {
             let source = Source(owner: partner, recipient: context.viewer, share: marker.share)
-            if latest[source] != nil { _ = remember(marker, from: source, at: now) }
+            if latest[source] != nil || marker.withdrawn || marker.busyOnly || marker.digest == nil {
+                _ = remember(marker, from: source, at: now)
+            }
         }
-        guard published != nil, marker != published else { return }
-        conceal(marker?.withdrawn == true ? .restricted : .waiting)
+        if published != nil, marker != published {
+            conceal(marker?.withdrawn == true ? .restricted : .waiting)
+        }
+        // Cancellation or a write during either read prevents continuing
+        // the sync, but cannot erase negative evidence for this request.
+        return stillCurrent()
     }
 
     private func remember(_ marker: AgendaCoverage, from source: Source, at now: Date) -> Bool {
@@ -356,14 +383,16 @@ final class LiveAgenda {
 
     func publish(_ snapshot: WidgetAgendaPolicy.Snapshot, marker: AgendaCoverage, share: String, context: Context,
                  id: UUID, now: Date, viewer: TimeZone = .current, invitations: [EventInvitation] = []) throws {
-        guard let observed, observed.sameSource(as: context), pending == id,
+        guard let observed, observed.sameSource(as: context), pending == id, let name = observed.displayName,
               snapshot.validUntil == marker.expires, snapshot.coverage == marker.range,
               confirmCoverage(marker, share: share, id: id, at: now)
         else { throw Failure.incomplete }
         let jointDigest = try Self.invitationDigest(invitations)
+        let localized = WidgetAgendaPolicy.Snapshot(partnerName: name, coverage: snapshot.coverage,
+                                                     validUntil: snapshot.validUntil, items: snapshot.items)
         try writer.reset(to: marker.busyOnly ? .busyOnly : .titles, display: observed.display)
         guard let ticket = writer.begin(),
-              try writer.finish(ticket, with: .verified(snapshot, verifiedAt: now, revision: 1), at: now, viewer: viewer)
+              try writer.finish(ticket, with: .verified(localized, verifiedAt: now, revision: 1), at: now, viewer: viewer)
         else { throw Failure.incomplete }
         published = marker
         publishedInvitations = jointDigest
@@ -380,8 +409,9 @@ final class LiveAgenda {
                 && cloud.widgetWrites.idleGeneration == fence
                 && !Task.isCancelled
         }
-        guard current(), try await cloud.fetchCurrentUserRecordID() == c.viewer else { throw Failure.incomplete }
+        guard current(), try await cloud.fetchCurrentUserRecordID() == c.viewer, current() else { throw Failure.incomplete }
         let ownShare = try await cloud.agendaShare(cloud.zoneID, in: cloud.privateDatabase)
+        guard current() else { throw Failure.incomplete }
         let busy = c.visibility == .busyOnly
         let readable = access.authorizationState().canReadEvents && !c.selected.isEmpty &&
             c.selected.isSubset(of: Set(access.calendars().map(\.id)))
@@ -400,8 +430,7 @@ final class LiveAgenda {
             outgoingParticipants: c.outgoing, incomingOwners: [zone.ownerName], hasConflict: c.blocked,
             calendars: c.selected, occurrenceWindows: [marker.range])
         let before = try? await cloud.readCoverage(zone)
-        guard current() else { throw Failure.incomplete }
-        receivedCoverage(before, id: id)
+        guard receivedCoverage(before, id: id, stillCurrent: current) else { throw Failure.incomplete }
         let batch = try await cloud.fetchWidgetZones(scope: scope, sharedZoneIDs: [zone])
         guard current() else { throw Failure.incomplete }
         let own = try batch.checkedMirrors(batch.personal, owner: c.viewer)
@@ -417,11 +446,10 @@ final class LiveAgenda {
         // Publish our assertion even on the first exchange when the other
         // participant has not yet uploaded theirs.
         try await cloud.saveCoverage(marker, stillCurrent: current)
-        let after = try await cloud.readCoverage(zone)
         guard current() else { throw Failure.incomplete }
-        receivedCoverage(after, id: id)
-        guard let before, after == before,
-              try await cloud.fetchCurrentUserRecordID() == c.viewer else { throw Failure.incomplete }
+        let after = try await cloud.readCoverage(zone)
+        guard receivedCoverage(after, id: id, stillCurrent: current), let before, after == before,
+              try await cloud.fetchCurrentUserRecordID() == c.viewer, current() else { throw Failure.incomplete }
         let share = try await cloud.agendaShare(zone, in: cloud.sharedDatabase)
         let now = Date()
         guard current(), now < marker.expires, access.authorizationState().canReadEvents else { throw Failure.incomplete }
@@ -430,9 +458,11 @@ final class LiveAgenda {
               try WidgetInvitationReconciliation.agrees(
                 cloud: invitations, local: modelContext.fetch(FetchDescriptor<EventInvitation>())
               ) else { throw Failure.incomplete }
-        let snapshot = try before.snapshot(owner: partner, recipient: c.viewer, share: share, at: now, name: c.name,
+        let latestContext = Context(settings)
+        guard let name = latestContext.displayName else { throw Failure.incomplete }
+        let snapshot = try before.snapshot(owner: partner, recipient: c.viewer, share: share, at: now, name: name,
             personal: own, shared: shared, invitations: invitations)
-        observe(Context(settings), at: now)
+        observe(latestContext, at: now)
         try publish(snapshot, marker: before, share: share, context: c, id: id, now: now, invitations: invitations)
     }
 }

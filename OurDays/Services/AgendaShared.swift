@@ -27,7 +27,9 @@ enum AgendaShared {
     // terminate with a hidden entry even if WidgetKit misses the reload.
     static func schedule(_ plan: WidgetAgendaStore.Plan) -> (frames: [WidgetAgendaStore.Frame], reload: Date?) {
         let boundaries = plan.frames
-        guard let start = boundaries.first?.date, plan.publication != nil else { return (boundaries, nil) }
+        guard let start = boundaries.first?.date, plan.publication != nil else {
+            return (boundaries, plan.timeline.reloadAfter)
+        }
         let horizon = start.addingTimeInterval(3600)
         // A timeline can end earlier when it exhausts its entry budget or the
         // source expires. Keep that terminal state even exactly at the horizon.
@@ -51,7 +53,16 @@ enum AgendaShared {
             }
         }
         frames.append(terminal ?? .placeholder(at: cutoff))
-        if cutoff < horizon { return (frames, plan.timeline.reloadAfter) }
+        if cutoff < horizon {
+            // A dense agenda can exhaust the entry budget seconds after its
+            // last event starts. Give the request time without moving the
+            // hidden frame or adding a reload to a naturally expired lease.
+            let span = cutoff.timeIntervalSince(start)
+            guard let reload = plan.timeline.reloadAfter, span > 600 else {
+                return (frames, plan.timeline.reloadAfter)
+            }
+            return (frames, min(reload, cutoff.addingTimeInterval(-min(600, span / 2))))
+        }
         return (frames, min(plan.timeline.reloadAfter ?? horizon, horizon.addingTimeInterval(-600)))
     }
 }

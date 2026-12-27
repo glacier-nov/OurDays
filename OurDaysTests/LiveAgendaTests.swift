@@ -317,6 +317,78 @@ final class LiveAgendaTests: XCTestCase {
     }
 
     @MainActor
+    func testLanguageChangeRelocalizesOfflineAndPendingDataWithoutRenewal() throws {
+        try withHost { host, store, settings in
+            settings.appLanguage = .english
+            settings.partnerNoteName = "Lake"
+            settings.partnerSyncedDisplayName = nil
+            let context = LiveAgenda.Context(settings)
+            let proof = try grant([event()])
+            let value = try snapshot(proof, [event()])
+            let first = try XCTUnwrap(host.begin(context))
+            try host.publish(value, marker: proof, share: "share", context: context, id: first, now: now)
+            let old = store.read(at: now, viewer: .current, fallback: .english)
+            XCTAssertEqual(old.timeline.entries.first?.header?.name, "Partner (Lake)")
+            let pending = try XCTUnwrap(host.begin(context))
+            let later = now.addingTimeInterval(60)
+            settings.appLanguage = .chinese
+            host.observe(.init(settings), at: later)
+            let changed = store.read(at: later, viewer: .current, fallback: .english)
+            XCTAssertNotEqual(changed.publication, old.publication)
+            XCTAssertNil(old.frames.first?.resolve(in: store, renderedAt: later, viewer: .current,
+                                                   fallback: .english).entry.header)
+            XCTAssertEqual(changed.language, .chinese)
+            XCTAssertEqual(changed.timeline.entries.first?.header?.name, "对方（Lake）")
+            XCTAssertEqual(changed.timeline.entries.last?.date, proof.expires)
+            try host.publish(value, marker: proof, share: "share", context: context, id: pending, now: later)
+            let refreshed = store.read(at: later, viewer: .current, fallback: .english)
+            XCTAssertEqual(refreshed.language, .chinese)
+            let entry = try XCTUnwrap(refreshed.timeline.entries.first)
+            XCTAssertTrue(entry.spokenSummary(at: later, language: refreshed.language,
+                                               includePrevious: true).contains("对方（Lake）"))
+            XCTAssertEqual(refreshed.timeline.entries.last?.date, proof.expires)
+            settings.appLanguage = .english
+            host.observe(.init(settings), at: later)
+            let restored = store.read(at: later, viewer: .current, fallback: .chinese)
+            XCTAssertEqual(restored.timeline.entries.first?.header?.name, "Partner (Lake)")
+            settings.partnerNoteName = "New"
+            host.observe(.init(settings), at: later)
+            XCTAssertNil(store.read(at: later, viewer: .current, fallback: .english).publication)
+        }
+    }
+
+    @MainActor
+    func testMemberIDsCannotHideInsideLocalizedNames() throws {
+        try withHost { host, store, settings in
+            let proof = try grant([event()])
+            let value = try snapshot(proof, [event()])
+            for language in [AppLanguage.english, .chinese] {
+                settings.appLanguage = language
+                for member in ["  _me\n", "\t_other "] {
+                    for inNote in [false, true] {
+                        settings.partnerSyncedDisplayName = inNote ? "River" : member
+                        settings.partnerNoteName = inNote ? member : "Lake"
+                        let context = LiveAgenda.Context(settings)
+                        XCTAssertNil(context.displayName)
+                        let id = try XCTUnwrap(host.begin(context))
+                        XCTAssertThrowsError(try host.publish(value, marker: proof, share: "share",
+                                                              context: context, id: id, now: now))
+                        let hidden = store.read(at: now, viewer: .current, fallback: language)
+                        XCTAssertNil(hidden.publication)
+                        XCTAssertFalse(FileManager.default.fileExists(atPath:
+                            store.directory.appendingPathComponent("agenda.json").path))
+                        let entry = try XCTUnwrap(hidden.timeline.entries.first)
+                        for medium in [true, false] {
+                            let label = entry.spokenSummary(at: now, language: language, includePrevious: medium)
+                            XCTAssertFalse(label.contains("_me") || label.contains("_other"))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testIncomingDowngradeClosesOldFramesBeforeNextAwait() throws {
         let london = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
         let instant = try date("13T10:10")
@@ -444,6 +516,71 @@ final class LiveAgendaTests: XCTestCase {
     }
 
     @MainActor
+    func testDowngradePrecedesWriteFenceCheckButSupersededRequestsAreIgnored() throws {
+        try withHost { host, store, settings in
+            let full = try grant([event()])
+            let value = try snapshot(full, [event()])
+            let context = LiveAgenda.Context(settings)
+            let first = try XCTUnwrap(host.begin(context))
+            try host.publish(value, marker: full, share: "share", context: context, id: first, now: now)
+            let stale = try XCTUnwrap(host.begin(context))
+            let active = try XCTUnwrap(host.begin(context))
+            let later = now.addingTimeInterval(60)
+            let stopped = AgendaCoverage(owner: "_other", recipient: "_me", share: "share", issued: later,
+                                         busyOnly: false, digest: nil, withdrawn: true)
+            XCTAssertFalse(host.receivedCoverage(stopped, id: stale, at: later, stillCurrent: { true }))
+            XCTAssertNotNil(store.read(at: later, viewer: .current, fallback: .english).publication)
+            XCTAssertTrue(host.confirmCoverage(full, share: "share", id: active, at: later))
+
+            let writes = WidgetWriteFence()
+            let start = try XCTUnwrap(writes.idleGeneration)
+            writes.begin()
+            writes.end()
+            var checked = false
+            let proceed = host.receivedCoverage(stopped, id: active, at: later) {
+                checked = true
+                XCTAssertNil(store.read(at: later, viewer: .current, fallback: .english).publication)
+                return writes.idleGeneration == start
+            }
+            XCTAssertTrue(checked)
+            XCTAssertFalse(proceed)
+            host.abort(active)
+            let retry = try XCTUnwrap(host.begin(context))
+            XCTAssertFalse(host.confirmCoverage(full, share: "share", id: retry, at: later))
+        }
+    }
+
+    @MainActor
+    func testInterruptedFirstDowngradeStillVetoesAnOlderGrant() throws {
+        let full = try grant([event()])
+        let change = now.addingTimeInterval(60)
+        let later = change.addingTimeInterval(60)
+        let hidden = event()
+        hidden.visibility = .busyOnly
+        let busy = try marker([hidden], at: change, busy: true)
+        let stopped = AgendaCoverage(owner: "_other", recipient: "_me", share: "share", issued: change,
+                                     busyOnly: false, digest: nil, withdrawn: true)
+        for downgrade in [busy, stopped] {
+            try withHost { host, store, settings in
+                let context = LiveAgenda.Context(settings)
+                let interrupted = try XCTUnwrap(host.begin(context))
+                XCTAssertFalse(host.receivedCoverage(downgrade, id: interrupted, at: change,
+                                                      stillCurrent: { false }))
+                host.abort(interrupted)
+                let retry = try XCTUnwrap(host.begin(context))
+                XCTAssertThrowsError(try host.publish(snapshot(full, [event()], at: later), marker: full,
+                                                      share: "share", context: context, id: retry, now: later))
+                XCTAssertNil(store.read(at: later, viewer: .current, fallback: .english).publication)
+                let restored = try marker([event()], at: later)
+                let current = try XCTUnwrap(host.begin(context))
+                try host.publish(snapshot(restored, [event()], at: later), marker: restored, share: "share",
+                                 context: context, id: current, now: later)
+                XCTAssertNotNil(store.read(at: later, viewer: .current, fallback: .english).publication)
+            }
+        }
+    }
+
+    @MainActor
     func testConflictingGrantsRequireLaterEvidenceWithinOneShare() throws {
         try withHost { host, store, settings in
             let context = LiveAgenda.Context(settings)
@@ -499,6 +636,7 @@ final class LiveAgendaTests: XCTestCase {
     @MainActor
     func testHostToExtensionWithdrawalAndStaleSync() throws {
         try withHost { host, store, settings in
+            settings.partnerSyncedDisplayName = "Lake"
             let context = LiveAgenda.Context(settings)
             let old = try XCTUnwrap(host.begin(context))
             let id = try XCTUnwrap(host.begin(context))
