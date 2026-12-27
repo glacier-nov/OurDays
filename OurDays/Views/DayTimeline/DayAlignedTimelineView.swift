@@ -24,10 +24,13 @@ struct DayAlignedTimelineView: View {
     private let laneSpacing: CGFloat = 6
     private let horizontalPadding: CGFloat = 12
 
+    // All-day events live in their own row above; the timeline draws only these.
+    private var myTimedEvents: [EventMirror] { myEvents.filter { !$0.isAllDay } }
+    private var partnerTimedEvents: [EventMirror] { partnerEvents.filter { !$0.isAllDay } }
+    private var jointTimedEvents: [JointScheduleEvent] { jointEvents.filter { !$0.isAllDay } }
+
     private var timedEventStartDates: [Date] {
-        myEvents.filter { !$0.isAllDay }.map(\.startDate)
-            + partnerEvents.filter { !$0.isAllDay }.map(\.startDate)
-            + jointEvents.filter { !$0.isAllDay }.map(\.startDate)
+        myTimedEvents.map(\.startDate) + partnerTimedEvents.map(\.startDate) + jointTimedEvents.map(\.startDate)
     }
 
     /// First hour drawn; the hours before it fold into the "both free" band.
@@ -40,21 +43,8 @@ struct DayAlignedTimelineView: View {
         )
     }
 
-    // All-day blocks are drawn as a one-hour band at the top of the day, so
-    // for overlap purposes they occupy that same band.
-    private func timedSpan(id: String, startDate: Date, endDate: Date, isAllDay: Bool) -> DayTimelineTimedSpan {
-        if isAllDay {
-            return DayTimelineTimedSpan(id: id, startDate: dayStart, endDate: dayStart.addingTimeInterval(60 * 60))
-        }
-        return DayTimelineTimedSpan(id: id, startDate: startDate, endDate: endDate)
-    }
-
     private func timedSpans(_ events: [EventMirror]) -> [DayTimelineTimedSpan] {
-        events.map { timedSpan(id: $0.id, startDate: $0.startDate, endDate: $0.endDate, isAllDay: $0.isAllDay) }
-    }
-
-    private var jointTimedSpans: [DayTimelineTimedSpan] {
-        jointEvents.map { timedSpan(id: $0.id, startDate: $0.startDate, endDate: $0.endDate, isAllDay: $0.isAllDay) }
+        events.map { DayTimelineTimedSpan(id: $0.id, startDate: $0.startDate, endDate: $0.endDate) }
     }
 
     private var usesOriginalScale: Bool {
@@ -90,6 +80,24 @@ struct DayAlignedTimelineView: View {
             )
             .padding(.horizontal, horizontalPadding)
 
+            if (myEvents.contains { $0.isAllDay } || partnerEvents.contains { $0.isAllDay } || jointEvents.contains { $0.isAllDay }) {
+                DayTimelineAllDayRow(
+                    myEvents: myEvents.filter(\.isAllDay),
+                    partnerEvents: partnerEvents.filter(\.isAllDay),
+                    jointEvents: jointEvents.filter(\.isAllDay),
+                    focusedJointEventID: focusedJointEventID,
+                    railWidth: railWidth,
+                    railSpacing: railSpacing,
+                    laneSpacing: laneSpacing,
+                    laneWidth: laneWidth,
+                    onSelect: onSelect,
+                    onSelectJoint: onSelectJoint,
+                    commentedAnchorKeys: commentedAnchorKeys,
+                    persistedMirrorIDByKey: persistedMirrorIDByKey
+                )
+                .padding(.horizontal, horizontalPadding)
+            }
+
             ScrollViewReader { proxy in
                 ScrollView(.vertical) {
                     VStack(spacing: 8) {
@@ -98,9 +106,13 @@ struct DayAlignedTimelineView: View {
                         }
 
                         ZStack(alignment: .topLeading) {
-                            let jointPlacements = DayTimelineJointLayoutPolicy.placements(for: jointEvents)
-                            let mySpans = timedSpans(myEvents)
-                            let partnerSpans = timedSpans(partnerEvents)
+                            let jointTimedEvents = jointTimedEvents
+                            let jointTimedSpans = jointTimedEvents.map {
+                                DayTimelineTimedSpan(id: $0.id, startDate: $0.startDate, endDate: $0.endDate)
+                            }
+                            let jointPlacements = DayTimelineJointLayoutPolicy.placements(for: jointTimedEvents)
+                            let mySpans = timedSpans(myTimedEvents)
+                            let partnerSpans = timedSpans(partnerTimedEvents)
                             let jointSpans = DayTimelineOverlapPolicy.jointSpans(
                                 jointEvents: jointTimedSpans,
                                 myEvents: mySpans,
@@ -137,7 +149,7 @@ struct DayAlignedTimelineView: View {
 
                                 HStack(alignment: .top, spacing: laneSpacing) {
                                     DayTimelineLane(
-                                        events: myEvents,
+                                        events: myTimedEvents,
                                         identity: .me,
                                         dayStart: dayStart,
                                         hourHeight: hourHeight,
@@ -151,7 +163,7 @@ struct DayAlignedTimelineView: View {
                                     )
 
                                     DayTimelineLane(
-                                        events: partnerEvents,
+                                        events: partnerTimedEvents,
                                         identity: .partner,
                                         dayStart: dayStart,
                                         hourHeight: hourHeight,
@@ -168,11 +180,11 @@ struct DayAlignedTimelineView: View {
 
                             defaultScrollMarker(scale: scale, dayHeight: dayHeight)
 
-                            ForEach(jointEvents) { event in
+                            ForEach(jointTimedEvents) { event in
                                 jointScrollMarker(for: event, scale: scale, dayHeight: dayHeight)
                             }
 
-                            ForEach(jointEvents) { event in
+                            ForEach(jointTimedEvents) { event in
                                 let frame = frame(for: event, scale: scale)
                                 let eventHeight = DayTimelineLayoutPolicy.blockHeight(frameHeight: frame.height, availableHeight: dayHeight)
                                 let eventY = min(frame.y, max(0, dayHeight - eventHeight))
@@ -287,10 +299,6 @@ struct DayAlignedTimelineView: View {
     }
 
     private func frame(for event: JointScheduleEvent, scale: DayTimelineScale?) -> DayTimelineEventFrame {
-        if event.isAllDay {
-            return DayTimelineEventFrame(y: 0, height: hourHeight)
-        }
-
         if let frame = scale?.frame(start: event.startDate, end: event.endDate) { return frame }
         let frame = DayTimelineLayoutPolicy.eventFrame(
             startDate: event.startDate,
@@ -312,7 +320,8 @@ struct DayAlignedTimelineView: View {
     private func scrollToInitialTimelinePosition(with proxy: ScrollViewProxy) {
         DispatchQueue.main.async {
             withAnimation(.easeInOut(duration: 0.25)) {
-                if let focusedJointEventID {
+                // An all-day joint event has no marker here: it is in the row above.
+                if let focusedJointEventID, jointTimedEvents.contains(where: { $0.id == focusedJointEventID }) {
                     proxy.scrollTo(jointScrollID(for: focusedJointEventID), anchor: .center)
                 } else {
                     proxy.scrollTo(defaultScrollID, anchor: .top)

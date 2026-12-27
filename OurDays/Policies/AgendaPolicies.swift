@@ -81,13 +81,17 @@ enum JointSchedulePolicy {
     }
 }
 
-/// Only timed blocks on the day timeline continue onto the next page.
-/// Week rows and all-day items keep their existing start-date selection.
+/// Which page an event belongs to. An all-day event is on every day it covers, in both
+/// modes. A timed event continues past midnight on the day timeline, while the week list
+/// has it once, on the day it starts.
 enum CalendarPagePolicy {
     static func includesSharedEvent(
         start: Date, end: Date, isAllDay: Bool, in interval: DateInterval, mode: CalendarMode
     ) -> Bool {
-        guard mode == .day, !isAllDay else { return interval.contains(start) }
+        guard mode == .day || isAllDay else {
+            // Not `DateInterval.contains`: that includes the end, the next page's midnight.
+            return start >= interval.start && start < interval.end
+        }
         return WeekStripPolicy.overlaps(DateInterval(start: start, end: max(start, end)), interval)
     }
 }
@@ -138,7 +142,12 @@ enum WeekAgendaPolicy {
             let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(24 * 60 * 60)
             let interval = DateInterval(start: dayStart, end: dayEnd)
             let mirrorItems = mirrors
-                .filter { $0.deletedAt == nil && interval.contains($0.startDate) }
+                .filter { mirror in
+                    mirror.deletedAt == nil && CalendarPagePolicy.includesSharedEvent(
+                        start: mirror.startDate, end: mirror.endDate, isAllDay: mirror.isAllDay,
+                        in: interval, mode: .week
+                    )
+                }
                 .map { mirror in
                     WeekAgendaItem(
                         id: mirror.id,
@@ -155,7 +164,12 @@ enum WeekAgendaPolicy {
                     )
                 }
             let jointItems = jointEvents
-                .filter { interval.contains($0.startDate) }
+                .filter { event in
+                    CalendarPagePolicy.includesSharedEvent(
+                        start: event.startDate, end: event.endDate, isAllDay: event.isAllDay,
+                        in: interval, mode: .week
+                    )
+                }
                 .map { event in
                     WeekAgendaItem(
                         id: event.id,

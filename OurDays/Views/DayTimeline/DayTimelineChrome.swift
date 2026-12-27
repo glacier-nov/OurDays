@@ -115,6 +115,116 @@ struct DayTimelineColumnHeader: View {
     }
 }
 
+/// All-day events, stacked above the timeline so they stay in view while it scrolls.
+struct DayTimelineAllDayRow: View {
+    @Environment(SettingsStore.self) private var settings
+    let myEvents: [EventMirror]
+    let partnerEvents: [EventMirror]
+    let jointEvents: [JointScheduleEvent]
+    let focusedJointEventID: String?
+    let railWidth: CGFloat
+    let railSpacing: CGFloat
+    let laneSpacing: CGFloat
+    let laneWidth: CGFloat
+    let onSelect: (EventMirror) -> Void
+    let onSelectJoint: (JointScheduleEvent) -> Void
+    let commentedAnchorKeys: Set<String>
+    let persistedMirrorIDByKey: [String: String]
+
+    @ScaledMetric(relativeTo: .caption) private var chipHeight: CGFloat = 24
+    private let chipSpacing: CGFloat = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            chips
+            Rectangle()
+                .fill(OurDaysTheme.hairline)
+                .frame(height: 1)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("timeline-all-day-row")
+    }
+
+    private var chips: some View {
+        let rowCount = DayTimelineAllDayPolicy.rowCount(
+            joint: jointEvents.count, mine: myEvents.count, partner: partnerEvents.count
+        )
+
+        return HStack(alignment: .top, spacing: railSpacing) {
+            Text(settings.strings.allDay)
+                .font(.caption2)
+                .foregroundStyle(OurDaysTheme.secondaryInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: railWidth, height: chipHeight, alignment: .trailing)
+                .accessibilityHidden(true)
+
+            ScrollView(.vertical) {
+                VStack(spacing: chipSpacing) {
+                    ForEach(DayTimelineAllDayPolicy.ordered(jointEvents, start: \.startDate, end: \.endDate)) { event in
+                        jointChip(event)
+                    }
+                    if !myEvents.isEmpty || !partnerEvents.isEmpty {
+                        HStack(alignment: .top, spacing: laneSpacing) {
+                            lane(myEvents, identity: .me)
+                            lane(partnerEvents, identity: .partner)
+                        }
+                    }
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollClipDisabled(rowCount <= DayTimelineAllDayPolicy.maxVisibleRows)
+            .frame(
+                width: laneWidth * 2 + laneSpacing,
+                height: DayTimelineAllDayPolicy.visibleHeight(rowCount: rowCount, rowHeight: chipHeight, spacing: chipSpacing)
+            )
+        }
+    }
+
+    private func jointChip(_ event: JointScheduleEvent) -> some View {
+        Button {
+            onSelectJoint(event)
+        } label: {
+            DayTimelineJointEventBlock(
+                event: event,
+                isFocused: event.id == focusedJointEventID,
+                style: .allDay,
+                hasComments: EventCommentIndicatorPolicy.hasComments(jointEvent: event, commentedKeys: commentedAnchorKeys)
+            )
+        }
+        .buttonStyle(.plain)
+        .frame(height: chipHeight)
+        .padding(.horizontal, 4)
+        .accessibilityLabel("\(event.title), \(EventTimeRangeTextPolicy.text(for: event, strings: settings.strings)), \(event.calendarTitle), \(settings.strings.jointScheduleLabel)")
+    }
+
+    private func lane(_ events: [EventMirror], identity: OurDaysIdentity) -> some View {
+        VStack(spacing: chipSpacing) {
+            ForEach(DayTimelineAllDayPolicy.ordered(events, start: \.startDate, end: \.endDate)) { event in
+                Button {
+                    onSelect(event)
+                } label: {
+                    DayTimelineEventBlock(
+                        event: event,
+                        identity: identity,
+                        style: .allDay,
+                        hasComments: EventCommentIndicatorPolicy.hasComments(
+                            mirror: event,
+                            commentedKeys: commentedAnchorKeys,
+                            persistedIDByMirrorKey: persistedMirrorIDByKey
+                        )
+                    )
+                }
+                .buttonStyle(.plain)
+                .frame(height: chipHeight)
+                .accessibilityLabel("\(event.title), \(EventTimeRangeTextPolicy.text(for: event, strings: settings.strings))")
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(width: laneWidth)
+    }
+}
+
 struct DayTimelineHourRail: View {
     let hourHeight: CGFloat
     let startHour: Int

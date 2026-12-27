@@ -38,7 +38,7 @@ struct DayTimelineLane: View {
             ForEach(events) { event in
                 let isNarrowed = narrowedEventIDs.contains(event.id)
                 let cardWidth = blockWidth(isNarrowed: isNarrowed)
-                let time = event.isAllDay ? nil : scale?.range(
+                let time = scale?.range(
                     start: event.startDate, end: event.endDate,
                     partner: identity == .partner, strings: settings.strings
                 )
@@ -77,10 +77,6 @@ struct DayTimelineLane: View {
     }
 
     private func frame(for event: EventMirror) -> DayTimelineEventFrame {
-        if event.isAllDay {
-            return DayTimelineEventFrame(y: 0, height: hourHeight)
-        }
-
         if let frame = scale?.frame(start: event.startDate, end: event.endDate) { return frame }
         let frame = DayTimelineLayoutPolicy.eventFrame(
             startDate: event.startDate,
@@ -112,6 +108,16 @@ struct CommentIndicatorDot: View {
     }
 }
 
+private extension DayTimelineBlockStyle {
+    func cornerRadius(regular: CGFloat) -> CGFloat {
+        switch self {
+        case .regular: regular
+        case .compact, .singleLine: 8
+        case .allDay: .infinity // a pill: the shape caps the radius at half its height
+        }
+    }
+}
+
 struct DayTimelineEventBlock: View {
     @Environment(SettingsStore.self) private var settings
     let event: EventMirror
@@ -124,11 +130,11 @@ struct DayTimelineEventBlock: View {
     var body: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(identity.tint, in: RoundedRectangle(cornerRadius: style == .regular ? 12 : 8, style: .continuous))
+            .background(identity.tint, in: RoundedRectangle(cornerRadius: style.cornerRadius(regular: 12), style: .continuous))
             .clipped()
             .overlay(alignment: .topTrailing) {
                 CommentIndicatorDot(isVisible: hasComments, ringColor: identity.tint)
-                    .padding(style == .regular ? 6 : 4)
+                    .padding(style == .regular ? 6 : style == .allDay ? 8 : 4)
             }
     }
 
@@ -141,7 +147,22 @@ struct DayTimelineEventBlock: View {
             compactContent
         case .singleLine:
             singleLineContent
+        case .allDay:
+            allDayContent
         }
+    }
+
+    private var allDayContent: some View {
+        HStack(spacing: 5) {
+            calendarDot
+            Text(event.title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(OurDaysTheme.ink)
+                .lineLimit(1)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, hasComments ? 20 : 8)
+        .frame(maxHeight: .infinity)
     }
 
     /// Title, then the time range on the same line; the title gives way first.
@@ -219,10 +240,7 @@ struct DayTimelineEventBlock: View {
     }
 
     var timeText: String {
-        if event.isAllDay {
-            return settings.strings.allDay
-        }
-        return "\(event.startDate.formatted(date: .omitted, time: .shortened)) - \(event.endDate.formatted(date: .omitted, time: .shortened))"
+        "\(event.startDate.formatted(date: .omitted, time: .shortened)) - \(event.endDate.formatted(date: .omitted, time: .shortened))"
     }
 }
 
@@ -233,7 +251,7 @@ struct DayTimelineJointEventBlock: View {
     var style: DayTimelineBlockStyle = .regular
     var hasComments: Bool = false
 
-    private var cornerRadius: CGFloat { style == .regular ? 14 : 8 }
+    private var cornerRadius: CGFloat { style.cornerRadius(regular: 14) }
 
     var body: some View {
         content
@@ -247,7 +265,7 @@ struct DayTimelineJointEventBlock: View {
             .shadow(color: OurDaysTheme.joint.opacity(isFocused ? 0.35 : 0.12), radius: isFocused ? 8 : 3, x: 0, y: 2)
             .overlay(alignment: .topTrailing) {
                 CommentIndicatorDot(isVisible: hasComments, color: OurDaysTheme.onJoint, ringColor: OurDaysTheme.joint)
-                    .padding(style == .regular ? 7 : 4)
+                    .padding(style == .regular ? 7 : style == .allDay ? 8 : 4)
             }
     }
 
@@ -260,7 +278,22 @@ struct DayTimelineJointEventBlock: View {
             compactContent
         case .singleLine:
             singleLineContent
+        case .allDay:
+            allDayContent
         }
+    }
+
+    private var allDayContent: some View {
+        HStack(spacing: 6) {
+            identityDots
+            Text(event.title)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(OurDaysTheme.onJoint)
+                .lineLimit(1)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, hasComments ? 20 : 10)
+        .frame(maxHeight: .infinity)
     }
 
     /// Dots, title and time range on one line; the title gives way first.
@@ -344,9 +377,6 @@ struct DayTimelineJointEventBlock: View {
     }
 
     var timeText: String {
-        if event.isAllDay {
-            return settings.strings.allDay
-        }
-        return "\(event.startDate.formatted(date: .omitted, time: .shortened)) - \(event.endDate.formatted(date: .omitted, time: .shortened))"
+        "\(event.startDate.formatted(date: .omitted, time: .shortened)) - \(event.endDate.formatted(date: .omitted, time: .shortened))"
     }
 }

@@ -173,8 +173,7 @@ enum DayTimelineScrollTargetPolicy {
         hourHeight: CGFloat,
         calendar: Calendar = .current
     ) -> CGFloat {
-        guard !event.isAllDay else { return 0 }
-        return DayTimelineLayoutPolicy.eventFrame(
+        DayTimelineLayoutPolicy.eventFrame(
             startDate: event.startDate,
             endDate: event.endDate,
             dayStart: dayStart,
@@ -194,6 +193,42 @@ enum DayTimelineBlockStyle: Equatable {
     case compact
     /// Title and time range side by side, for events too short for two lines.
     case singleLine
+    /// Title only: a chip in the all-day row, whose label already says "all day".
+    case allDay
+}
+
+/// The row of all-day chips between the lane headers and the timeline. Joint events
+/// span both lanes, so they stack first and each lane stacks its own below them.
+enum DayTimelineAllDayPolicy {
+    static let maxVisibleRows = 3
+
+    /// Earliest start first, then the longest, so an event covering several days
+    /// comes before the ones that start later on every page it appears on.
+    static func ordered<Event: Identifiable>(
+        _ events: [Event],
+        start: KeyPath<Event, Date>,
+        end: KeyPath<Event, Date>
+    ) -> [Event] where Event.ID == String {
+        events.sorted { lhs, rhs in
+            if lhs[keyPath: start] != rhs[keyPath: start] { return lhs[keyPath: start] < rhs[keyPath: start] }
+            if lhs[keyPath: end] != rhs[keyPath: end] { return lhs[keyPath: end] > rhs[keyPath: end] }
+            return lhs.id < rhs.id
+        }
+    }
+
+    static func rowCount(joint: Int, mine: Int, partner: Int) -> Int {
+        joint + max(mine, partner)
+    }
+
+    /// Past the limit the row stops growing and scrolls; the half chip at the
+    /// bottom edge shows there is more.
+    static func visibleHeight(rowCount: Int, rowHeight: CGFloat, spacing: CGFloat) -> CGFloat {
+        guard rowCount > 0 else { return 0 }
+        guard rowCount > maxVisibleRows else {
+            return CGFloat(rowCount) * rowHeight + CGFloat(rowCount - 1) * spacing
+        }
+        return CGFloat(maxVisibleRows) * (rowHeight + spacing) + rowHeight / 2
+    }
 }
 
 enum DayTimelineLayoutPolicy {

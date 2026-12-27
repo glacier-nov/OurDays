@@ -81,7 +81,7 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=macOS,variant=Mac Catalyst' test
 ```
 
-CloudKit Schema 部署、双模拟器配对冒烟脚本与 CI 说明见 [开发与测试运维指南](docs/development.md)。
+想装到自己的 iPhone 上，见 [用自己的 Apple 账号跑到真机](docs/run-on-device.md)。CloudKit Schema 部署、双模拟器配对冒烟脚本与 CI 说明见 [开发与测试运维指南](docs/development.md)。
 
 ## 文档索引
 
