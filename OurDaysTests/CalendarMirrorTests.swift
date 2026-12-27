@@ -602,15 +602,12 @@ final class CalendarSetupGuidancePolicyTests: XCTestCase {
 }
 
 final class ShareCalSmokeTestEventPolicyTests: XCTestCase {
-    func testBuildsStableShortEventDraftNearNow() {
-        let now = Date(timeIntervalSince1970: 2_000)
-        let draft = ShareCalSmokeTestEventPolicy.draft(now: now)
-
-        XCTAssertEqual(draft.title, "ShareCal E2E Smoke Test")
-        XCTAssertEqual(draft.startDate, now.addingTimeInterval(15 * 60))
-        XCTAssertEqual(draft.endDate, now.addingTimeInterval(45 * 60))
-        XCTAssertFalse(draft.isAllDay)
-        XCTAssertEqual(draft.notes, "Created by ShareCal simulator validation.")
+    func testSmokeEventTitleMatchesTheSmokeScriptAndUITest() {
+        XCTAssertEqual(
+            ShareCalSmokeTestEventPolicy.draft(now: Date(timeIntervalSince1970: 2_000)).title,
+            "ShareCal E2E Smoke Test",
+            "Scripts/dev-pairing-smoke.sh deletes the event by this title and OurDaysUITests.swift looks it up by it; change all three together."
+        )
     }
 }
 

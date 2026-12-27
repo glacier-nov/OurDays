@@ -632,18 +632,10 @@ enum CloudKitSharingFailureMessage {
         return error.localizedDescription
     }
 
-    /// Quota errors arrive on their own or per record inside a `partialFailure`.
+    /// Quota errors arrive on their own or per record inside a `partialFailure`;
+    /// `primaryError` has already unwrapped the second kind before this is asked.
     static func isQuotaExceeded(_ error: NSError) -> Bool {
-        guard error.domain == CKError.errorDomain else { return false }
-        switch CKError.Code(rawValue: error.code) {
-        case .quotaExceeded:
-            return true
-        case .partialFailure:
-            let itemErrors = (error.userInfo[CKPartialErrorsByItemIDKey] as? [AnyHashable: Error])?.values
-            return itemErrors?.contains { isQuotaExceeded($0 as NSError) } ?? false
-        default:
-            return false
-        }
+        error.domain == CKError.errorDomain && CKError.Code(rawValue: error.code) == .quotaExceeded
     }
 
     /// "CKError 15 · <server message> · <request id>", from what CloudKit attached to the

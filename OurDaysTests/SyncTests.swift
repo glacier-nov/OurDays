@@ -206,8 +206,22 @@ final class BackgroundRefreshSchedulePolicyTests: XCTestCase {
         XCTAssertEqual(BackgroundRefreshSchedulePolicy.minimumInterval, 15 * 60)
     }
 
-    func testTaskIdentifierMatchesBundlePrefix() {
+    func testTaskIdentifierIsTheOneInfoPlistPermits() throws {
+        // AGENTS.md, "Renaming": this identifier keeps CoupleCalendar. BGTaskScheduler
+        // refuses to register one that Info.plist does not list, and background refresh
+        // then stops for everyone.
         XCTAssertEqual(BackgroundRefreshSchedulePolicy.taskIdentifier, "com.leeberty.CoupleCalendar.refresh")
+
+        let infoPlist = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("OurDays/App/Info.plist")
+        guard let data = try? Data(contentsOf: infoPlist) else {
+            throw XCTSkip("The checkout is not readable from where the tests run.")
+        }
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        let permitted = try XCTUnwrap(plist["BGTaskSchedulerPermittedIdentifiers"] as? [String])
+        XCTAssertTrue(permitted.contains(BackgroundRefreshSchedulePolicy.taskIdentifier))
     }
 }
 
@@ -487,12 +501,29 @@ final class OwnRecordAdoptionPolicyTests: XCTestCase {
     }
 
     func testEventsSharingOneStableKeyAdoptNothing() {
+        // One invitation in two calendars with the same title: same UID, so the stable
+        // keys collide on the Mac and on the phone, and no record can be told from the other.
         let first = ownEvent(id: "a", calendar: "mac-cal")
         let second = ownEvent(id: "b", calendar: "mac-cal-2")
-        let uploaded = ownMirrors(of: [ownEvent(id: "p", calendar: "phone-cal")])
-        // Same UID, same calendar title: the stable keys collide.
+        let uploaded = ownMirrors(of: [
+            ownEvent(id: "p1", calendar: "phone-cal"),
+            ownEvent(id: "p2", calendar: "phone-cal-2")
+        ])
+        let colliding = Set(EventStableKeyPolicy.stableKeys(for: [first, second]).values)
+        XCTAssertEqual(colliding.count, 1)
+        XCTAssertEqual(uploaded.count, 2)
+        XCTAssertEqual(Set(uploaded.compactMap(\.stableKey)), colliding)
+
         let result = resolve([first, second], cloud: uploaded)
-        XCTAssertFalse(result.keptKeys.values.contains(uploaded[0].mirrorKey))
+
+        // What the Mac does today: each event starts its own record beside the phone's two.
+        let firstKey = EventMirrorKeyPolicy.makeMirrorKey(for: first)
+        let secondKey = EventMirrorKeyPolicy.makeMirrorKey(for: second)
+        XCTAssertEqual(result, OwnRecordAdoptionPolicy.Result(
+            keptKeys: [firstKey: "mac:\(firstKey)", secondKey: "mac:\(secondKey)"],
+            heldKeys: [],
+            adoptedKeys: []
+        ))
     }
 
     func testAnEmptyStableKeyIsNeverMatched() {

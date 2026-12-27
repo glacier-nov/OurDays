@@ -1133,9 +1133,25 @@ final class CloudKitPrimaryErrorPolicyTests: XCTestCase {
     }
 
     func testKeepsAtomicFailureWhenNothingElseIsThere() {
+        // Every item is a bystander: the failure is still a failure, not "nothing wrong".
         let atomicFailure = NSError(domain: CKError.errorDomain, code: CKError.Code.batchRequestFailed.rawValue)
+        let firstID = CKRecord.ID(recordName: "a")
+        let secondID = CKRecord.ID(recordName: "b")
+        let error = NSError(
+            domain: CKError.errorDomain,
+            code: CKError.Code.partialFailure.rawValue,
+            userInfo: [CKPartialErrorsByItemIDKey: [firstID: atomicFailure, secondID: atomicFailure]]
+        )
+        XCTAssertEqual((CloudKitPrimaryErrorPolicy.primaryError(error) as NSError).code, CKError.Code.batchRequestFailed.rawValue)
 
-        XCTAssertEqual((CloudKitPrimaryErrorPolicy.primaryError(atomicFailure) as NSError).code, CKError.Code.batchRequestFailed.rawValue)
+        // The same for per-record results: a save where every record failed must throw.
+        let results: CloudKitModifyRecordResults = (
+            saveResults: [firstID: .failure(atomicFailure), secondID: .failure(atomicFailure)],
+            deleteResults: [:]
+        )
+        XCTAssertThrowsError(try CloudKitModifyRecordResultValidator.validate(results)) { thrown in
+            XCTAssertEqual((thrown as NSError).code, CKError.Code.batchRequestFailed.rawValue)
+        }
     }
 
     func testLeavesOtherErrorsAlone() {
@@ -1210,7 +1226,8 @@ final class CloudKitSharingFailureMessageTests: XCTestCase {
         )
     }
 
-    func testQuotaExceededInsidePartialFailureIsRecognized() {
+    func testQuotaExceededInsidePartialFailureSaysICloudStorageIsFull() {
+        // Seen in Production: the quota error arrives per record, inside a partialFailure.
         let itemError = NSError(domain: CKError.errorDomain, code: CKError.Code.quotaExceeded.rawValue)
         let error = NSError(
             domain: CKError.errorDomain,
@@ -1218,7 +1235,10 @@ final class CloudKitSharingFailureMessageTests: XCTestCase {
             userInfo: [CKPartialErrorsByItemIDKey: [CKRecord.ID(recordName: "a"): itemError]]
         )
 
-        XCTAssertTrue(CloudKitSharingFailureMessage.isQuotaExceeded(error))
+        XCTAssertTrue(
+            CloudKitSharingFailureMessage.userFacingMessage(for: error, environment: "Production", language: .english)
+                .hasPrefix("Your iCloud storage is full")
+        )
     }
 
     func testPartialFailureShowsTheRealItemReasonInsteadOfAtomicFailure() {
@@ -1553,49 +1573,78 @@ final class CloudKitBatchUpsertPolicyTests: XCTestCase {
         XCTAssertEqual(record.recordID.recordName, "history-access-request:request-1")
     }
 
-    func testDefinesMinimalDesiredKeysForEachForegroundQueryType() {
-        XCTAssertEqual(
-            CloudKitForegroundQueryPolicy.desiredKeys(forRecordType: EventMirrorRecordMapper.recordType),
-            [
-                EventMirrorRecordMapper.Key.ownerMemberID,
-                EventMirrorRecordMapper.Key.mirrorKey,
-                EventMirrorRecordMapper.Key.sourceCalendarID,
-                EventMirrorRecordMapper.Key.sourceCalendarTitle,
-                EventMirrorRecordMapper.Key.occurrenceStartDate,
-                EventMirrorRecordMapper.Key.startDate,
-                EventMirrorRecordMapper.Key.endDate,
-                EventMirrorRecordMapper.Key.isAllDay,
-                EventMirrorRecordMapper.Key.timeZoneIdentifier,
-                EventMirrorRecordMapper.Key.title,
-                EventMirrorRecordMapper.Key.location,
-                EventMirrorRecordMapper.Key.notes,
-                EventMirrorRecordMapper.Key.urlString,
-                EventMirrorRecordMapper.Key.calendarColorHex,
-                EventMirrorRecordMapper.Key.visibilityRawValue,
-                EventMirrorRecordMapper.Key.deletedAt,
-                EventMirrorRecordMapper.Key.stableKey
-            ]
+    // The keys a mapper writes and the keys a sync asks the zone for are two hand-kept
+    // lists. A key that falls out of the fetch reads back as nil on the other device:
+    // an event without its visibility fails to decode, one without its stableKey is
+    // uploaded a second time by the Mac, one without deletedAt comes back.
+    func testSyncFetchesExactlyTheKeysTheMappersWrite() {
+        let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
+        let date = Date(timeIntervalSince1970: 1_800)
+        let mirror = EventMirror(
+            ownerMemberID: "me",
+            mirrorKey: "work:event-1:1800",
+            sourceCalendarID: "work",
+            sourceCalendarTitle: "Work",
+            occurrenceStartDate: date,
+            startDate: date,
+            endDate: date.addingTimeInterval(1_800),
+            isAllDay: false,
+            timeZoneIdentifier: "Asia/Singapore",
+            title: "Planning",
+            location: "Cafe",
+            notes: "Bring notes",
+            urlString: "https://example.com",
+            calendarColorHex: "#3A86FF",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: date,
+            cloudKitRecordName: "mirror-record"
         )
-        XCTAssertEqual(
-            CloudKitForegroundQueryPolicy.desiredKeys(forRecordType: CommentRecordMapper.recordType),
-            [
-                CommentRecordMapper.Key.eventMirrorID,
-                CommentRecordMapper.Key.authorMemberID,
-                CommentRecordMapper.Key.body,
-                CommentRecordMapper.Key.createdAt,
-                CommentRecordMapper.Key.editedAt,
-                CommentRecordMapper.Key.deletedAt,
-                CommentRecordMapper.Key.isRead
-            ]
+        mirror.stableKey = "s1:abc"
+        let invitation = EventInvitation(
+            id: "invite-1",
+            creatorMemberID: "me",
+            inviteeMemberID: "partner",
+            title: "Dinner",
+            startDate: date,
+            endDate: date.addingTimeInterval(1_800),
+            isAllDay: false,
+            location: "Bistro",
+            notes: "Window seat",
+            statusRawValue: InvitationStatus.accepted.rawValue,
+            createdAt: date,
+            updatedAt: date,
+            createdLocalEventID: "local-1",
+            cloudKitRecordName: "invite-record"
         )
-        XCTAssertEqual(
-            CloudKitForegroundQueryPolicy.desiredKeys(forRecordType: MemberProfileRecordMapper.recordType),
-            [
-                MemberProfileRecordMapper.Key.ownerMemberID,
-                MemberProfileRecordMapper.Key.displayName,
-                MemberProfileRecordMapper.Key.updatedAt
-            ] + MemberProfileRecordMapper.Key.avatarKeys
+        let comment = EventComment(
+            id: "comment-1",
+            eventMirrorID: "work:event-1:1800",
+            authorMemberID: "partner",
+            body: "See you there",
+            createdAt: date,
+            editedAt: date,
+            deletedAt: date,
+            isRead: true,
+            cloudKitRecordName: "comment-record"
         )
+        // A text avatar and a photo avatar write different keys.
+        let profiles = [MemberAvatar(text: "Lee", background: .sand), MemberAvatar(imageData: Data([0xFF, 0xD8, 0xFF]))].map {
+            CloudKitMemberProfile(ownerMemberID: "_owner", displayName: "Lee", updatedAt: date, avatar: $0)
+        }
+
+        let written: [String: Set<String>] = [
+            EventMirrorRecordMapper.recordType: Set(EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID).allKeys()),
+            InvitationRecordMapper.recordType: Set(InvitationRecordMapper.record(from: invitation, zoneID: zoneID).allKeys()),
+            CommentRecordMapper.recordType: Set(CommentRecordMapper.record(from: comment, zoneID: zoneID).allKeys()),
+            MemberProfileRecordMapper.recordType: Set(profiles.flatMap {
+                MemberProfileRecordMapper.record(from: $0, zoneID: zoneID).allKeys()
+            })
+        ]
+
+        XCTAssertEqual(Set(written.keys), Set(CloudKitForegroundQueryPolicy.zoneFetchRecordTypes))
+        for (recordType, keys) in written {
+            XCTAssertEqual(Set(CloudKitForegroundQueryPolicy.desiredKeys(forRecordType: recordType) ?? []), keys, recordType)
+        }
     }
 
     private func eventMirror(
