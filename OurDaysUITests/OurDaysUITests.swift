@@ -1,5 +1,86 @@
 import XCTest
 
+#if DEBUG && targetEnvironment(simulator)
+// Record the app's unmodified full-screen composition for independent visual review.
+final class CalendarHomeProbeTests: XCTestCase {
+    func testOffLight() { capture("off-light") }
+    func testOffDark() { capture("off-dark") }
+    private func capture(_ scene: String) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ShareCalSeedProfileName", "小禾", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"
+        ]
+        app.launchEnvironment["TZ"] = "Europe/London"
+        app.launchEnvironment["CALENDAR_HOME_SCENE"] = scene
+        app.launch()
+
+        func card(_ title: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+        }
+        let date = app.buttons["compact-date-picker-button"]
+        let day = app.buttons["compact-mode-day-button"]
+        let week = app.buttons["compact-mode-week-button"]
+        let joint = card("一起看电影")
+        let visible = joint.waitForExistence(timeout: 30) && joint.wait(for: \.isHittable, toEqual: true, timeout: 20)
+        // Let the timeline's animated initial scroll settle before taking the one full-screen image.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(data: image.pngRepresentation, uniformTypeIdentifier: "public.png")
+        attachment.name = "probe-home-\(scene).png"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertTrue(visible, "Expected a visible joint event")
+
+        for (chip, timed) in [("交书单", "图书馆自习"), ("美术展", "钢琴课")] {
+            XCTAssertTrue(card(chip).isHittable, chip)
+            print("All day and timed", chip, card(chip).frame, card(timed).frame)
+            XCTAssertEqual(card(chip).frame.midX, card(timed).frame.midX, accuracy: 6)
+            XCTAssertLessThan(card(chip).frame.maxY, card(timed).frame.minY)
+        }
+        XCTAssertTrue(card("纪念日").isHittable)
+        let title = date.value as? String
+        XCTAssertTrue(date.isHittable && title?.contains("13") == true)
+        XCTAssertTrue(app.buttons["compact-create-invite-button"].isHittable)
+        XCTAssertTrue(day.isSelected && week.isHittable)
+        let strip = app.buttons.matching(NSPredicate(format: "label MATCHES %@", ".*1\\s*月\\s*1[1-8]\\s*日.*"))
+        XCTAssertEqual(strip.count, 7)
+        for tab in ["日历", "动态", "邀请", "我们"] {
+            XCTAssertTrue(app.tabBars.buttons[tab].isHittable, tab)
+        }
+        for name in ["图书馆自习", "钢琴课", "一起看电影", "游泳训练", "整理相册"] {
+            let item = card(name)
+            XCTAssertTrue(item.isHittable, name)
+            print("CalendarHomeProbe \(scene) \(item.label) \(item.frame)")
+        }
+        let expected = scene.hasPrefix("same-") ? ["伦敦", "爱丁堡"] : (scene.hasPrefix("dual-") ? ["伦敦", "上海"] : [])
+        for city in ["伦敦", "上海", "爱丁堡"] {
+            let shown = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", city)).firstMatch
+            XCTAssertEqual(shown.exists, expected.contains(city), city)
+        }
+        // The first two cards start together. Shanghai is eight hours ahead on this date.
+        let piano = card("钢琴课").label
+        let start = scene.hasPrefix("dual-") ? "(22|10):30" : "(14|2):30"
+        XCTAssertNotNil(piano.range(of: "(?<![0-9])" + start, options: .regularExpression), piano)
+
+        week.tap()
+        XCTAssertTrue(week.wait(for: \.isSelected, toEqual: true, timeout: 10))
+        XCTAssertNotEqual(date.value as? String, title)
+        day.tap()
+        XCTAssertTrue(joint.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        XCTAssertEqual(date.value as? String, title)
+        let item = card("钢琴课")
+        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 15))
+        item.tap()
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        let shot = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
+        shot.name = "probe-detail-\(scene).png"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+}
+#endif
+
 final class OurDaysUITests: XCTestCase {
     /// Generous wait for an element that appears after an async UI state transition
     /// (e.g. sheet dismiss → root-flow re-evaluation → card render). On a loaded CI
