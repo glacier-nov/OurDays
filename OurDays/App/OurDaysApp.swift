@@ -197,6 +197,11 @@ struct OurDaysApp: App {
 
     private let modelContainer: ModelContainer = {
         do {
+            #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+            if CalendarHomeProbe.active != nil {
+                return try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
+            }
+            #endif
             return try ShareCalModelContainer.make()
         } catch {
             fatalError("Unable to create SwiftData container: \(error)")
@@ -205,7 +210,11 @@ struct OurDaysApp: App {
 
     init() {
         ShareCalUITestLaunchPolicy.resetUserDefaultsIfRequested()
+        #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+        let settings = CalendarHomeProbe.active?.seed(modelContainer.mainContext) ?? SettingsStore()
+        #else
         let settings = SettingsStore()
+        #endif
         let services = AppServices()
         // Test harness: dismiss the first-run profile / existing-iCloud-data sheets by
         // seeding the app's own UserDefaults before the view tree appears. Inert in
@@ -222,6 +231,9 @@ struct OurDaysApp: App {
         }
         _settings = State(initialValue: settings)
         _services = State(initialValue: services)
+        #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+        if CalendarHomeProbe.active != nil { return }
+        #endif
         // Share the live instances with the background runner so background syncs
         // update the same observed state the UI renders (notifications decision 0002).
         ShareCalBackgroundSyncRunner.shared.configure(
@@ -234,10 +246,16 @@ struct OurDaysApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+                .preferredColorScheme(CalendarHomeProbe.active?.appearance)
+                #endif
                 .environment(settings)
                 .environment(services)
                 .modelContainer(modelContainer)
                 .task {
+                    #if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+                    if CalendarHomeProbe.active != nil { return }
+                    #endif
                     await ShareCalLaunchDiagnostics.runIfRequested(
                         services: services,
                         settings: settings,
@@ -248,3 +266,69 @@ struct OurDaysApp: App {
         }
     }
 }
+
+#if DEBUG && LOCAL_SIGNING && targetEnvironment(simulator)
+// Test inputs only. Keep the app's navigation, calendar policies and layout intact.
+struct CalendarHomeProbe {
+    static let active = ProcessInfo.processInfo.environment["CALENDAR_HOME_SCENE"].map { CalendarHomeProbe(scene: $0) }
+    let scene: String
+    var appearance: ColorScheme { scene.hasSuffix("-dark") ? .dark : .light }
+    let day = Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 13))!
+
+    private func at(_ hour: Int, _ minute: Int = 0, daysLater: Int = 0) -> Date {
+        day.addingTimeInterval(Double(((daysLater * 24 + hour) * 60 + minute) * 60))
+    }
+
+    private func event(_ title: String, _ start: Date, _ end: Date) -> CalendarSourceEvent {
+        CalendarSourceEvent(
+            eventIdentifier: title, calendarIdentifier: "sample", calendarTitle: "生活",
+            calendarColorHex: "#476DCE", startDate: start, endDate: end, occurrenceStartDate: start,
+            isAllDay: false, timeZoneIdentifier: TimeZone.current.identifier,
+            title: title, location: nil, notes: nil, url: nil
+        )
+    }
+
+    var mine: [CalendarSourceEvent] {
+        [event("图书馆自习", at(14, 30), at(15, 30)), event("游泳训练", at(17), at(18, 30)),
+         event("取快递", at(15, daysLater: 1), at(16, daysLater: 1))]
+    }
+
+    @MainActor
+    func seed(_ context: ModelContext) -> SettingsStore {
+        let settings = SettingsStore(defaults: UserDefaults(suiteName: "home-probe-\(UUID().uuidString)")!)
+        let partner = "_sample_partner"
+        settings.appLanguage = .chinese
+        settings.currentMemberID = "_sample_viewer"
+        settings.partnerShareOwnerID = partner
+        settings.outgoingShareParticipantIDs = [partner]
+        settings.hasStartedPairing = true
+        settings.partnerNoteName = "小满"
+        settings.selectedCalendarIDs = ["sample"]
+
+        let viewer = TimeZone.current
+        let same = scene.hasPrefix("same-")
+        let other = same ? viewer : TimeZone(identifier: "Asia/Shanghai")!
+        settings.calendarDisplay.selectPartnerZone(other)
+        settings.calendarDisplay[.viewer, viewer] = "伦敦"
+        settings.calendarDisplay[.partner, other] = same ? "爱丁堡" : "上海"
+        settings.calendarDisplay.isEnabled = !scene.hasPrefix("off-")
+        print("CalendarHomeProbe \(scene) \(viewer.identifier) \(viewer.secondsFromGMT(for: day)) \(other.identifier)")
+
+        let partnerEvents = [
+            event("钢琴课", at(14, 30), at(15, 30)), event("整理相册", at(17, 30), at(18, 30)),
+            event("读书会", at(16, daysLater: 2), at(17, daysLater: 2))
+        ]
+        for mirror in CalendarDisplayMirrorPolicy.displayMirrors(from: partnerEvents, ownerMemberID: partner) {
+            mirror.id = "partner-\(mirror.mirrorKey)"
+            context.insert(mirror)
+        }
+        context.insert(EventInvitation(
+            id: "video-call", creatorMemberID: settings.currentMemberID, inviteeMemberID: partner,
+            title: "一起看电影", startDate: at(15, 45), endDate: at(16, 45),
+            location: nil, notes: nil, statusRawValue: InvitationStatus.accepted.rawValue
+        ))
+        try! context.save()
+        return settings
+    }
+}
+#endif
