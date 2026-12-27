@@ -1,29 +1,5 @@
 import Foundation
 
-/// Local negative evidence only. A quiet service does not prove that the
-/// remote sender has finished, or that a timed-out operation did not land.
-final class WidgetWriteFence {
-    private let lock = NSLock()
-    private var generation = UUID()
-    private var active = 0
-
-    var idleGeneration: UUID? { lock.withLock { active == 0 ? generation : nil } }
-
-    func begin() {
-        lock.withLock {
-            active += 1
-            generation = UUID()
-        }
-    }
-
-    func end() {
-        lock.withLock {
-            active -= 1
-            generation = UUID()
-        }
-    }
-}
-
 /// App side only. The caller supplies selected mirrors and visible invitations
 /// for the verified pair across the entire coverage interval, not a UI page.
 /// Invitation IDs use the creator's vocabulary, so pair scope is checked upstream.
