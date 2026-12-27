@@ -13,7 +13,7 @@ enum ReadableContentWidthPolicy {
     }
 }
 
-/// One line of "when" for an event detail header: "Jun 16, Tue · 19:30 – 21:30".
+/// The detail header always uses the viewer's calendar, even for a partner's event.
 enum EventDetailTimePolicy {
     static func text(
         startDate: Date,
@@ -21,7 +21,8 @@ enum EventDetailTimePolicy {
         isAllDay: Bool,
         strings: ShareCalStrings,
         locale: Locale,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        display: CalendarDisplayPreferences = .init()
     ) -> String {
         let dayFormatter = DateFormatterCache.formatter(template: "MMMdEEE", locale: locale, calendar: calendar)
         let timeFormatter = DateFormatterCache.formatter(template: "jmm", locale: locale, calendar: calendar)
@@ -33,10 +34,14 @@ enum EventDetailTimePolicy {
             }
             return "\(dayFormatter.string(from: startDate)) – \(dayFormatter.string(from: lastDay)) · \(strings.allDay)"
         }
+        let range: String
         if calendar.isDate(startDate, inSameDayAs: endDate) {
-            return "\(dayFormatter.string(from: startDate)) · \(timeFormatter.string(from: startDate)) – \(timeFormatter.string(from: endDate))"
+            range = "\(dayFormatter.string(from: startDate)) · \(timeFormatter.string(from: startDate)) – \(timeFormatter.string(from: endDate))"
+        } else {
+            range = "\(dayFormatter.string(from: startDate)) \(timeFormatter.string(from: startDate)) – \(dayFormatter.string(from: endDate)) \(timeFormatter.string(from: endDate))"
         }
-        return "\(dayFormatter.string(from: startDate)) \(timeFormatter.string(from: startDate)) – \(dayFormatter.string(from: endDate)) \(timeFormatter.string(from: endDate))"
+        guard let zones = display.zones(viewer: calendar.timeZone, locale: locale) else { return range }
+        return "\(range)\n\(strings.eventDetailLocalTime(city: zones.viewerCity))"
     }
 }
 

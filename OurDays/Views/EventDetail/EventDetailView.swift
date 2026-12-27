@@ -3,7 +3,7 @@ import SwiftData
 import SwiftUI
 
 /// Owner-tinted header of an event detail sheet: who it belongs to, a serif title,
-/// and one line each for time and place.
+/// time and place.
 struct EventDetailHeader: View {
     @Environment(SettingsStore.self) private var settings
     let title: String
@@ -210,7 +210,8 @@ struct EventDetailView: View {
             endDate: event.endDate,
             isAllDay: event.isAllDay,
             strings: settings.strings,
-            locale: settings.appLanguage.locale
+            locale: settings.appLanguage.locale,
+            display: settings.calendarDisplay
         )
     }
 
@@ -318,7 +319,8 @@ struct JointEventDetailView: View {
                             endDate: event.endDate,
                             isAllDay: event.isAllDay,
                             strings: strings,
-                            locale: settings.appLanguage.locale
+                            locale: settings.appLanguage.locale,
+                            display: settings.calendarDisplay
                         ),
                         location: event.location,
                         calendarTitle: nil,

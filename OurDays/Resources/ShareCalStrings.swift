@@ -265,6 +265,9 @@ struct ShareCalStrings {
         text("Leave blank to use the time zone’s city.", "城市名选填。留空时显示时区代表城市。")
     }
     var dualZonesPreview: String { text("Local times", "当地时间") }
+    func eventDetailLocalTime(city: String) -> String {
+        text("Local time (\(city))", "本地时间（\(city)）")
+    }
     var dualZonesSameCity: String { text("Same city and zone. The calendar layout stays the same.", "同城同区，日历保持原来的布局。") }
     var dualZonesSharedScale: String { text("Both clocks agree all day. One time scale is shown.", "今天没有时差，日历只显示一套刻度。") }
 

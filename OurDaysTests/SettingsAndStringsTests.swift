@@ -43,6 +43,61 @@ final class CalendarDisplayPreferencesTests: XCTestCase {
         XCTAssertNil(preferences.zones(viewer: london, locale: english))
     }
 
+    func testTimedDetailsNameTheViewersCityEvenWhenThePartnerIsOnThePreviousDay() throws {
+        // 20:00 in New York on the 13th is 09:00 in Shanghai on the 14th.
+        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-01-14T01:00:00Z"))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = shanghai
+        var display = CalendarDisplayPreferences()
+        display.selectPartnerZone(try XCTUnwrap(TimeZone(identifier: "America/New_York")))
+        let strings = ShareCalStrings(language: .chinese)
+        let text = EventDetailTimePolicy.text(
+            startDate: start, endDate: start.addingTimeInterval(3600), isAllDay: false,
+            strings: strings, locale: strings.language.locale, calendar: calendar, display: display
+        )
+        XCTAssertTrue(text.contains("14"), text)
+        XCTAssertTrue(text.contains("9:00"), text)
+        XCTAssertTrue(text.hasSuffix("\n本地时间（上海）"), text)
+    }
+
+    func testDetailsKeepTheLocalDateRangeAndFollowTheViewersCityAfterTravel() throws {
+        let start = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-01-13T23:30:00Z"))
+        var display = CalendarDisplayPreferences()
+        display.selectPartnerZone(london)
+        display[.viewer, london] = "Edinburgh"
+        display[.partner, london] = "Oxford"
+        display[.viewer, shanghai] = "Hangzhou"
+        for (zone, city) in [(london, "Edinburgh"), (shanghai, "Hangzhou")] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            func detail(_ preferences: CalendarDisplayPreferences) -> String {
+                EventDetailTimePolicy.text(
+                    startDate: start, endDate: start.addingTimeInterval(3600), isAllDay: false,
+                    strings: ShareCalStrings(language: .english), locale: english,
+                    calendar: calendar, display: preferences
+                )
+            }
+            XCTAssertEqual(detail(display), detail(.init()) + "\nLocal time (\(city))")
+        }
+    }
+
+    func testDetailsKeepOriginalTextForAllDayOrUnconfiguredDisplay() {
+        let start = Date(timeIntervalSince1970: 0)
+        func detail(_ display: CalendarDisplayPreferences, allDay: Bool) -> String {
+            EventDetailTimePolicy.text(
+                startDate: start, endDate: start.addingTimeInterval(86400), isAllDay: allDay,
+                strings: ShareCalStrings(language: .english), locale: english, display: display
+            )
+        }
+        var display = CalendarDisplayPreferences()
+        display.isEnabled = true
+        XCTAssertEqual(detail(display, allDay: false), detail(.init(), allDay: false))
+        display.selectPartnerZone(london)
+        XCTAssertEqual(detail(display, allDay: true), detail(.init(), allDay: true))
+        display.isEnabled = false
+        XCTAssertEqual(detail(display, allDay: false), detail(.init(), allDay: false))
+    }
+
     func testNamesAreScopedToMemberAndRegionDuringTravel() {
         var preferences = CalendarDisplayPreferences()
         preferences.selectPartnerZone(shanghai)
