@@ -768,7 +768,8 @@ FACE00000000000000000005 = {isa = PBXTargetDependency; target = FACE000000000000
 /* Begin XCBuildConfiguration section */
 FACE0000000000000000000A = {
         isa = XCBuildConfiguration; name = Release; buildSettings = {
-            APPLICATION_EXTENSION_API_ONLY = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) AGENDA_EXTENSION";
+            APPLICATION_EXTENSION_API_ONLY = YES;
+            OTHER_SWIFT_FLAGS = "$(inherited) -DAGENDA_EXTENSION";
             CURRENT_PROJECT_VERSION = 41; MARKETING_VERSION = 2.1;
             ENABLE_DEBUG_DYLIB = NO; GENERATE_INFOPLIST_FILE = NO;
             INFOPLIST_FILE = OurDaysAgenda/Info.plist;
@@ -780,7 +781,10 @@ FACE0000000000000000000A = {
     };
 FACE00000000000000000009 = {
         isa = XCBuildConfiguration; name = Debug; buildSettings = {
-            APPLICATION_EXTENSION_API_ONLY = YES; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) AGENDA_EXTENSION LOCAL_SIGNING";
+            APPLICATION_EXTENSION_API_ONLY = YES;
+            /* The pairing scripts override active conditions for all targets. */
+            OTHER_SWIFT_FLAGS = "$(inherited) -DAGENDA_EXTENSION";
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LOCAL_SIGNING";
             CURRENT_PROJECT_VERSION = 41; MARKETING_VERSION = 2.1;
             ENABLE_DEBUG_DYLIB = NO; GENERATE_INFOPLIST_FILE = NO;
             INFOPLIST_FILE = OurDaysAgenda/Info.plist;
