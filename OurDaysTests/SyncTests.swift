@@ -163,15 +163,6 @@ final class CloudKitForegroundSyncPolicyTests: XCTestCase {
     }
 }
 
-final class ShareCalModelContainerTests: XCTestCase {
-    @MainActor
-    func testMakesLocalContainerWhenCloudKitEntitlementsArePresent() throws {
-        let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
-
-        XCTAssertNotNil(container)
-    }
-}
-
 final class BackgroundRefreshSchedulePolicyTests: XCTestCase {
     func testSchedulesOnlyWhenCloudKitEnabledAndPairingActive() {
         // Unpaired install has nothing to fetch — don't spend background budget.

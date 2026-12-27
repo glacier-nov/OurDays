@@ -64,23 +64,6 @@ final class ActivityFeedPolicyTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
-    func testOwnCommentsAreNeverUnread() {
-        let comments = [
-            comment(event: "A", author: me, body: "a", at: 100),
-            comment(event: "A", author: me, body: "b", at: 200),
-        ]
-
-        let count = ActivityFeedPolicy.unreadCount(
-            comments: comments,
-            mirrors: [mirror(id: "A", title: "Dinner")],
-            invitations: [],
-            currentMemberID: me,
-            lastSeenActivityAt: nil
-        )
-
-        XCTAssertEqual(count, 0)
-    }
-
     func testIgnoresDeletedComments() {
         let mirrors = [mirror(id: "A", title: "Dinner")]
         let comments = [

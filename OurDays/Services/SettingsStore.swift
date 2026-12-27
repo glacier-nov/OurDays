@@ -250,7 +250,6 @@ final class SettingsStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        Self.resetLegacyPairingStateIfNeeded(defaults: defaults)
         calendarDisplay = defaults.data(forKey: Key.calendarDisplay).flatMap {
             try? JSONDecoder().decode(CalendarDisplayPreferences.self, from: $0)
         } ?? CalendarDisplayPreferences()
@@ -315,40 +314,6 @@ final class SettingsStore {
 
     var hasSyncedMemberID: Bool {
         currentMemberID != MemberIDPolicy.unsyncedMemberID
-    }
-
-    /// One-time reset for pre-userRecordID installs: the legacy local-owner-UUID
-    /// identity cannot be mapped onto the CloudKit identity, so pairing state is
-    /// wiped and the user re-pairs. Non-pairing preferences are preserved.
-    private static func resetLegacyPairingStateIfNeeded(defaults: UserDefaults) {
-        guard defaults.string(forKey: LegacyKey.localOwnerID) != nil else { return }
-        for key in LegacyKey.allRemovedKeys {
-            defaults.removeObject(forKey: key)
-        }
-        for key in [
-            Key.calendarDisplay,
-            Key.partnerShareOwnerID,
-            Key.partnerSyncedDisplayName,
-            Key.partnerNoteName,
-            Key.partnerSyncedAvatar,
-            Key.partnerAvatarOverride,
-            Key.outgoingShareParticipantIDs,
-            Key.hasStartedPairing,
-            Key.pairingDate,
-            Key.hasPromptedPartnerNoteForCurrentPairing,
-            Key.hasShownPairingSafetyNoticeForCurrentPairing,
-            Key.hasResolvedExistingICloudDataPrompt,
-            Key.lastSyncAt
-        ] {
-            defaults.removeObject(forKey: key)
-        }
-        defaults.set(true, forKey: LegacyKey.needsLocalDataPurge)
-    }
-
-    func consumeLegacyLocalDataPurgeFlag() -> Bool {
-        guard defaults.bool(forKey: LegacyKey.needsLocalDataPurge) else { return false }
-        defaults.removeObject(forKey: LegacyKey.needsLocalDataPurge)
-        return true
     }
 
     static func storedPartnerShareOwnerID(defaults: UserDefaults = .standard) -> String? {
@@ -665,18 +630,6 @@ final class SettingsStore {
         static let pairingDateIsRecovered = "pairingDateIsRecovered"
         static let pairingClearedAt = "pairingClearedAt"
         static let pairingConfirmedAt = "pairingConfirmedAt"
-    }
-
-    private enum LegacyKey {
-        static let localOwnerID = "currentLocalOwnerID"
-        static let needsLocalDataPurge = "needsLegacyLocalDataPurge"
-        static let allRemovedKeys = [
-            localOwnerID,
-            "pairingID",
-            "partnerICloudEmailAddresses",
-            "inactiveSharedOwnerIDs",
-            "ShareCalPendingAcceptedPartnerICloudEmailAddress"
-        ]
     }
 }
 

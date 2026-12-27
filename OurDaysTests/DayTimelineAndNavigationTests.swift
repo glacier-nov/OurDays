@@ -203,12 +203,6 @@ final class DayTimelineAllDayPolicyTests: XCTestCase {
 }
 
 final class DayTimelineScrollTargetPolicyTests: XCTestCase {
-    func testDefaultsInitialScrollTargetToEightAM() {
-        let targetY = DayTimelineScrollTargetPolicy.defaultTargetY(hourHeight: 58)
-
-        XCTAssertEqual(targetY, 464, accuracy: 0.001)
-    }
-
     func testTargetsEventStartTimeInsteadOfOffsetLayoutOrigin() throws {
         let calendar = Calendar(identifier: .gregorian)
         let dayStart = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 7)))
@@ -286,15 +280,16 @@ final class DayTimelineScrollTargetPolicyTests: XCTestCase {
             0,
             accuracy: 0.001
         )
+        // 08:00 at 58 pt an hour. At 60 pt, points and minutes are the same number.
         XCTAssertEqual(
             DayTimelineScrollTargetPolicy.initialTargetY(
                 now: otherDay,
                 dayStart: dayStart,
                 eventStartDates: [],
-                hourHeight: 60,
+                hourHeight: 58,
                 calendar: calendar
             ),
-            480,
+            464,
             accuracy: 0.001
         )
     }

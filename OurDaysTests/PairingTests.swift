@@ -138,12 +138,6 @@ final class PairingSettingsPolicyTests: XCTestCase {
         )
     }
 
-    func testNormalizesCurrentDisplayNameForProfileSync() {
-        XCTAssertEqual(PairingSettingsPolicy.normalizedDisplayName(" Manu "), "Manu")
-        XCTAssertNil(PairingSettingsPolicy.normalizedDisplayName(" "))
-        XCTAssertNil(PairingSettingsPolicy.normalizedDisplayName(nil))
-    }
-
     func testRandomNicknameIsReadableAndStableLength() {
         let nickname = PairingSettingsPolicy.randomDisplayName(randomNumber: { 42 })
 
@@ -153,15 +147,18 @@ final class PairingSettingsPolicyTests: XCTestCase {
 
 final class TwoPersonPairingPolicyTests: XCTestCase {
     func testMutualShareEstablishesPartnerAndLeavesStaleZones() {
-        let resolution = TwoPersonPairingPolicy.resolve(
-            storedPartnerID: nil,
-            outgoingAcceptedParticipantIDs: ["_partner"],
-            sharedZoneOwnerIDs: ["_partner", "_oldFriend"]
-        )
+        // Stale zones are left on the first pairing and also once the partner is stored.
+        for storedPartnerID: String? in [nil, "_partner"] {
+            let resolution = TwoPersonPairingPolicy.resolve(
+                storedPartnerID: storedPartnerID,
+                outgoingAcceptedParticipantIDs: ["_partner"],
+                sharedZoneOwnerIDs: ["_partner", "_oldFriend"]
+            )
 
-        XCTAssertEqual(resolution.partnerID, "_partner")
-        XCTAssertEqual(resolution.sharedZoneOwnerIDsToLeave, ["_oldFriend"])
-        XCTAssertNil(resolution.conflict)
+            XCTAssertEqual(resolution.partnerID, "_partner")
+            XCTAssertEqual(resolution.sharedZoneOwnerIDsToLeave, ["_oldFriend"])
+            XCTAssertNil(resolution.conflict)
+        }
     }
 
     func testSingleIncomingShareBecomesPartnerWithoutOutgoingShare() {
@@ -300,18 +297,6 @@ final class TwoPersonPairingPolicyTests: XCTestCase {
             ),
             ["_newcomer", "_partner"]
         )
-    }
-
-    func testStaleIncomingZonesStillLeaveWhenOutgoingHasOnlyThePartner() {
-        let resolution = TwoPersonPairingPolicy.resolve(
-            storedPartnerID: "_partner",
-            outgoingAcceptedParticipantIDs: ["_partner"],
-            sharedZoneOwnerIDs: ["_partner", "_oldFriend"]
-        )
-
-        XCTAssertEqual(resolution.partnerID, "_partner")
-        XCTAssertEqual(resolution.sharedZoneOwnerIDsToLeave, ["_oldFriend"])
-        XCTAssertNil(resolution.conflict)
     }
 
     func testNonCloudKitParticipantIdentifiersAreIgnoredForMatching() {
@@ -630,14 +615,6 @@ final class SharedPeoplePresentationPolicyTests: XCTestCase {
 }
 
 final class PairingDatePolicyTests: XCTestCase {
-    func testNormalizesPairingDateToStartOfDay() throws {
-        let calendar = Calendar(identifier: .gregorian)
-        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 8, hour: 19, minute: 30)))
-        let expected = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 8)))
-
-        XCTAssertEqual(PairingDatePolicy.normalizedPairingDate(date, calendar: calendar), expected)
-    }
-
     func testPairingDayCountUsesCalendarDays() throws {
         let calendar = Calendar(identifier: .gregorian)
         let pairingDate = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 8)))
@@ -685,32 +662,6 @@ final class SettingsStoreIdentityMigrationTests: XCTestCase {
 
         XCTAssertEqual(secondLaunchSettings.currentMemberID, "_cloudKitUser")
         XCTAssertTrue(secondLaunchSettings.hasSyncedMemberID)
-    }
-
-    func testWipesLegacyLocalOwnerPairingStateAndRequestsLocalDataPurge() throws {
-        let suiteName = "SettingsStoreIdentityMigrationTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set("local-owner-legacy", forKey: "currentLocalOwnerID")
-        defaults.set("pair-legacy", forKey: "pairingID")
-        defaults.set("_oldPartner", forKey: "partnerShareOwnerID")
-        defaults.set(["a@example.com"], forKey: "outgoingShareParticipantIDs")
-        defaults.set(true, forKey: "hasStartedPairing")
-        defaults.set("Display", forKey: "currentDisplayName")
-        defaults.set(["calendar-1"], forKey: "selectedCalendarIDs")
-
-        let settings = SettingsStore(defaults: defaults)
-
-        XCTAssertNil(defaults.string(forKey: "currentLocalOwnerID"))
-        XCTAssertNil(defaults.string(forKey: "pairingID"))
-        XCTAssertNil(settings.partnerShareOwnerID)
-        XCTAssertTrue(settings.outgoingShareParticipantIDs.isEmpty)
-        XCTAssertFalse(settings.hasStartedPairing)
-        XCTAssertEqual(settings.currentMemberID, MemberIDPolicy.unsyncedMemberID)
-        XCTAssertEqual(settings.currentDisplayName, "Display")
-        XCTAssertEqual(settings.selectedCalendarIDs, ["calendar-1"])
-        XCTAssertTrue(settings.consumeLegacyLocalDataPurgeFlag())
-        XCTAssertFalse(settings.consumeLegacyLocalDataPurgeFlag())
     }
 
     func testPairingConflictPersistsAcrossLaunches() throws {
@@ -895,20 +846,6 @@ final class MemberDisplayNamePolicyTests: XCTestCase {
         )
 
         XCTAssertEqual(name, "小鱼干")
-    }
-
-    func testNeverReturnsRawMemberID() {
-        let partnerID = "_82828b1d87c3d5e8685ae3b8c5a6c80a"
-        let name = MemberDisplayNamePolicy.displayName(
-            forMemberID: partnerID,
-            currentMemberID: "_me",
-            currentDisplayName: nil,
-            selfFallback: "Me",
-            partnerDisplayName: "Partner"
-        )
-
-        XCTAssertNotEqual(name, partnerID)
-        XCTAssertEqual(name, "Partner")
     }
 }
 

@@ -681,7 +681,6 @@ struct RootView: View {
 
     @MainActor
     private func reevaluateRootSheetFlow() async {
-        purgeLegacyLocalDataIfNeeded()
         checkPendingShareReplacement()
         representPairingConflictIfNeeded()
         await adoptCloudProfileBeforePromptIfNeeded()
@@ -827,17 +826,5 @@ struct RootView: View {
         settings.lastSyncError = nil
         settings.syncPhase = .idle
         settings.hasResolvedExistingICloudDataPrompt = true
-    }
-
-    /// One-time SwiftData wipe after the legacy local-owner-UUID state reset:
-    /// cached mirrors/comments are keyed by the old identity and re-sync cleanly.
-    @MainActor
-    private func purgeLegacyLocalDataIfNeeded() {
-        guard settings.consumeLegacyLocalDataPurgeFlag() else { return }
-        do {
-            try ShareCalLocalDataCleanupService.purge(modelContext: modelContext)
-        } catch {
-            settings.lastSyncError = error.localizedDescription
-        }
     }
 }

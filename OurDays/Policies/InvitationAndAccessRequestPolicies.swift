@@ -618,45 +618,6 @@ enum InvitationInteractionPolicy {
 }
 
 enum InvitationLocalEventSyncPolicy {
-
-    static func cancelAcceptedInvitationsMissingLocalEvents(
-        _ invitations: [EventInvitation],
-        existingLocalEventIDs: Set<String>,
-        now: Date
-    ) -> [EventInvitation] {
-        let trackableInvitations = invitations.filter { invitation in
-            guard let localEventID = invitation.createdLocalEventID else { return false }
-            return !localEventID.isEmpty
-        }
-        return cancelAcceptedInvitationsMissingLocalEvents(trackableInvitations, now: now) { invitation in
-            guard let localEventID = invitation.createdLocalEventID,
-                  !localEventID.isEmpty else {
-                return false
-            }
-            return existingLocalEventIDs.contains(localEventID)
-        }
-    }
-
-    static func cancelAcceptedInvitationsMissingLocalEvents(
-        _ invitations: [EventInvitation],
-        now: Date,
-        localEventExists: (EventInvitation) -> Bool
-    ) -> [EventInvitation] {
-        let missing = invitations.filter { invitation in
-            guard invitation.status == .accepted else {
-                return false
-            }
-            return !localEventExists(invitation)
-        }
-
-        for invitation in missing {
-            invitation.statusRawValue = InvitationStatus.canceled.rawValue
-            invitation.updatedAt = now
-        }
-
-        return missing
-    }
-
     /// Deleting an accepted joint event from the system calendar means leaving it, so
     /// the sync cancels the invitation. But the event lives in one device's calendar:
     /// another device on the same Apple ID (iPad, a future Mac) may not have it yet

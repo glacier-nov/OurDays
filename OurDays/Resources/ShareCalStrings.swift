@@ -205,7 +205,6 @@ struct ShareCalStrings {
     var saveButton: String { text("Save", "保存") }
     var skipButton: String { text("Skip", "跳过") }
     var continueButton: String { text("Continue", "继续") }
-    var profileSection: String { text("Profile", "个人资料") }
     var myNicknameLabel: String { text("My Nickname", "我的昵称") }
     var partnerNicknameEditLabel: String { text("Partner Note", "对方备注名") }
     var myDisplayNamePlaceholder: String { text("My nickname", "我的昵称") }
@@ -310,9 +309,6 @@ struct ShareCalStrings {
     var noCalendarsLoaded: String { text("No calendars loaded", "没有已加载的日历") }
     var privacySection: String { text("Privacy", "隐私") }
     var defaultVisibilityPicker: String { text("Default visibility", "默认可见性") }
-    var pairingSection: String { text("Pairing", "配对") }
-    var pairingPartnerLabel: String { text("Pairing Partner", "配对对象") }
-    var partnerNicknameLabel: String { text("Nickname", "昵称") }
     var sharingMyCalendarLabel: String { text("Sharing My Calendar", "我共享给对方") }
     var partnersCalendarLabel: String { text("Partner's Calendar", "对方共享给我") }
     var sharingScopeTitle: String { text("Sharing Scope", "共享范围") }
@@ -329,12 +325,6 @@ struct ShareCalStrings {
         text(
             "After pairing, you can share calendars with each other from the pairing date. This version supports one pairing partner.",
             "配对后，你们可以从配对日开始互相共享日历。当前版本仅支持一位配对对象。"
-        )
-    }
-    var pairingWaitingForYouToShareDescription: String {
-        text(
-            "You've accepted your partner's share. Share your calendar back to complete pairing.",
-            "你已接收对方共享。请把你的日历共享给对方以完成配对。"
         )
     }
     var accessRequestSection: String { text("History Requests", "历史日程申请") }
@@ -603,17 +593,6 @@ struct ShareCalStrings {
         isChecking ? text("Checking iCloud Status...", "正在检查 iCloud 状态...") : text("Check iCloud Status", "检查 iCloud 状态")
     }
 
-    func memberColumnTitle(baseTitle: String, nickname: String) -> String {
-        let trimmedNickname = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedNickname.isEmpty else { return baseTitle }
-        switch language {
-        case .english:
-            return "\(baseTitle) (\(trimmedNickname))"
-        case .chinese:
-            return "\(baseTitle)（\(trimmedNickname)）"
-        }
-    }
-
     func cloudKitShareFailed(_ message: String) -> String {
         text("CloudKit share failed: \(message)", "CloudKit 共享失败：\(message)")
     }
@@ -720,10 +699,6 @@ struct ShareCalStrings {
         case .waitingForYouToShare: text("Waiting for You to Share", "等待你共享")
         case .paired: text("Paired", "已配对")
         }
-    }
-
-    func pairingDateLine(_ dateText: String) -> String {
-        text("Pairing date: \(dateText)", "配对日：\(dateText)")
     }
 
     func displayNameWithNote(displayName: String, note: String) -> String {
@@ -1103,16 +1078,6 @@ extension ShareCalStrings {
         phrase.map(String.init).joined(separator: "\u{2060}")
     }
 
-    func calendarAuthorizationStatusText(_ state: CalendarAuthorizationState) -> String {
-        switch state {
-        case .notDetermined: text("Not Requested", "尚未请求")
-        case .denied: text("Denied", "已拒绝")
-        case .restricted: text("Restricted", "受限制")
-        case .writeOnly: text("Add Events Only", "仅可添加")
-        case .fullAccess, .legacyAuthorized: text("Full Access", "完全访问")
-        case .unknown: text("Unknown", "未知")
-        }
-    }
     var pairingInviteAppleSheetButton: String {
         text("Use Apple's Sharing Panel (Manage People)", "用苹果的共享面板（管理共享人）")
     }

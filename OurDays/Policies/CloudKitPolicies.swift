@@ -371,13 +371,6 @@ enum CloudKitAccessRequestWritePolicy {
             return .acceptedSharedZone
         }
     }
-
-    static func destination(
-        ownerMemberID: String,
-        currentMemberID: String
-    ) -> CloudKitAccessRequestWriteDestination {
-        ownerMemberID == currentMemberID ? .privateOwnerZone : .acceptedSharedZone
-    }
 }
 
 enum CloudKitAccessRequestSharedZonePolicy {

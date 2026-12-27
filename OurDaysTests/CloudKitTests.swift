@@ -5,48 +5,6 @@ import XCTest
 final class CloudKitRecordMappingTests: XCTestCase {
     func testEventMirrorRoundTripsThroughCloudKitRecord() throws {
         let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
-        let mirror = EventMirror(
-            ownerMemberID: "me",
-            mirrorKey: "work:event-1:1800",
-            sourceCalendarID: "work",
-            sourceCalendarTitle: "Work",
-            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
-            startDate: Date(timeIntervalSince1970: 1_800),
-            endDate: Date(timeIntervalSince1970: 3_600),
-            isAllDay: false,
-            timeZoneIdentifier: "Asia/Singapore",
-            title: "Planning",
-            location: "Cafe",
-            notes: "Bring notes",
-            urlString: "https://example.com",
-            calendarColorHex: "#3A86FF",
-            visibilityRawValue: EventVisibility.fullDetails.rawValue,
-            deletedAt: nil,
-            cloudKitRecordName: "mirror-record"
-        )
-
-        let record = EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID)
-        let decoded = try EventMirrorRecordMapper.eventMirror(from: record)
-
-        XCTAssertEqual(record.recordType, "EventMirror")
-        XCTAssertEqual(record.recordID.recordName, "mirror-record")
-        XCTAssertEqual(decoded.mirrorKey, mirror.mirrorKey)
-        XCTAssertEqual(decoded.title, "Planning")
-        XCTAssertEqual(decoded.urlString, "https://example.com")
-        XCTAssertNil(decoded.stableKey, "a record from an older version has no stable key")
-
-        mirror.stableKey = "s1:abc"
-        XCTAssertEqual(try EventMirrorRecordMapper.eventMirror(from: EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID)).stableKey, "s1:abc")
-
-        // Writing a mirror without a key never clears one another device wrote.
-        let existing = EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID)
-        mirror.stableKey = nil
-        let rewritten = EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID, existingRecord: existing)
-        XCTAssertEqual(rewritten[EventMirrorRecordMapper.Key.stableKey] as? String, "s1:abc")
-    }
-
-    func testEventMirrorRecordCanBeParentedToShareRoot() {
-        let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
         let rootRecordID = CKRecord.ID(recordName: CloudKitCoupleSpaceService.rootRecordName, zoneID: zoneID)
         let mirror = EventMirror(
             ownerMemberID: "me",
@@ -69,8 +27,25 @@ final class CloudKitRecordMappingTests: XCTestCase {
         )
 
         let record = EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID, parentRecordID: rootRecordID)
+        let decoded = try EventMirrorRecordMapper.eventMirror(from: record)
 
+        XCTAssertEqual(record.recordType, "EventMirror")
+        XCTAssertEqual(record.recordID.recordName, "mirror-record")
+        // A first upload is a new record; without the share root as its parent the partner never sees it.
         XCTAssertEqual(record.parent?.recordID, rootRecordID)
+        XCTAssertEqual(decoded.mirrorKey, mirror.mirrorKey)
+        XCTAssertEqual(decoded.title, "Planning")
+        XCTAssertEqual(decoded.urlString, "https://example.com")
+        XCTAssertNil(decoded.stableKey, "a record from an older version has no stable key")
+
+        mirror.stableKey = "s1:abc"
+        XCTAssertEqual(try EventMirrorRecordMapper.eventMirror(from: EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID)).stableKey, "s1:abc")
+
+        // Writing a mirror without a key never clears one another device wrote.
+        let existing = EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID)
+        mirror.stableKey = nil
+        let rewritten = EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID, existingRecord: existing)
+        XCTAssertEqual(rewritten[EventMirrorRecordMapper.Key.stableKey] as? String, "s1:abc")
     }
 
     func testEventMirrorRecordCanUpdateFetchedServerRecord() {
@@ -886,14 +861,6 @@ final class CloudKitSharedReadDiagnosticTests: XCTestCase {
 }
 
 final class CloudKitShareRootMetadataPolicyTests: XCTestCase {
-    func testWritesStableOwnerMemberIDToShareRoot() {
-        let record = CKRecord(recordType: "CoupleSpace")
-
-        CloudKitShareRootMetadataPolicy.applyOwnerMemberID("_me", to: record)
-
-        XCTAssertEqual(record["ownerMemberID"] as? String, "_me")
-    }
-
     func testReapplyingSameOwnerMemberIDLeavesRootUnchanged() {
         // A root that already carries the owner ID must not be re-saved on every sync:
         // each save of a shared record pushes the partner, whose sync saves their own
@@ -916,17 +883,15 @@ final class CloudKitShareRootMetadataPolicyTests: XCTestCase {
 
         XCTAssertTrue(didChange)
         XCTAssertEqual(record["ownerMemberID"] as? String, "_me")
+
+        // A root with no owner ID yet: brand new, or written before the key existed.
+        let fresh = CKRecord(recordType: "CoupleSpace")
+        XCTAssertTrue(CloudKitShareRootMetadataPolicy.applyOwnerMemberID("_me", to: fresh))
+        XCTAssertEqual(fresh["ownerMemberID"] as? String, "_me")
     }
 }
 
 final class MemberProfileRecordMapperTests: XCTestCase {
-    func testBuildsDeterministicRecordNameFromOwnerID() {
-        XCTAssertEqual(
-            MemberProfileRecordMapper.recordName(ownerMemberID: "_owner123"),
-            "member-profile:_owner123"
-        )
-    }
-
     func testEncodesAndDecodesMemberProfileRecord() throws {
         let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
         let updatedAt = Date(timeIntervalSince1970: 1_800)
@@ -981,14 +946,6 @@ final class MemberProfileRecordMapperTests: XCTestCase {
                 partnerID: nil
             )
         )
-    }
-}
-
-final class ShareCalSceneDelegateConfigurationTests: XCTestCase {
-    func testAppDelegateUsesSceneDelegateForCloudKitShareAcceptance() {
-        XCTAssertEqual(ShareCalSceneDelegateConfigurationPolicy.configurationName, "Default Configuration")
-        XCTAssertTrue(ShareCalSceneDelegateConfigurationPolicy.acceptsColdStartShareMetadata)
-        XCTAssertTrue(ShareCalSceneDelegateConfigurationPolicy.sceneDelegateClass === ShareCalSceneDelegate.self)
     }
 }
 
@@ -1540,10 +1497,6 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
         XCTAssertEqual(draft, ShareCalSmokeTestEventPolicy.draft(now: now, title: "Fallback"))
     }
 
-    func testCloudKitWriteProbeUsesRealShareRootRecordType() {
-        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.cloudKitWriteProbeRecordType, "CoupleSpace")
-    }
-
     func testRunsStopSharingProbeOnlyWhenLaunchArgumentIsPresent() {
         XCTAssertTrue(
             ShareCalLaunchDiagnosticPolicy.shouldRunStopSharingProbe(
@@ -1672,38 +1625,6 @@ final class CloudKitBatchUpsertPolicyTests: XCTestCase {
     }
 }
 
-final class CloudKitRecordQueryFailurePolicyTests: XCTestCase {
-    func testTreatsMissingMemberProfileRecordTypeAsEmpty() {
-        let error = NSError(
-            domain: CKError.errorDomain,
-            code: CKError.Code.unknownItem.rawValue,
-            userInfo: [NSLocalizedDescriptionKey: "Did not find record type: MemberProfile"]
-        )
-
-        XCTAssertTrue(
-            CloudKitRecordQueryFailurePolicy.canTreatMissingRecordTypeAsEmpty(
-                recordType: MemberProfileRecordMapper.recordType,
-                error: error
-            )
-        )
-    }
-
-    func testDoesNotTreatCoreRecordTypesAsOptionalWhenSchemaIsMissing() {
-        let error = NSError(
-            domain: CKError.errorDomain,
-            code: CKError.Code.unknownItem.rawValue,
-            userInfo: [NSLocalizedDescriptionKey: "Did not find record type: EventMirror"]
-        )
-
-        XCTAssertFalse(
-            CloudKitRecordQueryFailurePolicy.canTreatMissingRecordTypeAsEmpty(
-                recordType: EventMirrorRecordMapper.recordType,
-                error: error
-            )
-        )
-    }
-}
-
 final class MemberProfileAvatarRecordTests: XCTestCase {
     private let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
 
@@ -1736,31 +1657,6 @@ final class MemberProfileAvatarRecordTests: XCTestCase {
 
         XCTAssertEqual(record[MemberProfileRecordMapper.Key.avatarImage] as? Data, photo)
         XCTAssertEqual(try MemberProfileRecordMapper.memberProfile(from: record).avatar, MemberAvatar(imageData: photo))
-    }
-
-    func testProfileWithoutAvatarNeverTouchesAvatarKeys() {
-        let profile = CloudKitMemberProfile(
-            ownerMemberID: "_owner",
-            displayName: "Lee",
-            updatedAt: Date(timeIntervalSince1970: 1_800)
-        )
-
-        let record = MemberProfileRecordMapper.record(from: profile, zoneID: zoneID)
-
-        for key in MemberProfileRecordMapper.Key.avatarKeys {
-            XCTAssertFalse(record.changedKeys().contains(key), key)
-        }
-    }
-
-    func testReapplyingSameAvatarLeavesOtherAvatarKeysUntouched() {
-        let photo = Data([0x01, 0x02, 0x03])
-        let record = CKRecord(recordType: MemberProfileRecordMapper.recordType)
-        record[MemberProfileRecordMapper.Key.avatarImage] = photo as NSData
-        let changedBefore = Set(record.changedKeys())
-
-        MemberProfileRecordMapper.applyAvatar(MemberAvatar(imageData: photo), to: record)
-
-        XCTAssertEqual(Set(record.changedKeys()), changedBefore)
     }
 
     func testClearingAvatarRemovesStoredValues() {

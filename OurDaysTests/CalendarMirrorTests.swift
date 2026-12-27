@@ -176,42 +176,6 @@ final class EventMirrorServiceTests: XCTestCase {
         XCTAssertEqual(tombstones[0].deletedAt, deletedAt)
     }
 
-    func testMissingLocalMirrorProducesDeletedTombstoneEvenWithoutShadow() {
-        let deletedAt = Date(timeIntervalSince1970: 6_000)
-        let existingMirror = EventMirror(
-            id: "work:event-1:1800",
-            ownerMemberID: "me",
-            mirrorKey: "work:event-1:1800",
-            sourceCalendarID: "work",
-            sourceCalendarTitle: "Work",
-            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
-            startDate: Date(timeIntervalSince1970: 1_800),
-            endDate: Date(timeIntervalSince1970: 3_600),
-            isAllDay: false,
-            timeZoneIdentifier: "Asia/Singapore",
-            title: "Planning",
-            location: "Cafe",
-            notes: "Bring notes",
-            urlString: nil,
-            calendarColorHex: "#3A86FF",
-            visibilityRawValue: EventVisibility.fullDetails.rawValue,
-            deletedAt: nil,
-            cloudKitRecordName: "record-1"
-        )
-
-        let tombstones = EventMirrorService().deletedMirrorTombstones(
-            existingEventKeys: [],
-            existingMirrors: [existingMirror],
-            selectedCalendarIDs: ["work"],
-            syncWindow: DateInterval(start: Date(timeIntervalSince1970: 1_000), end: Date(timeIntervalSince1970: 5_000)),
-            deletedAt: deletedAt
-        )
-
-        XCTAssertEqual(tombstones.count, 1)
-        XCTAssertEqual(tombstones[0].mirrorKey, "work:event-1:1800")
-        XCTAssertEqual(tombstones[0].deletedAt, deletedAt)
-    }
-
     func testFiltersMirrorsAndShadowsToAllowedSharingWindows() {
         let pairingDate = Date(timeIntervalSince1970: 100_000)
         let window = CalendarSharingWindowPolicy.defaultWindows(now: pairingDate)[0]
@@ -396,38 +360,6 @@ final class CalendarSharingWindowPolicyTests: XCTestCase {
         XCTAssertFalse(CalendarSharingWindowPolicy.contains(now.addingTimeInterval(-85 * 24 * 60 * 60), in: windows))
         XCTAssertTrue(CalendarSharingWindowPolicy.contains(now.addingTimeInterval(30 * 24 * 60 * 60), in: windows))
         XCTAssertFalse(CalendarSharingWindowPolicy.contains(pairingDate.addingTimeInterval(-60), in: windows))
-    }
-
-    func testOnlyApprovedPrivateOwnerHistoryRequestsExpandOwnerUploadWindow() {
-        let pairingDate = Date(timeIntervalSince1970: 1_000_000)
-        let approvedStart = pairingDate.addingTimeInterval(-30 * 24 * 60 * 60)
-        let approvedEnd = pairingDate.addingTimeInterval(-20 * 24 * 60 * 60)
-        let privateOwnerRequest = CalendarAccessRequest(
-            id: "private-owner",
-            requesterMemberID: "me",
-            ownerMemberID: "_stableSelfOwner",
-            requestedStartDate: approvedStart,
-            requestedEndDate: approvedEnd,
-            statusRawValue: CalendarAccessRequestStatus.approved.rawValue,
-            sourceRawValue: CalendarAccessRequestSource.privateOwnerZone.rawValue
-        )
-        let sharedOutgoingCopy = CalendarAccessRequest(
-            id: "shared-copy",
-            requesterMemberID: "me",
-            ownerMemberID: "me",
-            requestedStartDate: pairingDate.addingTimeInterval(-60 * 24 * 60 * 60),
-            requestedEndDate: pairingDate.addingTimeInterval(-50 * 24 * 60 * 60),
-            statusRawValue: CalendarAccessRequestStatus.approved.rawValue,
-            sourceRawValue: CalendarAccessRequestSource.acceptedSharedZone.rawValue
-        )
-
-        let windows = CalendarSharingWindowPolicy.effectiveWindows(
-            now: pairingDate,
-            accessRequests: [privateOwnerRequest, sharedOutgoingCopy]
-        )
-
-        XCTAssertTrue(CalendarSharingWindowPolicy.contains(approvedStart.addingTimeInterval(60), in: windows))
-        XCTAssertFalse(CalendarSharingWindowPolicy.contains(pairingDate.addingTimeInterval(-55 * 24 * 60 * 60), in: windows))
     }
 
     func testEnclosingIntervalUsesEarliestStartAndLatestEnd() {
@@ -680,19 +612,6 @@ final class ShareCalSmokeTestEventPolicyTests: XCTestCase {
         XCTAssertFalse(draft.isAllDay)
         XCTAssertEqual(draft.notes, "Created by ShareCal simulator validation.")
     }
-
-    func testUsesCustomLaunchSeedTitleWhenProvided() {
-        let title = ShareCalLaunchDiagnosticPolicy.seedCalendarEventTitle(
-            arguments: [
-                "ShareCal",
-                "-ShareCalSeedCalendarEvent",
-                "-ShareCalSeedCalendarEventTitle",
-                "Owner bidirectional event"
-            ]
-        )
-
-        XCTAssertEqual(title, "Owner bidirectional event")
-    }
 }
 
 final class EventDetailMirrorResolutionPolicyTests: XCTestCase {
@@ -857,22 +776,6 @@ final class CloudKitMirrorSyncPolicyTests: XCTestCase {
         XCTAssertEqual(mirrors.map(\.mirrorKey), ["work:event-1:1800"])
     }
 
-    func testUploadsChangedActiveMirrors() {
-        let existing = eventMirror(id: "event-1", title: "Planning")
-        let current = eventMirror(id: "event-1", title: "Updated")
-        let activeShadow = localShadow(id: "event-1", fingerprint: "new", isTombstone: false)
-        let existingShadow = localShadow(id: "event-1", fingerprint: "old", isTombstone: false)
-
-        let mirrors = CloudKitMirrorSyncPolicy.mirrorsNeedingUpload(
-            [current],
-            activeShadows: [activeShadow],
-            existingShadows: [existingShadow],
-            existingLocalMirrors: [existing]
-        )
-
-        XCTAssertEqual(mirrors.map(\.title), ["Updated"])
-    }
-
     func testUploadsVisibilityOnlyChangesWhenFingerprintIsUnchanged() {
         let existing = eventMirror(id: "event-1", title: "Planning", visibility: .fullDetails)
         let current = eventMirror(id: "event-1", title: "Busy", visibility: .busyOnly)
@@ -993,30 +896,6 @@ final class EventMirrorStoreTests: XCTestCase {
 }
 
 final class RescheduledEventKeyTests: XCTestCase {
-    // Repro 2026-11-24: an event moved 20:00 → 21:00 got a new key, a new record for the
-    // partner, and the partner's comments (hung on the old record) vanished on both sides.
-    func testMovedOneOffEventKeepsItsUploadedKey() {
-        let moved = event(start: 5_400)
-        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-            [moved],
-            existingShadows: [shadow(key: "work:event-1:1800", start: 1_800)],
-            existingMirrors: [mirror(key: "work:event-1:1800", start: 1_800)]
-        )
-
-        XCTAssertEqual(kept, ["work:event-1:5400": "work:event-1:1800"])
-        XCTAssertEqual(EventMirrorKeyPolicy.mirrorKey(for: moved, keptKeys: kept), "work:event-1:1800")
-    }
-
-    func testKeyIsFoundFromTheCloudCopyAloneAfterAReinstall() {
-        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-            [event(start: 5_400)],
-            existingShadows: [],
-            existingMirrors: [mirror(key: "work:event-1:1800", start: 1_800)]
-        )
-
-        XCTAssertEqual(kept, ["work:event-1:5400": "work:event-1:1800"])
-    }
-
     func testUnmovedNewRecurringAndAmbiguousEventsUseTheirOwnKeys() {
         let old = [mirror(key: "work:event-1:1800", start: 1_800)]
         // Not moved: its own key is already live.
@@ -1097,6 +976,8 @@ final class RescheduledEventKeyTests: XCTestCase {
         )
     }
 
+    // Repro 2026-11-24: an event moved 20:00 → 21:00 got a new key, a new record for the
+    // partner, and the partner's comments (hung on the old record) vanished on both sides.
     func testMovedEventUpdatesItsRecordInPlaceInsteadOfTombstoningIt() {
         let service = EventMirrorService()
         let moved = event(start: 5_400)

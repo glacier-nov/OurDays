@@ -317,10 +317,6 @@ enum CloudKitForegroundQueryPolicy {
 }
 
 enum CloudKitRecordQueryFailurePolicy {
-    static func canTreatMissingRecordTypeAsEmpty(recordType: String, error: Error) -> Bool {
-        recordType == MemberProfileRecordMapper.recordType && isMissingRecordType(error)
-    }
-
     /// The user's own `CoupleSpace` zone does not exist yet (nothing was ever shared from
     /// this account) or was deleted. Reading it must read as "no records", not fail.
     static func isMissingZone(_ error: Error) -> Bool {
@@ -335,23 +331,6 @@ enum CloudKitRecordQueryFailurePolicy {
         default:
             return false
         }
-    }
-
-    static func isMissingRecordType(_ error: Error) -> Bool {
-        let nsError = error as NSError
-        guard nsError.domain == CKError.errorDomain,
-              CKError.Code(rawValue: nsError.code) == .unknownItem else {
-            return false
-        }
-
-        let description = [
-            nsError.localizedDescription,
-            nsError.userInfo["ServerErrorDescription"] as? String,
-            nsError.userInfo[NSDebugDescriptionErrorKey] as? String
-        ]
-        .compactMap { $0 }
-        .joined(separator: " ")
-        return description.localizedCaseInsensitiveContains("Did not find record type")
     }
 }
 

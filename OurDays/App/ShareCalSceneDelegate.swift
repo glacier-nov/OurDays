@@ -118,7 +118,6 @@ final class ShareCalSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 enum ShareCalSceneDelegateConfigurationPolicy {
     static let configurationName = "Default Configuration"
-    static let acceptsColdStartShareMetadata = true
 
     static var sceneDelegateClass: AnyClass {
         ShareCalSceneDelegate.self

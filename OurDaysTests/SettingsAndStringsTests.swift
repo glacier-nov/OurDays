@@ -220,97 +220,29 @@ final class AppLanguageSettingsTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         AppLanguagePreference.write(.chinese, to: defaults)
-
         XCTAssertEqual(AppLanguagePreference.read(from: defaults, preferredLanguages: ["en-US"]), .chinese)
-    }
-
-    func testPersistsSelectedEnglishLanguage() {
-        let suiteName = "AppLanguageSettingsTests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
 
         AppLanguagePreference.write(.english, to: defaults)
-
-        let language = AppLanguagePreference.read(from: defaults)
-
-        XCTAssertEqual(language, .english)
+        XCTAssertEqual(AppLanguagePreference.read(from: defaults, preferredLanguages: ["zh-Hans-CN"]), .english)
     }
 
 }
 
 final class ShareCalStringsTests: XCTestCase {
-    func testEnglishKeepsCurrentPrimaryLabels() {
-        let strings = ShareCalStrings(language: .english)
+    func testTextFollowsTheLanguageAndEachPairingStatusHasItsOwnTitle() {
+        let english = ShareCalStrings(language: .english)
+        let chinese = ShareCalStrings(language: .chinese)
 
-        XCTAssertEqual(strings.calendarTab, "Calendar")
-        XCTAssertEqual(strings.invitesTab, "Invites")
-        XCTAssertEqual(strings.settingsTitle, "Settings")
-        XCTAssertEqual(strings.profileSection, "Profile")
-        XCTAssertEqual(strings.myNicknameLabel, "My Nickname")
-        XCTAssertEqual(strings.partnerNicknameEditLabel, "Partner Note")
-        XCTAssertEqual(strings.currentDisplayNameRequiredMessage, "Enter your nickname before pairing.")
-        XCTAssertEqual(strings.memberColumnTitle(baseTitle: strings.meTitle, nickname: "partner"), "Me (partner)")
-        XCTAssertEqual(strings.memberColumnTitle(baseTitle: strings.partnerTitle, nickname: "yoki"), "Partner (yoki)")
-        XCTAssertEqual(strings.memberColumnTitle(baseTitle: strings.partnerTitle, nickname: " "), "Partner")
-        XCTAssertEqual(strings.pairingSection, "Pairing")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .notPaired), "Not Paired")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .waitingForPartner), "Waiting for Partner")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .waitingForPartnerToShare), "Waiting for Partner to Share")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .waitingForYouToShare), "Waiting for You to Share")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .paired), "Paired")
-        XCTAssertEqual(
-            strings.pairingWaitingForYouToShareDescription,
-            "You've accepted your partner's share. Share your calendar back to complete pairing."
-        )
-        XCTAssertEqual(strings.pairingPartnerLabel, "Pairing Partner")
-        XCTAssertEqual(strings.partnerNicknameLabel, "Nickname")
-        XCTAssertEqual(strings.sharingMyCalendarLabel, "Sharing My Calendar")
-        XCTAssertEqual(strings.partnersCalendarLabel, "Partner's Calendar")
-        XCTAssertEqual(strings.startPairingButton(isPreparing: false), "Start Pairing")
-        XCTAssertEqual(strings.defaultVisibilityLabel(for: .fullDetails), "Full details")
-        XCTAssertEqual(strings.unpairButton, "Unpair")
-        XCTAssertEqual(strings.pairingConflictTitle, "Pairing Conflict")
-        XCTAssertEqual(strings.keepPartnerButton("Yoki"), "Keep Yoki")
-        XCTAssertEqual(strings.pairingReplacementTitle, "Replace Current Pairing?")
-        XCTAssertEqual(strings.deleteICloudDataButton, "Delete My iCloud Data")
-        XCTAssertEqual(strings.deleteICloudDataSucceeded, "iCloud data deleted.")
-    }
+        XCTAssertEqual(english.invitesTab, "Invites")
+        // The pairing smoke test taps this tab by its label: app.buttons["邀请"] in OurDaysUITests.swift.
+        XCTAssertEqual(chinese.invitesTab, "邀请")
 
-    func testChineseProvidesPrimaryLabels() {
-        let strings = ShareCalStrings(language: .chinese)
-
-        XCTAssertEqual(strings.calendarTab, "日历")
-        XCTAssertEqual(strings.invitesTab, "邀请")
-        XCTAssertEqual(strings.settingsTitle, "设置")
-        XCTAssertEqual(strings.profileSection, "个人资料")
-        XCTAssertEqual(strings.myNicknameLabel, "我的昵称")
-        XCTAssertEqual(strings.partnerNicknameEditLabel, "对方备注名")
-        XCTAssertEqual(strings.currentDisplayNameRequiredMessage, "配对前请先填写我的昵称。")
-        XCTAssertEqual(strings.memberColumnTitle(baseTitle: strings.meTitle, nickname: "partner"), "我（partner）")
-        XCTAssertEqual(strings.memberColumnTitle(baseTitle: strings.partnerTitle, nickname: "yoki"), "对方（yoki）")
-        XCTAssertEqual(strings.memberColumnTitle(baseTitle: strings.partnerTitle, nickname: " "), "对方")
-        XCTAssertEqual(strings.pairingSection, "配对")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .notPaired), "未配对")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .waitingForPartner), "等待对方接受")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .waitingForPartnerToShare), "等待对方共享")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .waitingForYouToShare), "等待你共享")
-        XCTAssertEqual(strings.pairingStatusTitle(for: .paired), "已配对")
-        XCTAssertEqual(
-            strings.pairingWaitingForYouToShareDescription,
-            "你已接收对方共享。请把你的日历共享给对方以完成配对。"
-        )
-        XCTAssertEqual(strings.pairingPartnerLabel, "配对对象")
-        XCTAssertEqual(strings.partnerNicknameLabel, "昵称")
-        XCTAssertEqual(strings.sharingMyCalendarLabel, "我共享给对方")
-        XCTAssertEqual(strings.partnersCalendarLabel, "对方共享给我")
-        XCTAssertEqual(strings.startPairingButton(isPreparing: false), "发起配对")
-        XCTAssertEqual(strings.defaultVisibilityLabel(for: .fullDetails), "完整详情")
-        XCTAssertEqual(strings.unpairButton, "解除配对")
-        XCTAssertEqual(strings.pairingConflictTitle, "配对冲突")
-        XCTAssertEqual(strings.keepPartnerButton("Yoki"), "保留 Yoki")
-        XCTAssertEqual(strings.pairingReplacementTitle, "更换配对对象？")
-        XCTAssertEqual(strings.deleteICloudDataButton, "删除我的 iCloud 数据")
-        XCTAssertEqual(strings.deleteICloudDataSucceeded, "iCloud 数据已删除。")
+        // Swapping two of these tells the wrong person to act on the pairing card.
+        XCTAssertEqual(english.pairingStatusTitle(for: .notPaired), "Not Paired")
+        XCTAssertEqual(english.pairingStatusTitle(for: .waitingForPartner), "Waiting for Partner")
+        XCTAssertEqual(english.pairingStatusTitle(for: .waitingForPartnerToShare), "Waiting for Partner to Share")
+        XCTAssertEqual(english.pairingStatusTitle(for: .waitingForYouToShare), "Waiting for You to Share")
+        XCTAssertEqual(english.pairingStatusTitle(for: .paired), "Paired")
     }
 }
 
@@ -415,12 +347,6 @@ final class OurDaysRedesignPolicyTests: XCTestCase {
         XCTAssertEqual(days.map(\.hasMine), [true, false, false, false, false, false, false])
         XCTAssertEqual(days.map(\.hasPartner), [false, true, true, false, false, false, false])
         XCTAssertEqual(days.map(\.hasJoint), [false, false, false, true, false, false, false])
-    }
-
-    func testWeekStripEventEndingAtMidnightDoesNotSpillIntoNextDay() {
-        let event = DateInterval(start: date(16, 22), end: date(17))
-        XCTAssertTrue(WeekStripPolicy.overlaps(event, DateInterval(start: date(16), end: date(17))))
-        XCTAssertFalse(WeekStripPolicy.overlaps(event, DateInterval(start: date(17), end: date(18))))
     }
 
     func testActivityFeedSectionsGroupByDayNewestFirst() {

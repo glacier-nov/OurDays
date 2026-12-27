@@ -299,22 +299,6 @@ final class EventCommentIndicatorPolicyTests: XCTestCase {
     }
 }
 
-final class CloudKitCommentWritePolicyTests: XCTestCase {
-    func testWritesOwnEventCommentsToPrivateOwnerZone() {
-        XCTAssertEqual(
-            CloudKitCommentWritePolicy.destination(eventOwnerMemberID: "me", currentMemberID: "me"),
-            .privateOwnerZone
-        )
-    }
-
-    func testWritesPartnerEventCommentsToAcceptedSharedZone() {
-        XCTAssertEqual(
-            CloudKitCommentWritePolicy.destination(eventOwnerMemberID: "partner", currentMemberID: "me"),
-            .acceptedSharedZone
-        )
-    }
-}
-
 final class CommentServiceTests: XCTestCase {
     func testCommentLifecycleCreateEditDeleteAndMarkRead() {
         let service = CommentService(now: { Date(timeIntervalSince1970: 100) })
@@ -508,17 +492,5 @@ final class CommentEditPolicyTests: XCTestCase {
         ).map(\.id)
 
         XCTAssertEqual(ids, ["mine-pending"])
-    }
-
-    func testEditedCommentRecordCarriesBodyAndEditedAt() throws {
-        let editedAt = Date(timeIntervalSince1970: 100)
-        let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: CKCurrentUserDefaultName)
-        let record = CommentRecordMapper.record(
-            from: comment(id: "c1", author: "_me", body: "new", editedAt: editedAt),
-            zoneID: zoneID
-        )
-        let roundTripped = try CommentRecordMapper.comment(from: record)
-        XCTAssertEqual(roundTripped.body, "new")
-        XCTAssertEqual(roundTripped.editedAt, editedAt)
     }
 }

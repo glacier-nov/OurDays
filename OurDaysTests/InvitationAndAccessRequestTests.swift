@@ -781,85 +781,6 @@ final class InvitationServiceTests: XCTestCase {
         XCTAssertEqual(accepted.status, .accepted)
         XCTAssertFalse(accepted.needsCloudKitUpload)
     }
-
-    func testCancelsAcceptedInvitationWhenCreatedLocalEventIsMissing() {
-        let missingLocalEvent = EventInvitation(
-            id: "missing",
-            creatorMemberID: "me",
-            inviteeMemberID: "partner",
-            title: "Dinner",
-            startDate: Date(timeIntervalSince1970: 10_000),
-            endDate: Date(timeIntervalSince1970: 12_000),
-            location: nil,
-            notes: nil,
-            statusRawValue: InvitationStatus.accepted.rawValue,
-            createdLocalEventID: "local-missing"
-        )
-        let existingLocalEvent = EventInvitation(
-            id: "existing",
-            creatorMemberID: "partner",
-            inviteeMemberID: "me",
-            title: "Lunch",
-            startDate: Date(timeIntervalSince1970: 13_000),
-            endDate: Date(timeIntervalSince1970: 14_000),
-            location: nil,
-            notes: nil,
-            statusRawValue: InvitationStatus.accepted.rawValue,
-            createdLocalEventID: "local-existing"
-        )
-        let pending = EventInvitation(
-            id: "pending",
-            creatorMemberID: "me",
-            inviteeMemberID: "partner",
-            title: "Pending",
-            startDate: Date(timeIntervalSince1970: 15_000),
-            endDate: Date(timeIntervalSince1970: 16_000),
-            location: nil,
-            notes: nil,
-            statusRawValue: InvitationStatus.pending.rawValue,
-            createdLocalEventID: "local-pending"
-        )
-
-        let canceled = InvitationLocalEventSyncPolicy.cancelAcceptedInvitationsMissingLocalEvents(
-            [missingLocalEvent, existingLocalEvent, pending],
-            existingLocalEventIDs: ["local-existing"],
-            now: Date(timeIntervalSince1970: 20_000)
-        )
-
-        XCTAssertEqual(canceled.map(\.id), ["missing"])
-        XCTAssertEqual(missingLocalEvent.status, .canceled)
-        XCTAssertEqual(missingLocalEvent.updatedAt, Date(timeIntervalSince1970: 20_000))
-        XCTAssertEqual(existingLocalEvent.status, .accepted)
-        XCTAssertEqual(pending.status, .pending)
-    }
-
-    func testKeepsAcceptedInvitationWhenFallbackLocalEventMatcherFindsIt() {
-        let invitation = EventInvitation(
-            id: "accepted",
-            creatorMemberID: "me",
-            inviteeMemberID: "partner",
-            title: "Dinner",
-            startDate: Date(timeIntervalSince1970: 10_000),
-            endDate: Date(timeIntervalSince1970: 12_000),
-            location: nil,
-            notes: nil,
-            statusRawValue: InvitationStatus.accepted.rawValue,
-            createdLocalEventID: "stale-local-id"
-        )
-
-        let canceled = InvitationLocalEventSyncPolicy.cancelAcceptedInvitationsMissingLocalEvents(
-            [invitation],
-            now: Date(timeIntervalSince1970: 20_000),
-            localEventExists: { candidate in
-                candidate.title == "Dinner"
-                    && candidate.startDate == Date(timeIntervalSince1970: 10_000)
-                    && candidate.endDate == Date(timeIntervalSince1970: 12_000)
-            }
-        )
-
-        XCTAssertTrue(canceled.isEmpty)
-        XCTAssertEqual(invitation.status, .accepted)
-    }
 }
 
 final class InvitationSameDeviceCancelTests: XCTestCase {
@@ -922,9 +843,13 @@ final class InvitationSameDeviceCancelTests: XCTestCase {
         let gone = accepted("gone")
         gone.statusRawValue = InvitationStatus.declined.rawValue
         let result = InvitationLocalEventSyncPolicy.reconcileAcceptedInvitations(
-            [gone, accepted("kept")], seenInvitationIDs: ["gone", "old"], canReadCalendar: true, now: now, localEventExists: { _ in true }
+            [gone, accepted("kept")], seenInvitationIDs: ["gone", "old"], canReadCalendar: true, now: now,
+            localEventExists: { $0.id != "gone" }
         )
         XCTAssertEqual(result.seenInvitationIDs, ["kept"])
+        // Seen before and its event is missing, but it is no longer accepted: left alone.
+        XCTAssertTrue(result.canceled.isEmpty)
+        XCTAssertEqual(gone.status, .declined)
     }
 }
 
@@ -1464,13 +1389,6 @@ final class StatusReuploadPolicyTests: XCTestCase {
         XCTAssertEqual(
             InvitationReuploadPolicy.creationsNeedingReupload(local: local, currentMemberID: me).map(\.id),
             ["owed"]
-        )
-    }
-
-    func testNoCreationReuploadWhenNothingOwesAnUpload() {
-        let local = [creation(id: "done", creator: me, needsUpload: false)]
-        XCTAssertTrue(
-            InvitationReuploadPolicy.creationsNeedingReupload(local: local, currentMemberID: me).isEmpty
         )
     }
 

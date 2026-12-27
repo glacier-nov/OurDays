@@ -76,18 +76,6 @@ enum CalendarDateNavigationPolicy {
         CalendarDateSelectionResult(selectedDate: date, mode: .day)
     }
 
-    static func title(for selectedDate: Date, mode: CalendarMode, calendar: Calendar = .current) -> String {
-        switch mode {
-        case .day:
-            return selectedDate.formatted(date: .abbreviated, time: .omitted)
-        case .week:
-            let interval = calendar.dateInterval(of: .weekOfYear, for: selectedDate)
-                ?? DateInterval(start: selectedDate, duration: 7 * 24 * 60 * 60)
-            let end = calendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.end
-            return "\(interval.start.formatted(date: .abbreviated, time: .omitted)) - \(end.formatted(date: .abbreviated, time: .omitted))"
-        }
-    }
-
     static func compactTitle(
         for selectedDate: Date,
         mode: CalendarMode,

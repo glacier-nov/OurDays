@@ -74,7 +74,7 @@ CloudKit Schema 定义在 [`CloudKit/ShareCalSchema.ckdb`](../CloudKit/ShareCalS
 - **UI 与平台**：SwiftUI（`@Observable`），零第三方依赖，支持 **iOS 18.0+**（iPhone，含折叠屏与宽屏适配）与 **macOS 15.0+**（Mac Catalyst，提供 Mac App Store 与 Apple 公证 DMG 两种渠道）。
 - **本地存储**：SwiftData（纯本地缓存，`cloudKitDatabase: .none`）+ `UserDefaults`（`SettingsStore`）。
 - **云同步与日历**：原生 CloudKit API（`CKModifyRecordsOperation`、`CKFetchRecordZoneChangesOperation`、`CKShare`、数据库与查询订阅，**不使用 `CKSyncEngine` 或 SwiftData CloudKit 自动同步**）+ EventKit。
-- **测试规模**：**552 个 XCTest 单元测试**（直接编译非 UI 源码，无需 mock CloudKit）+ **7 个 XCUITest**（3 个 CI 可运行基础 UI 测试 + 3 个双模拟器配对冒烟 UI 测试 + 1 个仅由脚本驱动的模拟器 iCloud 重登录测试）。
+- **测试规模**：**565 个 XCTest 单元测试**（直接编译非 UI 源码，无需 mock CloudKit）+ **7 个 XCUITest**（3 个 CI 可运行基础 UI 测试 + 3 个双模拟器配对冒烟 UI 测试 + 1 个仅由脚本驱动的模拟器 iCloud 重登录测试）。
 
 ### 目录结构
 
@@ -144,7 +144,7 @@ OurDays/
 │       ├── Assets.xcassets                应用图标与主题色
 │       ├── ShareCalStrings.swift          手写中英双语文案与备案/版本信息
 │       └── InfoPlist.xcstrings            系统日历权限中英本地化说明
-├── OurDaysTests/                          552 个 XCTest 单测（9 个领域文件，无 @testable import）
+├── OurDaysTests/                          565 个 XCTest 单测（9 个领域文件，无 @testable import）
 │   ├── PairingTests.swift                 CloudKitTests.swift / SyncTests.swift
 │   ├── CalendarMirrorTests.swift          InvitationAndAccessRequestTests.swift / CommentTests.swift
 │   └── DayTimelineAndNavigationTests.swift ActivityAndNotificationTests.swift / SettingsAndStringsTests.swift
@@ -166,5 +166,5 @@ OurDays/
 ### CI 工作流（`.github/workflows/ios-ci.yml`）
 
 - **纯文档变更跳过**：仅修改 `**.md`、`docs/**` 或 `LICENSE` 时通过 `paths-ignore` 跳过 macOS runner。
-- **Pull Request（面向 `main`）**：并行执行两项任务——直接在 `macos-15` 上以 **Mac Catalyst** 运行 `OurDaysTests` 全部 552 个单元测试（免去创建/启动 iOS 模拟器的数分钟耗时），以及无签名构建通用架构（`arm64 x86_64`）Release 版 Mac Catalyst App，防止 iOS 专属 API 破坏 Mac 构建。
+- **Pull Request（面向 `main`）**：并行执行两项任务——直接在 `macos-15` 上以 **Mac Catalyst** 运行 `OurDaysTests` 全部 565 个单元测试（免去创建/启动 iOS 模拟器的数分钟耗时），以及无签名构建通用架构（`arm64 x86_64`）Release 版 Mac Catalyst App，防止 iOS 专属 API 破坏 Mac 构建。
 - **推送到 `main` 与手动触发**：创建并启动 iOS Simulator，运行 `OurDays` scheme 的全部单元测试与 3 个 CI 可运行 UI 测试（失败时自动重试，最多 3 次），同时并行构建通用架构 Release 版 Mac Catalyst App。需要登录 iCloud 账号的双模拟器冒烟测试仅在本地运行。
