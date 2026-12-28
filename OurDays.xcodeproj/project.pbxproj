@@ -10,6 +10,9 @@
 		11A000010000000000000001 /* OurDaysApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A000020000000000000001 /* OurDaysApp.swift */; };
 		11E1A0020000000000000001 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 11E1A0010000000000000001 /* InfoPlist.xcstrings */; };
 		11A000030000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 11A000040000000000000001 /* Assets.xcassets */; };
+		204551D529CEA221887C6D3D /* ZoneCities-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 48645E59205CB3658770E3D9 /* ZoneCities-LICENSE.txt */; };
+		6BC6F2EB85FBEDCDBD82C5BC /* ZoneCities.tsv in Resources */ = {isa = PBXBuildFile; fileRef = DC7481B316D99D89BFCE238C /* ZoneCities.tsv */; };
+		374F5F48AD9B0B082AFC9A3D /* ZoneCities.tsv in Resources */ = {isa = PBXBuildFile; fileRef = DC7481B316D99D89BFCE238C /* ZoneCities.tsv */; };
 		11A000070000000000000001 /* OurDaysUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A000080000000000000001 /* OurDaysUITests.swift */; };
 		11A0000E0000000000000099 /* SimulatorICloudSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A0000F0000000000000099 /* SimulatorICloudSignInTests.swift */; };
 		11A000490000000000000001 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A000480000000000000001 /* Models.swift */; };
@@ -65,7 +68,9 @@
 		5AC44A18CE6F4DA5B07F1031 /* DayTimelineScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */; };
 		5AC44A18CE6F4DA5B07F1032 /* DayTimelineScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */; };
 		0B1ED204302BB849A2018D11 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
+		519C9B19A03A0F40DFC7F6C9 /* ZoneSearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4869DE64419E6B837F6BA17 /* ZoneSearchIndex.swift */; };
 		0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
+		BDC7999F6440FB0BC8F888DD /* ZoneSearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4869DE64419E6B837F6BA17 /* ZoneSearchIndex.swift */; };
 		11B878A014AAEA2ABE2F5638 /* DayTimelinePolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */; };
 		5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */; };
 		11BD32D8ED558041BB9FE248 /* InvitationAndAccessRequestPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */; };
@@ -83,6 +88,7 @@
 		11B91A89FBF07E983A4EB166 /* CloudKitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */; };
 		11B24719CE453569DF127ED6 /* CommentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B3677793920C4187367FED /* CommentTests.swift */; };
 		11B1BB95DF50A1C4ED0D6BDE /* DayTimelineAndNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */; };
+		3D56B3ABD0504407D492E6FF /* ZoneSearchIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */; };
 		11B2884042463B3A440D8931 /* InvitationAndAccessRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */; };
 		11BFA6FDC0F6D9A6CB35DC3E /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */; };
 		11B621B4823D90D16B9CC27E /* SettingsAndStringsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B140A0665519028BFA9BC4 /* SettingsAndStringsTests.swift */; };
@@ -122,6 +128,8 @@
 		11A000020000000000000001 /* OurDaysApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysApp.swift; sourceTree = "<group>"; };
 		11E1A0010000000000000001 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		11A000040000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		48645E59205CB3658770E3D9 /* ZoneCities-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ZoneCities-LICENSE.txt; sourceTree = "<group>"; };
+		DC7481B316D99D89BFCE238C /* ZoneCities.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = ZoneCities.tsv; sourceTree = "<group>"; };
 		11A000080000000000000001 /* OurDaysUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysUITests.swift; sourceTree = "<group>"; };
 		11A0000F0000000000000099 /* SimulatorICloudSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatorICloudSignInTests.swift; sourceTree = "<group>"; };
 		11A000130000000000000001 /* OurDays.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OurDays.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -170,6 +178,7 @@
 		5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZonedDayTimeline.swift; sourceTree = "<group>"; };
 		5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelineScale.swift; sourceTree = "<group>"; };
 		0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarDisplayPreferences.swift; sourceTree = "<group>"; };
+		D4869DE64419E6B837F6BA17 /* ZoneSearchIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneSearchIndex.swift; sourceTree = "<group>"; };
 		11B58F13780D4B0FB9789416 /* InvitationAndAccessRequestPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvitationAndAccessRequestPolicies.swift; sourceTree = "<group>"; };
 		11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemberIdentityPolicies.swift; sourceTree = "<group>"; };
 		11B4E126BDD4A88C7B8DA4AE /* PairingPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingPolicies.swift; sourceTree = "<group>"; };
@@ -180,6 +189,7 @@
 		11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitTests.swift; sourceTree = "<group>"; };
 		11B3677793920C4187367FED /* CommentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentTests.swift; sourceTree = "<group>"; };
 		11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelineAndNavigationTests.swift; sourceTree = "<group>"; };
+		ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneSearchIndexTests.swift; sourceTree = "<group>"; };
 		11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvitationAndAccessRequestTests.swift; sourceTree = "<group>"; };
 		11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingTests.swift; sourceTree = "<group>"; };
 		11B140A0665519028BFA9BC4 /* SettingsAndStringsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsAndStringsTests.swift; sourceTree = "<group>"; };
@@ -254,6 +264,7 @@
 				11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */,
 				11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */,
 				11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */,
+				ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */,
 				11B3677793920C4187367FED /* CommentTests.swift */,
 				11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */,
 				11B78456CF0F93A015DB4958 /* CalendarMirrorTests.swift */,
@@ -376,6 +387,8 @@
 			isa = PBXGroup;
 			children = (
 				11A000040000000000000001 /* Assets.xcassets */,
+				48645E59205CB3658770E3D9 /* ZoneCities-LICENSE.txt */,
+				DC7481B316D99D89BFCE238C /* ZoneCities.tsv */,
 				11E1A0010000000000000001 /* InfoPlist.xcstrings */,
 				11B762A754D40721B13B3DD2 /* ShareCalStrings.swift */,
 			);
@@ -397,6 +410,7 @@
 				5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */,
 				5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */,
 				0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */,
+				D4869DE64419E6B837F6BA17 /* ZoneSearchIndex.swift */,
 				11BBBFCEDA9CE87887FD8A65 /* CommentPolicies.swift */,
 				11BEEFCF72C1561B91766B12 /* CalendarSourcePolicies.swift */,
 				11BF080607A724B79E56FC6E /* CalendarNavigationPolicies.swift */,
@@ -520,6 +534,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				11A000030000000000000001 /* Assets.xcassets in Resources */,
+				204551D529CEA221887C6D3D /* ZoneCities-LICENSE.txt in Resources */,
+				374F5F48AD9B0B082AFC9A3D /* ZoneCities.tsv in Resources */,
 				11E1A0020000000000000001 /* InfoPlist.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -528,6 +544,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6BC6F2EB85FBEDCDBD82C5BC /* ZoneCities.tsv in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -570,6 +587,7 @@
 				5AC44A18CE6F4DA5B07F1011 /* ZonedDayTimeline.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1031 /* DayTimelineScale.swift in Sources */,
 				0B1ED204302BB849A2018D11 /* CalendarDisplayPreferences.swift in Sources */,
+				519C9B19A03A0F40DFC7F6C9 /* ZoneSearchIndex.swift in Sources */,
 				11BD32D8ED558041BB9FE248 /* InvitationAndAccessRequestPolicies.swift in Sources */,
 				11B53C0E7C2B192BA1F61438 /* MemberIdentityPolicies.swift in Sources */,
 				11B88FD0C53F90C668FA0B55 /* PairingPolicies.swift in Sources */,
@@ -622,6 +640,7 @@
 				11B91A89FBF07E983A4EB166 /* CloudKitTests.swift in Sources */,
 				11B24719CE453569DF127ED6 /* CommentTests.swift in Sources */,
 				11B1BB95DF50A1C4ED0D6BDE /* DayTimelineAndNavigationTests.swift in Sources */,
+				3D56B3ABD0504407D492E6FF /* ZoneSearchIndexTests.swift in Sources */,
 				11B2884042463B3A440D8931 /* InvitationAndAccessRequestTests.swift in Sources */,
 				11BFA6FDC0F6D9A6CB35DC3E /* PairingTests.swift in Sources */,
 				11B621B4823D90D16B9CC27E /* SettingsAndStringsTests.swift in Sources */,
@@ -638,6 +657,7 @@
 				5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1032 /* DayTimelineScale.swift in Sources */,
 				0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */,
+				BDC7999F6440FB0BC8F888DD /* ZoneSearchIndex.swift in Sources */,
 				11BD949D97750F36F9F76C24 /* InvitationAndAccessRequestPolicies.swift in Sources */,
 				11B037BD8936B1577C5FE578 /* MemberIdentityPolicies.swift in Sources */,
 				11B8F6A1CFF82A73F8661C5F /* PairingPolicies.swift in Sources */,

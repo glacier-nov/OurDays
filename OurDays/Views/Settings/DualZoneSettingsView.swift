@@ -198,44 +198,248 @@ private struct DualZoneSettingsView: View {
 private struct RegionZonePicker: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var index: ZoneSearchIndex?
+    @State private var query = ""
+    @FocusState private var searchFocused: Bool
     let select: (TimeZone) -> Void
 
+    private var strings: ShareCalStrings { settings.strings }
+
     var body: some View {
-        let zones = settings.calendarDisplay.selectableZones(TimeZone.knownTimeZoneIdentifiers)
-        let regions = Dictionary(grouping: zones) { String($0.identifier.prefix { $0 != "/" }) }
-        List {
-            ForEach(regions.keys.sorted(), id: \.self) { region in
-                Section(settings.strings.dualZonesGroup(region)) {
-                    ForEach(regions[region] ?? [], id: \.identifier) { zone in
-                        Button {
-                            select(zone)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading) {
-                                    Text(CalendarDisplayPreferences.representativeCity(for: zone, locale: settings.appLanguage.locale))
-                                    Text(zone.identifier).font(.caption).foregroundStyle(OurDaysTheme.secondaryInk)
-                                }
-                                Spacer()
-                                Text(CalendarDisplayPreferences.utcOffset(for: zone, at: .now))
-                                    .font(.subheadline).monospacedDigit()
-                                if settings.calendarDisplay.partnerZone == zone {
-                                    Image(systemName: "checkmark")
-                                        .foregroundStyle(OurDaysIdentity.me.color)
-                                }
-                            }
-                            .foregroundStyle(OurDaysTheme.ink)
+        Group {
+            if let index {
+                TimelineView(.everyMinute) { context in
+                    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    // Keep the underlying list in place so clearing search restores the same viewport.
+                    ZStack {
+                        browse(index.sections, at: context.date)
+                            .opacity(term.isEmpty ? 1 : 0)
+                            .allowsHitTesting(term.isEmpty)
+                            .accessibilityHidden(!term.isEmpty)
+                        if !term.isEmpty {
+                            ZoneSearchResults(index: index, query: term, date: context.date,
+                                              strings: strings, row: row(_:at:))
                         }
-                        .accessibilityIdentifier("dual-zone-" + zone.identifier)
                     }
                 }
-                .listRowBackground(OurDaysTheme.surface)
+            } else {
+                ProgressView()
             }
         }
-        .ourDaysListBackground()
         .ourDaysReadableWidth()
-        .navigationTitle(settings.strings.dualZonesRegion)
+        .navigationTitle(strings.dualZonesRegion)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: Text(strings.dualZonesSearch))
+        .searchFocused($searchFocused)
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .task(id: settings.appLanguage) {
+            index = nil
+            let language = settings.appLanguage
+            let preferences = settings.calendarDisplay
+            let loaded = await Task.detached(priority: .userInitiated) {
+                var identifiers = TimeZone.knownTimeZoneIdentifiers
+                if let saved = preferences.partnerZone?.identifier, !identifiers.contains(saved) {
+                    identifiers.append(saved)
+                }
+                return ZoneSearchIndex(zones: preferences.selectableZones(identifiers),
+                                       language: language, cities: ZoneSearchIndex.loadCities())
+            }.value
+            guard !Task.isCancelled else { return }
+            index = loaded
+        }
+    }
+
+    private func browse(_ sections: [ZoneSearchIndex.Section], at date: Date) -> some View {
+        ScrollViewReader { proxy in
+            List {
+                ForEach(sections) { section in
+                    Section(section.id) {
+                        ForEach(section.rows) { item in
+                            row(item, at: date)
+                        }
+                    }
+                    .listRowBackground(OurDaysTheme.surface)
+                }
+            }
+            .ourDaysListBackground()
+            .scrollIndicators(.hidden)
+            .padding(.trailing, 16)
+            .background(OurDaysTheme.paper)
+            .overlay(alignment: .trailing) {
+                if !searchFocused && query.isEmpty && !sections.isEmpty {
+                    ZoneLetterIndex(sections: sections, label: strings.dualZonesIndex) { section in
+                        if let first = section.rows.first {
+                            proxy.scrollTo(first.id, anchor: .top)
+                        }
+                    }
+                    .frame(width: 32)
+                    .padding(.vertical, 8)
+                }
+            }
+            .task {
+                guard let saved = settings.calendarDisplay.partnerZone else { return }
+                await Task.yield()
+                if !Task.isCancelled { proxy.scrollTo(saved.identifier, anchor: .center) }
+            }
+        }
+    }
+
+    private func row(_ item: ZoneSearchIndex.Row, at date: Date) -> some View {
+        let selected = settings.calendarDisplay.partnerZone?.identifier == item.id
+        let layout = typeSize > .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return Button {
+            select(item.zone)
+            dismiss()
+        } label: {
+            layout {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.city)
+                    Text(item.id).font(.caption).foregroundStyle(OurDaysTheme.secondaryInk)
+                    if let match = item.match {
+                        Text(strings.dualZonesMatch(match)).font(.subheadline).foregroundStyle(OurDaysIdentity.me.color)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    Text(CalendarDisplayPreferences.utcOffset(for: item.zone, at: date))
+                        .font(.subheadline).monospacedDigit()
+                    if selected {
+                        Image(systemName: "checkmark").foregroundStyle(OurDaysIdentity.me.color)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+            }
+            .foregroundStyle(OurDaysTheme.ink)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("dual-zone-" + item.id)
+    }
+}
+
+private struct ZoneSearchResults<Row: View>: View {
+    let index: ZoneSearchIndex
+    let query: String
+    let date: Date
+    let strings: ShareCalStrings
+    let row: (ZoneSearchIndex.Row, Date) -> Row
+    @State private var results: [ZoneSearchIndex.Row] = []
+    @State private var displayedQuery: String?
+    @State private var displayedDate = Date.now
+
+    private struct Request: Equatable {
+        let query: String
+        let minute: Int
+    }
+
+    var body: some View {
+        let request = Request(query: query, minute: Int(date.timeIntervalSinceReferenceDate / 60))
+        ZStack {
+            if displayedQuery != query {
+                ProgressView()
+            } else if results.isEmpty {
+                ContentUnavailableView {
+                    Label(strings.dualZonesNoMatches, systemImage: "magnifyingglass")
+                }
+            } else {
+                List(results) { item in
+                    row(item, displayedDate).listRowBackground(OurDaysTheme.surface)
+                }
+                .ourDaysListBackground()
+                .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        .task(id: request) {
+            let matches = await Task.detached(priority: .userInitiated) { [index, query, date] in
+                index.results(for: query, at: date)
+            }.value
+            guard !Task.isCancelled else { return }
+            results = matches
+            displayedDate = date
+            displayedQuery = query
+        }
+    }
+}
+
+private struct ZoneLetterIndex: View {
+    let sections: [ZoneSearchIndex.Section]
+    let label: String
+    let jump: (ZoneSearchIndex.Section) -> Void
+    @GestureState private var touching: Int?
+    @State private var current = 0
+
+    var body: some View {
+        GeometryReader { geometry in
+            let step = min(24, geometry.size.height / CGFloat(sections.count))
+            let height = step * CGFloat(sections.count)
+            VStack(spacing: 0) {
+                ForEach(sections.indices, id: \.self) { i in
+                    Text(sections[i].id)
+                        .font(.system(size: min(12, step * 0.8), weight: .bold))
+                        .foregroundStyle(touching == i ? OurDaysTheme.paper : OurDaysIdentity.me.color)
+                        .frame(width: min(step, 22), height: min(step, 22))
+                        .background(touching == i ? OurDaysIdentity.me.color : Color.clear, in: Circle())
+                        .frame(width: geometry.size.width, height: step)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($touching) { value, state, _ in
+                    let i = Int(value.location.y / max(1, step))
+                    state = min(max(0, i), sections.count - 1)
+                }
+            )
+            .onChange(of: touching) { _, i in
+                guard let i, sections.indices.contains(i) else { return }
+                current = i
+                jump(sections[i])
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityValue(sections[min(current, sections.count - 1)].id)
+            .accessibilityIdentifier("dual-zone-index")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: current = min(current + 1, sections.count - 1)
+                case .decrement: current = max(current - 1, 0)
+                @unknown default: return
+                }
+                jump(sections[current])
+            }
+            .overlay(alignment: .topTrailing) {
+                if let i = touching, sections.indices.contains(i) {
+                    bubble(sections[i])
+                        .offset(x: -geometry.size.width,
+                                y: max(0, min(height - 48, (CGFloat(i) + 0.5) * step - 24)))
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(height: geometry.size.height)
+        }
+    }
+
+    private func bubble(_ section: ZoneSearchIndex.Section) -> some View {
+        HStack(spacing: 8) {
+            Text(section.id).font(.title.bold())
+            Text(section.rows.prefix(2).map(\.city).joined(separator: " · "))
+                .font(.caption.bold()).lineLimit(1).frame(maxWidth: 132)
+        }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .fixedSize()
+        .foregroundStyle(OurDaysIdentity.me.onTint)
+        .background(OurDaysIdentity.me.tint, in: Capsule())
+        .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("dual-zone-bubble")
     }
 }

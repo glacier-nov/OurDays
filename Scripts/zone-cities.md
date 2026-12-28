@@ -1,0 +1,34 @@
+# Updating the time zone search index
+
+The app ships `OurDays/Resources/ZoneCities.tsv` with its [GeoNames attribution](../OurDays/Resources/ZoneCities-LICENSE.txt). The adapted data is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The picker works offline. Normal builds need neither Python nor the source exports.
+
+## Regenerate
+
+Download [cities15000.zip](https://download.geonames.org/export/dump/cities15000.zip) and [alternateNamesV2.zip](https://download.geonames.org/export/dump/alternateNamesV2.zip) from the same daily [GeoNames export](https://download.geonames.org/export/dump/readme.txt). Keep the ZIPs outside the repository. With Python 3.9+ and its standard library, run from the repository root:
+
+```sh
+python3 Scripts/build-zone-cities.py /path/to/exports
+python3 Scripts/build-zone-cities.py /path/to/exports --check
+```
+
+The second command rebuilds in memory and checks the tracked file, ignoring CRLF conversion. To reproduce a previous version, use the same exports. GeoNames updates the live links in place. Check the diff and counts, test names such as Haikou, Edinburgh and Cambridge, and update the attribution date and input hashes on refresh.
+
+| 2026-12-28 export | SHA-256 |
+| --- | --- |
+| cities15000.zip | `6c43e3d549b3a91ade2b244a915c6c5d8bd86dff05a5479811ec40e480b7544e` |
+| alternateNamesV2.zip | `8550676c45082599b4988e0c62ee19ed4194a611d470822d7b3bd911016e89af` |
+
+## Selection and format
+
+The generator joins current populated places to alternate names by GeoNames ID. It includes national and first-level administrative capitals, cities of at least 250,000 people, and places with names in at least ten two-letter language codes. This last rule helps smaller towns with international recognition but depends on translation coverage. Each source time zone with eligible places gets at least one entry. Capitals sort first, then larger populations, with the GeoNames ID breaking ties.
+
+Each UTF-8 line contains six tab-separated fields with no header:
+
+1. IANA time zone identifier from GeoNames.
+2. Country or territory code.
+3. GeoNames first-level administrative code, possibly empty.
+4. English name or Latin fallback.
+5. Chinese name when available, sometimes only in traditional characters.
+6. Other names separated by `|`, or `-` if absent.
+
+The index omits alternate names marked colloquial, historical or expired. It is a search aid with partial geographic and language coverage. The picker still uses system time zones and computes offsets for the relevant date.
