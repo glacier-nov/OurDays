@@ -23,6 +23,7 @@ final class ZoneSearchIndexTests: XCTestCase {
         for term in ["上海", "Shanghai", "shang"] {
             XCTAssertEqual(system.results(for: term, at: start).first?.id, shanghai, term)
         }
+        XCTAssertEqual(rows.first(where: { $0.city == "上海" })?.id, shanghai)
         XCTAssertEqual(Set(rows.map(\.id)), Set(zones.map(\.identifier)))
         XCTAssertEqual(rows.count, zones.count)
         XCTAssertTrue(picker.sections.first(where: { $0.id == "S" })?.rows.contains { $0.id == shanghai } == true)

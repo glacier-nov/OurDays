@@ -53,7 +53,7 @@ struct ZoneSearchIndex: Sendable {
         var primary = [String: Row]()
         var terms = [Entry]()
         var secondary = [Entry]()
-        var groups = [String: [(String, Row)]]()
+        var groups = [String: [(key: String, priority: Int, row: Row)]]()
         let chinese = language == .chinese
         for zone in zones where primary[zone.identifier] == nil {
             let en = CalendarDisplayPreferences.representativeCity(for: zone, locale: AppLanguage.english.locale)
@@ -62,18 +62,21 @@ struct ZoneSearchIndex: Sendable {
             let row = Row(zone: zone, city: chinese ? zh : en, match: nil)
             let sortKey = Self.key(chinese ? pinyin : en)
             let letter = sortKey.first.flatMap { $0.isASCII && $0.isLetter ? $0.uppercased() : nil } ?? "#"
-            groups[letter, default: []].append((sortKey, row))
             primary[row.id] = row
             // System aliases may share an exemplar city (e.g. Chongqing and Shanghai).
             // Break ties in favor of the ID naming that city, without dropping saved IDs.
             let entry = Entry(row: row, keys: [en, zh, pinyin, row.id].map(Self.key))
             let suffix = row.id.split(separator: "/").last.map(String.init) ?? row.id
-            if Self.key(suffix) == Self.key(en) { terms.append(entry) }
+            let preferred = Self.key(suffix) == Self.key(en)
+            groups[letter, default: []].append((sortKey, preferred ? 0 : 1, row))
+            if preferred { terms.append(entry) }
             else { secondary.append(entry) }
         }
         sections = groups.keys.sorted { $0 != "#" && ($1 == "#" || $0 < $1) }.map { letter in
-            let sorted = groups[letter, default: []].sorted { ($0.0, $0.1.id) < ($1.0, $1.1.id) }
-            return Section(id: letter, rows: sorted.map(\.1))
+            let sorted = groups[letter, default: []].sorted {
+                ($0.key, $0.priority, $0.row.id) < ($1.key, $1.priority, $1.row.id)
+            }
+            return Section(id: letter, rows: sorted.map(\.row))
         }
 
         terms += secondary
@@ -102,8 +105,9 @@ struct ZoneSearchIndex: Sendable {
         guard !cities.isEmpty, !Task.isCancelled else { return }
         let chinese = language == .chinese
         var primary = Dictionary(uniqueKeysWithValues: sections.flatMap(\.rows).map { ($0.id, $0) })
-        for (current, previous) in Self.links where primary[current] == nil {
-            primary[current] = primary[previous]
+        for (current, previous) in Self.links {
+            if primary[current] == nil { primary[current] = primary[previous] }
+            if primary[previous] == nil { primary[previous] = primary[current] }
         }
         // Batch ICU conversions rather than creating a transliterator for every city.
         let records = Self.simplified(cities).split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
