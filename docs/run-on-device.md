@@ -8,13 +8,24 @@
 
 | 你要验证什么 | 需要什么 | 看哪里 |
 | --- | --- | --- |
+| 已合并的改动在真机上的表现（含配对） | 只要 iPhone，测配对需要两部 | [TestFlight 测试版](#testflight-测试版不用编译) |
 | Policy 逻辑、文案、大部分界面 | 只要 Xcode，不用真机 | [开发指南](development.md#运行单元测试与-ui-测试) |
 | 真机上的界面、手势、系统日历读写 | 免费 Apple 账号 | [方式 A](#方式-a免费账号不含配对) |
 | 配对、同步、评论、推送 | 付费 Apple Developer Program | [方式 B](#方式-b付费账号含配对与同步) |
 
 改动涉及配对或同步、但你没有付费账号时，跑完单元测试即可提 PR，并在 PR 里写明「未做真机配对验证」。
 
-两种方式都要先准备手机：连上 Mac，在「设置 → 隐私与安全性 → 开发者模式」中打开开关并重启。这个选项在手机与 Mac 配对过之后才会出现（[苹果说明](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)）。
+## TestFlight 测试版（不用编译）
+
+在 iPhone 上先装 TestFlight，再打开[公开链接](https://testflight.apple.com/join/HurDYCT9)。不需要开发者账号，名额有限，满了会无法加入。
+
+- 里面只有已合并并发到测试版的改动，不含你还没合并的代码；要跑自己的改动，用下面的方式 A 或 B。
+- 它会**替换 App Store 版**，读写你和对方**真实的 iCloud 数据**。请直接覆盖安装，不要先删除 App；想换回正式版，在 App Store 重新安装即可。
+- 有问题在 TestFlight 里截图反馈，或提 issue。公开的截图请先遮住真实日程。
+
+## 自己编译前的准备
+
+方式 A 和 B 都要先准备手机：连上 Mac，在「设置 → 隐私与安全性 → 开发者模式」中打开开关并重启。这个选项在手机与 Mac 配对过之后才会出现（[苹果说明](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)）。
 
 ## 方式 A：免费账号（不含配对）
 

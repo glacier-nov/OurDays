@@ -8,13 +8,24 @@ The project is signed by the maintainer's team, which your Xcode cannot use. Swi
 
 | What you are checking | What you need | Where to look |
 | --- | --- | --- |
+| How merged changes behave on a device, pairing included | An iPhone only (two for pairing) | [TestFlight beta](#testflight-beta-no-build-needed) |
 | Policy logic, strings, most UI | Xcode only, no device | [Development guide](development.en.md#running-unit--ui-tests) |
 | UI, gestures, and system calendar access on a device | Free Apple Account | [Option A](#option-a-free-account-no-pairing) |
 | Pairing, sync, comments, pushes | Paid Apple Developer Program | [Option B](#option-b-paid-account-pairing-and-sync) |
 
 If your change touches pairing or sync and you have no paid account, run the unit tests, open the PR, and say in it that pairing was not verified on a device.
 
-Both options need the phone prepared first: connect it to the Mac, turn on Settings → Privacy & Security → Developer Mode, and restart. The switch only appears once the phone has been paired with a Mac ([Apple's guide](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)).
+## TestFlight Beta (No Build Needed)
+
+Install TestFlight on your iPhone, then open the [public link](https://testflight.apple.com/join/HurDYCT9). You don't need a developer account. Places are limited, so the link stops accepting testers when it is full.
+
+- It only has changes that are merged and released to the beta, not your unmerged code. To run your own changes, use Option A or B below.
+- It **replaces the App Store version** and reads and writes your and your partner's **real iCloud data**. Install over the existing app; don't delete it first. To go back, reinstall from the App Store.
+- Report problems with a screenshot in TestFlight or open an issue. Cover real events before posting a screenshot publicly.
+
+## Before You Build
+
+Options A and B need the phone prepared first: connect it to the Mac, turn on Settings → Privacy & Security → Developer Mode, and restart. The switch only appears once the phone has been paired with a Mac ([Apple's guide](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)).
 
 ## Option A: Free Account (No Pairing)
 
