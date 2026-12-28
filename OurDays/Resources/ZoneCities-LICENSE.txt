@@ -2,9 +2,10 @@ ZoneCities.tsv is adapted from the GeoNames geographical database
 (https://www.geonames.org/), downloaded 2026-12-28.
 Sources: https://download.geonames.org/export/dump/cities15000.zip
          https://download.geonames.org/export/dump/alternateNamesV2.zip
+         https://download.geonames.org/export/dump/admin1CodesASCII.txt
 
 The offline index selects populated places, filters names by language
-and usage, and combines them with administrative and time zone codes.
+and usage, and combines them with region names and time zone identifiers.
 This data is licensed under Creative Commons Attribution 4.0 International.
 https://creativecommons.org/licenses/by/4.0/
 

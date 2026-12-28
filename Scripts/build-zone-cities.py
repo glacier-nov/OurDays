@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Build the offline city index from two local GeoNames exports. See zone-cities.md."""
+"""Build the offline city index from local GeoNames exports. See zone-cities.md."""
 import argparse
 import re
+import unicodedata
 from collections import defaultdict
 from pathlib import Path
 from zipfile import ZipFile
@@ -69,10 +70,33 @@ def city_row(place, names):
     return place[17], place[8], place[10], latin[0], label, "|".join(aliases) or "-"
 
 
+def disambiguate(folder, rows):
+    # A name can refer to different time zones even within one country.
+    by_name = defaultdict(list)
+    for row in rows:
+        for name in [row[3], row[4], *row[5].split("|")]:
+            folded = unicodedata.normalize("NFKD", name.casefold())
+            key = "".join(char for char in folded if char.isalnum())
+            if key:
+                by_name[row[1], key].append(row)
+    ambiguous = set()
+    for matches in by_name.values():
+        if len({row[0] for row in matches}) > 1:
+            ambiguous.update(matches)
+
+    regions = {}
+    for line in (folder / "admin1CodesASCII.txt").read_text(encoding="utf-8").splitlines():
+        code, name, _, _ = line.split("\t")
+        regions[code] = name
+    for row in rows:
+        region = regions[f"{row[1]}.{row[2]}"] if row in ambiguous else ""
+        yield (*row[:2], region, *row[3:])
+
+
 def build(folder):
     places = read_places(folder)
     languages, names = read_names(folder, places)
-    rows = {}
+    candidates = []
     zones = set()
     # Prioritize capitals and larger cities. Language count also captures
     # internationally recognized smaller towns. Keep one place per zone.
@@ -80,19 +104,20 @@ def build(folder):
             item[1][7] != "PPLC", -int(item[1][14]), int(item[0]))):
         if (place[17] not in zones or place[7] in {"PPLC", "PPLA"}
                 or int(place[14]) >= 250_000 or len(languages[key]) >= 10):
-            row = city_row(place, names[key])
-            rows[row] = None
+            candidates.append(city_row(place, names[key]))
             zones.add(place[17])
+    rows = dict.fromkeys(disambiguate(folder, candidates))
     if not rows:
         raise ValueError("No eligible cities")
     print(f"{len(rows)} rows, {len({row[1] for row in rows})} regions, "
-          f"{len(zones)} zones, {sum(bool(row[4]) for row in rows)} Chinese names")
+          f"{len(zones)} zones, {sum(bool(row[4]) for row in rows)} Chinese names, "
+          f"{sum(bool(row[2]) for row in rows)} disambiguated rows")
     return "".join("\t".join(row) + "\n" for row in rows).encode()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path, help="Folder with cities15000.zip and alternateNamesV2.zip")
+    parser.add_argument("folder", type=Path, help="Folder with the three GeoNames files listed in zone-cities.md")
     parser.add_argument("--check", action="store_true", help="Compare without writing")
     args = parser.parse_args()
     data = build(args.folder)

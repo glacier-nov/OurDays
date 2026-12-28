@@ -10,7 +10,8 @@ final class ZoneSearchIndexTests: XCTestCase {
 
     func testBundledSearchAndRepresentativeCities() throws {
         let start = Date()
-        let data = ZoneSearchIndex.loadCities(from: Bundle(for: Self.self))
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "ZoneCities", withExtension: "tsv"))
+        let data = try String(contentsOf: url, encoding: .utf8)
         XCTAssertFalse(data.isEmpty)
         let zones = CalendarDisplayPreferences().selectableZones(TimeZone.knownTimeZoneIdentifiers)
         let picker = ZoneSearchIndex(zones: zones, language: .chinese, cities: data)
@@ -59,6 +60,27 @@ final class ZoneSearchIndexTests: XCTestCase {
         XCTAssertTrue(picker.results(for: "no-such-city", at: .now).isEmpty)
     }
 
+    func testNamesWithVariantsAndSameCountryAmbiguity() {
+        let cities = """
+        America/Los_Angeles\tUS\t\tBerkeley\t伯克利\t柏克萊
+        Europe/Moscow\tRU\tMoscow\tTroitsk\t\t-
+        Asia/Yekaterinburg\tRU\tChelyabinsk\tTroitsk\t\t-
+        """
+        let picker = index(["America/Los_Angeles", "Europe/Moscow", "Asia/Yekaterinburg"], cities)
+        for query in ["柏克萊", "柏克莱"] {
+            XCTAssertEqual(picker.results(for: query, at: .now).first?.id, "America/Los_Angeles")
+        }
+        let hits = picker.results(for: "Troitsk", at: .now)
+        XCTAssertEqual(Set(hits.compactMap(\.match)).count, 2)
+    }
+
+    func testExactIdentifiersKeepOffsetSigns() {
+        let picker = index(["Etc/GMT-1", "Etc/GMT+1"])
+        for id in ["Etc/GMT+1", "Etc/GMT-1"] {
+            XCTAssertEqual(picker.results(for: id.lowercased(), at: .now).map(\.id), [id])
+        }
+    }
+
     func testMissingOrMalformedResourceKeepsSystemSelection() {
         for data in ["", "bad\tdata\nNo/Zone\tAA\tA\tTestTown\t\t-"] {
             let picker = index([london, shanghai], data)
@@ -89,11 +111,12 @@ final class ZoneSearchIndexTests: XCTestCase {
         XCTAssertEqual(ids("UTC+00:00"), [london, "Atlantic/Reykjavik"])
         XCTAssertEqual(ids("UTC+8"), ids("utc+08:00"))
         XCTAssertEqual(ids("UTC+8"), [shanghai])
+        XCTAssertEqual(ids("UTC +8"), [shanghai])
         XCTAssertEqual(ids("UTC+05:30"), ["Asia/Kolkata"])
         XCTAssertEqual(ids("UTC+5:45"), ["Asia/Kathmandu"])
         XCTAssertEqual(ids("UTC+14"), ["Pacific/Kiritimati"])
         XCTAssertEqual(ids("UTC-11"), ["Pacific/Pago_Pago"])
-        for invalid in ["UTC+", "UTC--5", "UTC+8:60", "UTC+05:", "UTC+05:3", "UTC+123", "UTC-99"] {
+        for invalid in ["UTC+", "UTC--5", "UTC+8:60", "UTC+05:", "UTC+05:3", "UTC+123", "UTC-99", "UTC+14:30"] {
             XCTAssertTrue(ids(invalid).isEmpty, invalid)
         }
     }

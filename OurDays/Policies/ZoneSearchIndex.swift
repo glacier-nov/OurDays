@@ -28,6 +28,8 @@ struct ZoneSearchIndex: Sendable {
         "Asia/Kathmandu": "Asia/Katmandu", "Asia/Kolkata": "Asia/Calcutta",
         "Asia/Yangon": "Asia/Rangoon", "Asia/Ho_Chi_Minh": "Asia/Saigon",
         "Europe/Kyiv": "Europe/Kiev", "America/Nuuk": "America/Godthab",
+        "Atlantic/Faroe": "Atlantic/Faeroe", "Africa/Asmara": "Africa/Asmera",
+        "Pacific/Pohnpei": "Pacific/Ponape", "Pacific/Chuuk": "Pacific/Truk",
         "Pacific/Kanton": "Pacific/Enderbury", "Asia/Ulaanbaatar": "Asia/Ulan_Bator",
         "America/Argentina/Buenos_Aires": "America/Buenos_Aires",
         "America/Argentina/Catamarca": "America/Catamarca",
@@ -38,12 +40,6 @@ struct ZoneSearchIndex: Sendable {
         "America/Kentucky/Louisville": "America/Louisville"
     ]
 
-    static func loadCities(from bundle: Bundle = .main) -> String {
-        guard let url = bundle.url(forResource: "ZoneCities", withExtension: "tsv"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
-        return text
-    }
-
     init(zones: [TimeZone], language: AppLanguage, cities: String) {
         var primary = [String: Row]()
         var terms = [Entry]()
@@ -51,7 +47,7 @@ struct ZoneSearchIndex: Sendable {
         let chinese = language == .chinese
         for zone in zones where primary[zone.identifier] == nil {
             let en = CalendarDisplayPreferences.representativeCity(for: zone, locale: AppLanguage.english.locale)
-            let zh = CalendarDisplayPreferences.representativeCity(for: zone, locale: AppLanguage.chinese.locale)
+            let zh = Self.simplified(CalendarDisplayPreferences.representativeCity(for: zone, locale: AppLanguage.chinese.locale))
             let pinyin = Self.pinyin(zh)
             let row = Row(zone: zone, city: chinese ? zh : en, match: nil)
             let sortKey = Self.key(chinese ? pinyin : en)
@@ -65,7 +61,7 @@ struct ZoneSearchIndex: Sendable {
             return Section(id: letter, rows: sorted.map(\.1))
         }
 
-        for (current, previous) in Self.links {
+        for (current, previous) in Self.links.sorted(by: { $0.key < $1.key }) {
             if let row = primary[current] ?? primary[previous] {
                 let missing = row.id == current ? previous : current
                 if primary[missing] == nil {
@@ -76,15 +72,13 @@ struct ZoneSearchIndex: Sendable {
         }
 
         // Batch ICU conversions rather than creating a transliterator for every city.
-        let records = cities.split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
+        let records = Self.simplified(cities).split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
             guard fields.count == 6, fields[1].count == 2, !fields[3].isEmpty else { return nil }
             return fields
         }
-        let names = records.map { $0[4] }.joined(separator: "\n")
-        let simplified = Self.simplified(names)
-        let labels = simplified.components(separatedBy: "\n")
-        let readings = Self.pinyin(simplified).components(separatedBy: "\n")
+        let names = records.map { String($0[4]) }.joined(separator: "\n")
+        let readings = Self.pinyin(names).components(separatedBy: "\n")
         let countries = Set(records.map { String($0[1]) })
         let localized = Dictionary(uniqueKeysWithValues: countries.map {
             ($0, language.locale.localizedString(forRegionCode: $0) ?? $0)
@@ -93,7 +87,7 @@ struct ZoneSearchIndex: Sendable {
             let identifier = String(fields[0])
             guard let base = primary[identifier] else { continue }
             let en = String(fields[3])
-            let zh = labels.count == records.count ? labels[i] : String(fields[4])
+            let zh = String(fields[4])
             var keys = [Self.key(en)]
             if !zh.isEmpty {
                 keys.append(Self.key(zh))
@@ -104,7 +98,7 @@ struct ZoneSearchIndex: Sendable {
             }
             let country = String(fields[1])
             let region = String(fields[2])
-            let area = region.allSatisfy(\.isLetter) && !region.isEmpty ? region + " · " : ""
+            let area = !region.isEmpty ? region + " · " : ""
             let place = (chinese && !zh.isEmpty ? zh : en) + " · " + area + (localized[country] ?? country)
             terms.append(Entry(row: Row(zone: base.zone, city: base.city, match: place), keys: keys))
         }
@@ -113,17 +107,20 @@ struct ZoneSearchIndex: Sendable {
 
     func results(for query: String, at date: Date) -> [Row] {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let browse = sections.flatMap(\.rows)
-        guard !text.isEmpty else { return browse }
-        let utc = text.uppercased().replacingOccurrences(of: "−", with: "-")
+        guard !text.isEmpty else { return sections.flatMap(\.rows) }
+        if text.contains("/"), let exact = sections.lazy.flatMap(\.rows).first(where: { $0.id.caseInsensitiveCompare(text) == .orderedSame }) {
+            return [exact]
+        }
+        let utc = text.uppercased().filter { !$0.isWhitespace }.replacingOccurrences(of: "−", with: "-")
         if utc == "UTC" || utc.hasPrefix("UTC+") || utc.hasPrefix("UTC-") {
             guard let seconds = Self.offset(utc) else { return [] }
-            return browse.filter { $0.zone.secondsFromGMT(for: date) == seconds }
+            return sections.flatMap(\.rows).filter { $0.zone.secondsFromGMT(for: date) == seconds }
         }
         let needle = Self.key(Self.simplified(text))
         guard !needle.isEmpty else { return [] }
         var best = [String: (rank: Int, index: Int)]()
         for (i, entry) in entries.enumerated() {
+            if i.isMultiple(of: 128), Task.isCancelled { return [] }
             let id = entry.row.id
             let alias = entry.row.match == nil ? 0 : 1
             if let prior = best[id], prior.rank <= alias { continue }
@@ -143,6 +140,7 @@ struct ZoneSearchIndex: Sendable {
     private static func key(_ name: String) -> String {
         let plain = name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
                                  locale: Locale(identifier: "en_US_POSIX"))
+        if plain.hasPrefix("etc/gmt") { return plain }
         return plain.filter { $0.isLetter || $0.isNumber }
     }
 
@@ -165,6 +163,7 @@ struct ZoneSearchIndex: Sendable {
             guard parts[1].count == 2, let value = Int(parts[1]), value < 60 else { return nil }
             minutes = value
         }
-        return (hours * 60 + minutes) * (utc.hasPrefix("UTC-") ? -60 : 60)
+        let total = (hours * 60 + minutes) * (utc.hasPrefix("UTC-") ? -60 : 60)
+        return (-43_200...50_400).contains(total) ? total : nil
     }
 }

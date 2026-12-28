@@ -200,17 +200,18 @@ private struct RegionZonePicker: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var index: ZoneSearchIndex?
+    @State private var indexedSection = 0
     @State private var query = ""
     @FocusState private var searchFocused: Bool
     let select: (TimeZone) -> Void
 
     private var strings: ShareCalStrings { settings.strings }
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         Group {
             if let index {
                 TimelineView(.everyMinute) { context in
-                    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
                     // Keep the underlying list in place so clearing search restores the same viewport.
                     ZStack {
                         browse(index.sections, at: context.date)
@@ -246,11 +247,22 @@ private struct RegionZonePicker: View {
                     identifiers.append(saved)
                 }
                 return ZoneSearchIndex(zones: preferences.selectableZones(identifiers),
-                                       language: language, cities: ZoneSearchIndex.loadCities())
+                                       language: language, cities: Self.loadCities())
             }.value
             guard !Task.isCancelled else { return }
+            // The index disappears during search. Keep its cursor with the browsing page.
+            let selectedID = preferences.partnerZone?.identifier
+            indexedSection = loaded.sections.firstIndex { section in
+                section.rows.contains { $0.id == selectedID }
+            } ?? 0
             index = loaded
         }
+    }
+
+    private nonisolated static func loadCities() -> String {
+        guard let url = Bundle.main.url(forResource: "ZoneCities", withExtension: "tsv"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return text
     }
 
     private func browse(_ sections: [ZoneSearchIndex.Section], at date: Date) -> some View {
@@ -267,16 +279,16 @@ private struct RegionZonePicker: View {
             }
             .ourDaysListBackground()
             .scrollIndicators(.hidden)
-            .padding(.trailing, 16)
+            .padding(.trailing, ZoneLetterIndex.width)
             .background(OurDaysTheme.paper)
             .overlay(alignment: .trailing) {
-                if !searchFocused && query.isEmpty && !sections.isEmpty {
-                    ZoneLetterIndex(sections: sections, label: strings.dualZonesIndex) { section in
+                if !searchFocused && term.isEmpty && !sections.isEmpty {
+                    ZoneLetterIndex(sections: sections, label: strings.dualZonesIndex, current: $indexedSection) { section in
                         if let first = section.rows.first {
                             proxy.scrollTo(first.id, anchor: .top)
                         }
                     }
-                    .frame(width: 32)
+                    .frame(width: ZoneLetterIndex.width)
                     .padding(.vertical, 8)
                 }
             }
@@ -332,7 +344,7 @@ private struct ZoneSearchResults<Row: View>: View {
     let strings: ShareCalStrings
     let row: (ZoneSearchIndex.Row, Date) -> Row
     @State private var results: [ZoneSearchIndex.Row] = []
-    @State private var displayedQuery: String?
+    @State private var displayedRequest: Request?
     @State private var displayedDate = Date.now
 
     private struct Request: Equatable {
@@ -343,38 +355,52 @@ private struct ZoneSearchResults<Row: View>: View {
     var body: some View {
         let request = Request(query: query, minute: Int(date.timeIntervalSinceReferenceDate / 60))
         ZStack {
-            if displayedQuery != query {
-                ProgressView()
-            } else if results.isEmpty {
+            OurDaysTheme.paper
+            if displayedRequest == request && results.isEmpty {
                 ContentUnavailableView {
                     Label(strings.dualZonesNoMatches, systemImage: "magnifyingglass")
                 }
-            } else {
+            } else if !results.isEmpty {
                 List(results) { item in
                     row(item, displayedDate).listRowBackground(OurDaysTheme.surface)
                 }
+                .id(displayedRequest?.query)
                 .ourDaysListBackground()
                 .scrollDismissesKeyboard(.interactively)
+                // Keep the last frame stable during typing, but never allow stale selections.
+                .disabled(displayedRequest != request)
+                .allowsHitTesting(displayedRequest == request)
+                .accessibilityHidden(displayedRequest != request)
             }
         }
         .task(id: request) {
-            let matches = await Task.detached(priority: .userInitiated) { [index, query, date] in
+            let search = Task.detached(priority: .userInitiated) { [index, query, date] in
                 index.results(for: query, at: date)
-            }.value
+            }
+            let matches = await withTaskCancellationHandler {
+                await search.value
+            } onCancel: {
+                search.cancel()
+            }
             guard !Task.isCancelled else { return }
             results = matches
             displayedDate = date
-            displayedQuery = query
+            displayedRequest = request
         }
     }
 }
 
 private struct ZoneLetterIndex: View {
+    static let width: CGFloat = 32
     let sections: [ZoneSearchIndex.Section]
     let label: String
+    @Binding var current: Int
     let jump: (ZoneSearchIndex.Section) -> Void
     @GestureState private var touching: Int?
-    @State private var current = 0
+
+    private func sectionIndex(at y: CGFloat, step: CGFloat) -> Int {
+        min(max(0, Int(y / max(1, step))), sections.count - 1)
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -393,8 +419,13 @@ private struct ZoneLetterIndex: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($touching) { value, state, _ in
-                    let i = Int(value.location.y / max(1, step))
-                    state = min(max(0, i), sections.count - 1)
+                    state = sectionIndex(at: value.location.y, step: step)
+                }
+                .onEnded { value in
+                    // A quick tap can finish before a gesture-state change is rendered.
+                    let i = sectionIndex(at: value.location.y, step: step)
+                    current = i
+                    jump(sections[i])
                 }
             )
             .onChange(of: touching) { _, i in
