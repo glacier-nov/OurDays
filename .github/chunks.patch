@@ -1,0 +1,31 @@
+--- a/OurDays/Policies/ZoneSearchIndex.swift
++++ b/OurDays/Policies/ZoneSearchIndex.swift
+@@ -113 +113,4 @@
+-        let records = Self.simplified(cities).split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
++        var t = Date()
++        let simplified = Self.simplified(cities)
++        print("simplify", Date().timeIntervalSince(t)); t = Date()
++        let records = simplified.split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
+@@ -117,0 +121 @@
++        print("split", Date().timeIntervalSince(t)); t = Date()
+@@ -119,0 +124 @@
++        print("latin", Date().timeIntervalSince(t)); t = Date()
+@@ -123,0 +129 @@
++        print("countries", Date().timeIntervalSince(t)); t = Date()
+@@ -143,0 +150 @@
++        print("keys", Date().timeIntervalSince(t))
+@@ -188 +195 @@
+-        text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
++        converted(text, transform: StringTransform("Traditional-Simplified"))
+@@ -192 +199,10 @@
+-        text.applyingTransform(.mandarinToLatin, reverse: false) ?? text
++        converted(text, transform: .mandarinToLatin)
++    }
++
++    private static func converted(_ text: String, transform: StringTransform) -> String {
++        if text.utf8.count < 4096 { return text.applyingTransform(transform, reverse: false) ?? text }
++        let lines = text.components(separatedBy: "\n")
++        return stride(from: 0, to: lines.count, by: 128).map { start in
++            let chunk = lines[start..<min(start + 128, lines.count)].joined(separator: "\n")
++            return chunk.applyingTransform(transform, reverse: false) ?? chunk
++        }.joined(separator: "\n")

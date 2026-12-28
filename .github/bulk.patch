@@ -1,0 +1,59 @@
+--- a/OurDays/Policies/ZoneSearchIndex.swift
++++ b/OurDays/Policies/ZoneSearchIndex.swift
+@@ -113,2 +113,5 @@
+-        let records = Self.simplified(cities).split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
+-            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
++        var t = Date()
++        let simplified = Self.simplified(cities)
++        print("simplify", Date().timeIntervalSince(t)); t = Date()
++        let records = simplified.components(separatedBy: "\n").compactMap { line -> [String]? in
++            let fields = line.components(separatedBy: "\t")
+@@ -117,0 +121 @@
++        print("split", Date().timeIntervalSince(t)); t = Date()
+@@ -119,0 +124,7 @@
++        guard readings.count == records.count else { return }
++        let bulk = records.enumerated().map { i, fields in
++            fields[3] + "|" + fields[4] + "|" + readings[i] + "|" + fields[5]
++        }.joined(separator: "\n")
++        let normalized = Self.fold(bulk).components(separatedBy: "\n")
++        guard normalized.count == records.count else { return }
++        print("latin", Date().timeIntervalSince(t)); t = Date()
+@@ -123,0 +135 @@
++        print("countries", Date().timeIntervalSince(t)); t = Date()
+@@ -130,8 +142 @@
+-            var keys = [Self.key(en)]
+-            if !zh.isEmpty {
+-                keys.append(Self.key(zh))
+-                if readings.count == records.count { keys.append(Self.key(readings[i])) }
+-            }
+-            if fields[5] != "-" {
+-                for alias in fields[5].split(separator: "|") { keys.append(Self.key(String(alias))) }
+-            }
++            let keys = normalized[i].split(separator: "|").map { String($0.filter { $0.isLetter || $0.isNumber }) }
+@@ -143,0 +149 @@
++        print("keys", Date().timeIntervalSince(t))
+@@ -179,0 +186,5 @@
++    private static func fold(_ name: String) -> String {
++        name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
++                                 locale: Locale(identifier: "en_US_POSIX"))
++    }
++
+@@ -181,2 +192 @@
+-        let plain = name.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+-                                 locale: Locale(identifier: "en_US_POSIX"))
++        let plain = fold(name)
+@@ -188 +198 @@
+-        text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
++        converted(text, transform: StringTransform("Traditional-Simplified"))
+@@ -192 +202,10 @@
+-        text.applyingTransform(.mandarinToLatin, reverse: false) ?? text
++        converted(text, transform: .mandarinToLatin)
++    }
++
++    private static func converted(_ text: String, transform: StringTransform) -> String {
++        if text.utf8.count < 4096 { return text.applyingTransform(transform, reverse: false) ?? text }
++        let lines = text.components(separatedBy: "\n")
++        return stride(from: 0, to: lines.count, by: 128).map { start in
++            let chunk = lines[start..<min(start + 128, lines.count)].joined(separator: "\n")
++            return chunk.applyingTransform(transform, reverse: false) ?? chunk
++        }.joined(separator: "\n")

@@ -1,0 +1,16 @@
+--- a/OurDays/Policies/ZoneSearchIndex.swift
++++ b/OurDays/Policies/ZoneSearchIndex.swift
+@@ -113 +113,4 @@
+-        let records = Self.simplified(cities).split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
++        var t = Date()
++        let simplified = Self.simplified(cities)
++        print("simplify", Date().timeIntervalSince(t)); t = Date()
++        let records = simplified.split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
+@@ -117,0 +121 @@
++        print("split", Date().timeIntervalSince(t)); t = Date()
+@@ -119,0 +124 @@
++        print("latin", Date().timeIntervalSince(t)); t = Date()
+@@ -123,0 +129 @@
++        print("countries", Date().timeIntervalSince(t)); t = Date()
+@@ -143,0 +150 @@
++        print("keys", Date().timeIntervalSince(t))
