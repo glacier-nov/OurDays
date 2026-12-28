@@ -1,5 +1,6 @@
 import Foundation
 
+#if !AGENDA_EXTENSION
 /// How wide a tab's scrolling content may grow. A phone-width container keeps its full
 /// width; a wide one (the unfolded iPhone Duo, landscape) caps the content at a readable
 /// width and centers it, so a row's label and value don't end up a screen apart.
@@ -44,6 +45,8 @@ enum EventDetailTimePolicy {
         return "\(range)\n\(strings.eventDetailLocalTime(city: zones.viewerCity))"
     }
 }
+
+#endif
 
 /// `DateFormatter()` costs milliseconds to build; the display policies format every visible
 /// event, so configured formatters are kept per (format, locale, calendar, time zone).
@@ -95,6 +98,7 @@ enum DateFormatterCache {
     }
 }
 
+#if !AGENDA_EXTENSION
 /// The short "19:30 - 21:30" (or localized all-day) text used in lists, conflict
 /// banners and accessibility labels.
 enum EventTimeRangeTextPolicy {
@@ -329,3 +333,5 @@ enum EventDetailMirrorResolutionPolicy {
         }
     }
 }
+
+#endif
