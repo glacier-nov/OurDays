@@ -110,23 +110,26 @@ struct ZoneSearchIndex: Sendable {
             if primary[previous] == nil { primary[previous] = primary[current] }
         }
         // Batch ICU conversions rather than creating a transliterator for every city.
-        let records = Self.simplified(cities).split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
-            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+        let lines = Self.simplified(cities).replacingOccurrences(of: "\r", with: "")
+        let records = lines.components(separatedBy: "\n").compactMap { line -> [String]? in
+            let fields = line.components(separatedBy: "\t")
             guard fields.count == 6, fields[1].count == 2, !fields[3].isEmpty else { return nil }
             return fields
         }
-        let names = records.map { String($0[4]) }.joined(separator: "\n")
+        guard !Task.isCancelled else { return }
+        let names = records.map { $0[4] }.joined(separator: "\n")
         let readings = Self.pinyin(names).components(separatedBy: "\n")
-        let countries = Set(records.map { String($0[1]) })
+        guard !Task.isCancelled else { return }
+        let countries = Set(records.map { $0[1] })
         let localized = Dictionary(uniqueKeysWithValues: countries.map {
             ($0, language.locale.localizedString(forRegionCode: $0) ?? $0)
         })
         for (i, fields) in records.enumerated() {
             if i.isMultiple(of: 128), Task.isCancelled { return }
-            let identifier = String(fields[0])
+            let identifier = fields[0]
             guard let base = primary[identifier] else { continue }
-            let en = String(fields[3])
-            let zh = String(fields[4])
+            let en = fields[3]
+            let zh = fields[4]
             var keys = [Self.key(en)]
             if !zh.isEmpty {
                 keys.append(Self.key(zh))
@@ -135,15 +138,16 @@ struct ZoneSearchIndex: Sendable {
             if fields[5] != "-" {
                 for alias in fields[5].split(separator: "|") { keys.append(Self.key(String(alias))) }
             }
-            let country = String(fields[1])
-            let region = String(fields[2])
+            let country = fields[1]
+            let region = fields[2]
             let area = !region.isEmpty ? region + " · " : ""
             let place = (chinese && !zh.isEmpty ? zh : en) + " · " + area + (localized[country] ?? country)
             entries.append(Entry(row: Row(zone: base.zone, city: base.city, match: place), keys: keys))
         }
     }
 
-    func results(for query: String, at date: Date) -> [Row] {
+    /// A non-nil result is complete even before the supplemental cities have loaded.
+    func systemResults(for query: String, at date: Date) -> [Row]? {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return sections.flatMap(\.rows) }
         if text.contains("/"), let exact = sections.lazy.flatMap(\.rows).first(where: { $0.id.caseInsensitiveCompare(text) == .orderedSame }) {
@@ -154,7 +158,12 @@ struct ZoneSearchIndex: Sendable {
             guard let seconds = Self.offset(utc) else { return [] }
             return sections.flatMap(\.rows).filter { $0.zone.secondsFromGMT(for: date) == seconds }
         }
-        let needle = Self.key(Self.simplified(text))
+        return nil
+    }
+
+    func results(for query: String, at date: Date) -> [Row] {
+        if let rows = systemResults(for: query, at: date) { return rows }
+        let needle = Self.key(Self.simplified(query))
         guard !needle.isEmpty else { return [] }
         var best = [String: (rank: Int, index: Int)]()
         for (i, entry) in entries.enumerated() {

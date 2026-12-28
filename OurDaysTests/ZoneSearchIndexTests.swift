@@ -47,6 +47,7 @@ final class ZoneSearchIndexTests: XCTestCase {
               "build_s", built.timeIntervalSince(start),
               "queries_s", elapsed, "count", queries.reduce(0) { $0 + $1.1.count })
         XCTAssertTrue(picker.results(for: "海口", at: start).first?.match?.contains("海口") == true)
+        XCTAssertTrue(["Asia/Kolkata", "Asia/Calcutta"].contains(picker.results(for: "Mumbai", at: start).first?.id ?? ""))
         let cambridge = picker.results(for: "Cambridge", at: start)
         let required: Set<String> = [london, "America/New_York", "America/Toronto"]
         XCTAssertTrue(required.isSubset(of: Set(cambridge.map(\.id))))
@@ -67,6 +68,20 @@ final class ZoneSearchIndexTests: XCTestCase {
         XCTAssertEqual(picker.sections.map(\.id), ["L", "S"])
         XCTAssertEqual(picker.results(for: " ", at: .now).map(\.id), [london, shanghai])
         XCTAssertTrue(picker.results(for: "no-such-city", at: .now).isEmpty)
+    }
+
+    func testCompleteSystemQueriesDoNotWaitForCityAliases() throws {
+        let system = index([shanghai, london, "Asia/Singapore"])
+        let full = system.addingCities("Asia/Shanghai\tCN\t\tHaikou\t海口\t-\r\n")
+        let now = Date()
+        for term in ["UTC+8", "UTC+08:00", "UTC−05:00", "UTC+14:30", " asia/SHANGHAI "] {
+            let initial = try XCTUnwrap(system.systemResults(for: term, at: now))
+            XCTAssertEqual(initial.map(\.id), full.results(for: term, at: now).map(\.id))
+        }
+        for term in ["Haikou", "Asia/Sh", "海口"] {
+            XCTAssertNil(system.systemResults(for: term, at: now))
+            XCTAssertEqual(full.results(for: term, at: now).first?.id, shanghai)
+        }
     }
 
     func testNamesWithVariantsAndSameCountryAmbiguity() {

@@ -209,7 +209,7 @@ private struct RegionZonePicker: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var sections: [ZoneSearchIndex.Section]?
+    @State private var systemIndex: ZoneSearchIndex?
     @State private var searchIndex: ZoneSearchIndex?
     @State private var indexedSection = 0
     @State private var query = ""
@@ -221,18 +221,20 @@ private struct RegionZonePicker: View {
 
     var body: some View {
         ZStack {
-            if let sections {
+            if let systemIndex {
                 TimelineView(.everyMinute) { context in
                     // Keep the underlying list in place so clearing search restores the same viewport.
                     ZStack {
-                        browse(sections, at: context.date)
+                        browse(systemIndex.sections, at: context.date)
                             .opacity(term.isEmpty ? 1 : 0)
                             .allowsHitTesting(term.isEmpty)
                             .accessibilityHidden(!term.isEmpty)
                         if !term.isEmpty {
-                            if let searchIndex {
-                                ZoneSearchResults(index: searchIndex, query: term, date: context.date,
-                                                  strings: strings, row: row(_:at:))
+                            // UTC offsets and exact zone IDs need no aliases. Keep the same
+                            // results view when the full index arrives to preserve its scroll position.
+                            if searchIndex != nil || systemIndex.systemResults(for: term, at: context.date) != nil {
+                                ZoneSearchResults(index: searchIndex ?? systemIndex, query: term,
+                                                  date: context.date, strings: strings, row: row(_:at:))
                             } else {
                                 ProgressView()
                             }
@@ -253,7 +255,7 @@ private struct RegionZonePicker: View {
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .task(id: settings.appLanguage) {
-            sections = nil
+            systemIndex = nil
             searchIndex = nil
             let language = settings.appLanguage
             let preferences = settings.calendarDisplay
@@ -270,7 +272,7 @@ private struct RegionZonePicker: View {
             indexedSection = system.sections.firstIndex { section in
                 section.rows.contains { $0.id == selectedID }
             } ?? 0
-            sections = system.sections
+            systemIndex = system
 
             // Browsing never waits for aliases. Only publish complete search results.
             let complete = await pickerWork { system.addingCities(Self.loadCities()) }
