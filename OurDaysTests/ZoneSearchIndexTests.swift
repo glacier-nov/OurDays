@@ -14,9 +14,15 @@ final class ZoneSearchIndexTests: XCTestCase {
         let data = try String(contentsOf: url, encoding: .utf8)
         XCTAssertFalse(data.isEmpty)
         let zones = CalendarDisplayPreferences().selectableZones(TimeZone.knownTimeZoneIdentifiers)
-        let picker = ZoneSearchIndex(zones: zones, language: .chinese, cities: data)
+        let system = ZoneSearchIndex(zones: zones, language: .chinese)
+        let ready = Date()
+        let picker = system.addingCities(data)
         let built = Date()
         let rows = picker.sections.flatMap(\.rows)
+        XCTAssertEqual(rows.map(\.id), system.sections.flatMap(\.rows).map(\.id))
+        for term in ["上海", "Shanghai", "shang"] {
+            XCTAssertEqual(system.results(for: term, at: start).first?.id, shanghai, term)
+        }
         XCTAssertEqual(Set(rows.map(\.id)), Set(zones.map(\.identifier)))
         XCTAssertEqual(rows.count, zones.count)
         XCTAssertTrue(picker.sections.first(where: { $0.id == "S" })?.rows.contains { $0.id == shanghai } == true)
@@ -27,6 +33,7 @@ final class ZoneSearchIndexTests: XCTestCase {
             ("America/New_York", ["New York", "New_York", "new-york"]),
             ("America/Sao_Paulo", ["Sao Paulo", "São Paulo"])
         ]
+        let queryStart = Date()
         for (zone, terms) in queries {
             for term in terms {
                 let results = picker.results(for: term, at: start)
@@ -34,8 +41,9 @@ final class ZoneSearchIndexTests: XCTestCase {
                 XCTAssertEqual(results.count, Set(results.map(\.id)).count, term)
             }
         }
-        let elapsed = Date().timeIntervalSince(built)
-        print("ZONE_PERF cities_bytes", data.utf8.count, "build_s", built.timeIntervalSince(start),
+        let elapsed = Date().timeIntervalSince(queryStart)
+        print("ZONE_PERF cities_bytes", data.utf8.count, "system_s", ready.timeIntervalSince(start),
+              "build_s", built.timeIntervalSince(start),
               "queries_s", elapsed, "count", queries.reduce(0) { $0 + $1.1.count })
         XCTAssertTrue(picker.results(for: "海口", at: start).first?.match?.contains("海口") == true)
         let cambridge = picker.results(for: "Cambridge", at: start)
@@ -93,7 +101,7 @@ final class ZoneSearchIndexTests: XCTestCase {
     func testOffsetQueriesUseOneInstantIncludingSeasonalTransitions() throws {
         let ny = "America/New_York"
         let picker = index([london, ny, "Atlantic/Reykjavik", "Asia/Kathmandu", "Asia/Kolkata",
-                            shanghai, "Pacific/Kiritimati", "Pacific/Pago_Pago"])
+                            shanghai, "Asia/Singapore", "America/St_Johns", "Pacific/Kiritimati", "Pacific/Pago_Pago"])
         let formatter = ISO8601DateFormatter()
         for (iso, id, before, after) in [
             ("2026-03-29T01:00:00Z", london, "UTC+0", "UTC+1"),
@@ -110,10 +118,11 @@ final class ZoneSearchIndexTests: XCTestCase {
         func ids(_ query: String) -> Set<String> { Set(picker.results(for: query, at: winter).map(\.id)) }
         XCTAssertEqual(ids("UTC+00:00"), [london, "Atlantic/Reykjavik"])
         XCTAssertEqual(ids("UTC+8"), ids("utc+08:00"))
-        XCTAssertEqual(ids("UTC+8"), [shanghai])
-        XCTAssertEqual(ids("UTC +8"), [shanghai])
+        XCTAssertEqual(ids("UTC+8"), [shanghai, "Asia/Singapore"])
+        XCTAssertEqual(ids("UTC +8"), [shanghai, "Asia/Singapore"])
         XCTAssertEqual(ids("UTC+05:30"), ["Asia/Kolkata"])
         XCTAssertEqual(ids("UTC+5:45"), ["Asia/Kathmandu"])
+        XCTAssertEqual(ids("UTC−03:30"), ["America/St_Johns"])
         XCTAssertEqual(ids("UTC+14"), ["Pacific/Kiritimati"])
         XCTAssertEqual(ids("UTC-11"), ["Pacific/Pago_Pago"])
         for invalid in ["UTC+", "UTC--5", "UTC+8:60", "UTC+05:", "UTC+05:3", "UTC+123", "UTC-99", "UTC+14:30"] {

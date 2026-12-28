@@ -195,11 +195,22 @@ private struct DualZoneSettingsView: View {
     }
 }
 
+// Keep indexing and filtering off the main actor, but cancel with the view's task.
+private func pickerWork<Result: Sendable>(_ operation: @escaping @Sendable () -> Result) async -> Result {
+    let work = Task.detached(priority: .userInitiated) { operation() }
+    return await withTaskCancellationHandler {
+        await work.value
+    } onCancel: {
+        work.cancel()
+    }
+}
+
 private struct RegionZonePicker: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var index: ZoneSearchIndex?
+    @State private var sections: [ZoneSearchIndex.Section]?
+    @State private var searchIndex: ZoneSearchIndex?
     @State private var indexedSection = 0
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -209,18 +220,22 @@ private struct RegionZonePicker: View {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        Group {
-            if let index {
+        ZStack {
+            if let sections {
                 TimelineView(.everyMinute) { context in
                     // Keep the underlying list in place so clearing search restores the same viewport.
                     ZStack {
-                        browse(index.sections, at: context.date)
+                        browse(sections, at: context.date)
                             .opacity(term.isEmpty ? 1 : 0)
                             .allowsHitTesting(term.isEmpty)
                             .accessibilityHidden(!term.isEmpty)
                         if !term.isEmpty {
-                            ZoneSearchResults(index: index, query: term, date: context.date,
-                                              strings: strings, row: row(_:at:))
+                            if let searchIndex {
+                                ZoneSearchResults(index: searchIndex, query: term, date: context.date,
+                                                  strings: strings, row: row(_:at:))
+                            } else {
+                                ProgressView()
+                            }
                         }
                     }
                 }
@@ -238,24 +253,29 @@ private struct RegionZonePicker: View {
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .task(id: settings.appLanguage) {
-            index = nil
+            sections = nil
+            searchIndex = nil
             let language = settings.appLanguage
             let preferences = settings.calendarDisplay
-            let loaded = await Task.detached(priority: .userInitiated) {
+            let system = await pickerWork {
                 var identifiers = TimeZone.knownTimeZoneIdentifiers
                 if let saved = preferences.partnerZone?.identifier, !identifiers.contains(saved) {
                     identifiers.append(saved)
                 }
-                return ZoneSearchIndex(zones: preferences.selectableZones(identifiers),
-                                       language: language, cities: Self.loadCities())
-            }.value
+                return ZoneSearchIndex(zones: preferences.selectableZones(identifiers), language: language)
+            }
             guard !Task.isCancelled else { return }
             // The index disappears during search. Keep its cursor with the browsing page.
             let selectedID = preferences.partnerZone?.identifier
-            indexedSection = loaded.sections.firstIndex { section in
+            indexedSection = system.sections.firstIndex { section in
                 section.rows.contains { $0.id == selectedID }
             } ?? 0
-            index = loaded
+            sections = system.sections
+
+            // Browsing never waits for aliases. Only publish complete search results.
+            let complete = await pickerWork { system.addingCities(Self.loadCities()) }
+            guard !Task.isCancelled else { return }
+            searchIndex = complete
         }
     }
 
@@ -282,8 +302,9 @@ private struct RegionZonePicker: View {
             .padding(.trailing, ZoneLetterIndex.width)
             .background(OurDaysTheme.paper)
             .overlay(alignment: .trailing) {
-                if !searchFocused && term.isEmpty && !sections.isEmpty {
-                    ZoneLetterIndex(sections: sections, label: strings.dualZonesIndex, current: $indexedSection) { section in
+                if term.isEmpty && !sections.isEmpty {
+                    ZoneLetterIndex(sections: sections, label: strings.dualZonesIndex, current: $indexedSection,
+                                    searchFocused: searchFocused) { section in
                         if let first = section.rows.first {
                             proxy.scrollTo(first.id, anchor: .top)
                         }
@@ -374,13 +395,8 @@ private struct ZoneSearchResults<Row: View>: View {
             }
         }
         .task(id: request) {
-            let search = Task.detached(priority: .userInitiated) { [index, query, date] in
+            let matches = await pickerWork { [index, query, date] in
                 index.results(for: query, at: date)
-            }
-            let matches = await withTaskCancellationHandler {
-                await search.value
-            } onCancel: {
-                search.cancel()
             }
             guard !Task.isCancelled else { return }
             results = matches
@@ -395,6 +411,7 @@ private struct ZoneLetterIndex: View {
     let sections: [ZoneSearchIndex.Section]
     let label: String
     @Binding var current: Int
+    let searchFocused: Bool
     let jump: (ZoneSearchIndex.Section) -> Void
     @GestureState private var touching: Int?
 
@@ -406,6 +423,7 @@ private struct ZoneLetterIndex: View {
         GeometryReader { geometry in
             let step = min(24, geometry.size.height / CGFloat(sections.count))
             let height = step * CGFloat(sections.count)
+            let visible = !searchFocused || step >= 14
             VStack(spacing: 0) {
                 ForEach(sections.indices, id: \.self) { i in
                     Text(sections[i].id)
@@ -453,6 +471,9 @@ private struct ZoneLetterIndex: View {
                         .allowsHitTesting(false)
                 }
             }
+            .opacity(visible ? 1 : 0)
+            .allowsHitTesting(visible)
+            .accessibilityHidden(!visible)
             .frame(height: geometry.size.height)
         }
     }

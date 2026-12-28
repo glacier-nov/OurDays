@@ -21,7 +21,7 @@ The second command rebuilds in memory and checks the tracked file, ignoring CRLF
 
 ## Selection and format
 
-The generator joins current populated places to alternate names by GeoNames ID. It includes national and first-level administrative capitals, cities of at least 250,000 people, and places with names in at least ten two-letter language codes. This last rule helps smaller towns with international recognition but depends on translation coverage. Each source time zone with eligible places gets at least one entry. Capitals sort first, then larger populations, with the GeoNames ID breaking ties.
+The generator joins current populated places to alternate names by GeoNames ID. It includes national and first-level administrative capitals, cities of at least 250,000 people, and places with names in at least ten two-letter language codes. This last rule helps smaller towns with international recognition but depends on translation coverage. For each time zone in the filtered source, keep the first place even if none meets these thresholds. National capitals (PPLC) come first, then places in descending population order, with the lowest GeoNames ID breaking ties.
 
 Each UTF-8 line contains six tab-separated fields with no header:
 
@@ -32,4 +32,4 @@ Each UTF-8 line contains six tab-separated fields with no header:
 5. Chinese name when available, sometimes only in traditional characters.
 6. Other names separated by `|`, or `-` if absent.
 
-The generator compares names using case-folded letters and digits after Unicode NFKD normalization, then removes duplicate rows. It omits alternate names marked colloquial, historical or expired. The index is a search aid with partial geographic and language coverage. The picker still uses system time zones and computes offsets for the relevant date.
+The generator uses case-folded letters and digits after Unicode NFKD normalization to find ambiguous names. It removes exact duplicate rows after adding region names. It omits alternate names marked colloquial, historical or expired. The index is a search aid with partial geographic and language coverage. At runtime, the picker normalizes traditional Chinese characters, derives pinyin from the primary Chinese names, and calculates each system time zone’s offset at the same current instant.

@@ -17,10 +17,18 @@ struct ZoneSearchIndex: Sendable {
     private struct Entry: Sendable {
         let row: Row
         let keys: [String]
+        let searchable: String
+
+        init(row: Row, keys: [String]) {
+            self.row = row
+            self.keys = keys
+            searchable = keys.joined(separator: "\t")
+        }
     }
 
     let sections: [Section]
-    private let entries: [Entry]
+    private var entries: [Entry]
+    private let language: AppLanguage
 
     // IANA backward links used by older OS releases. Only resolve a link
     // when the identifier supplied by the city export is absent on this OS.
@@ -40,9 +48,11 @@ struct ZoneSearchIndex: Sendable {
         "America/Kentucky/Louisville": "America/Louisville"
     ]
 
-    init(zones: [TimeZone], language: AppLanguage, cities: String) {
+    init(zones: [TimeZone], language: AppLanguage, cities: String = "") {
+        self.language = language
         var primary = [String: Row]()
         var terms = [Entry]()
+        var secondary = [Entry]()
         var groups = [String: [(String, Row)]]()
         let chinese = language == .chinese
         for zone in zones where primary[zone.identifier] == nil {
@@ -54,13 +64,19 @@ struct ZoneSearchIndex: Sendable {
             let letter = sortKey.first.flatMap { $0.isASCII && $0.isLetter ? $0.uppercased() : nil } ?? "#"
             groups[letter, default: []].append((sortKey, row))
             primary[row.id] = row
-            terms.append(Entry(row: row, keys: [en, zh, pinyin, row.id].map(Self.key)))
+            // System aliases may share an exemplar city (e.g. Chongqing and Shanghai).
+            // Break ties in favor of the ID naming that city, without dropping saved IDs.
+            let entry = Entry(row: row, keys: [en, zh, pinyin, row.id].map(Self.key))
+            let suffix = row.id.split(separator: "/").last.map(String.init) ?? row.id
+            if Self.key(suffix) == Self.key(en) { terms.append(entry) }
+            else { secondary.append(entry) }
         }
         sections = groups.keys.sorted { $0 != "#" && ($1 == "#" || $0 < $1) }.map { letter in
             let sorted = groups[letter, default: []].sorted { ($0.0, $0.1.id) < ($1.0, $1.1.id) }
             return Section(id: letter, rows: sorted.map(\.1))
         }
 
+        terms += secondary
         for (current, previous) in Self.links.sorted(by: { $0.key < $1.key }) {
             if let row = primary[current] ?? primary[previous] {
                 let missing = row.id == current ? previous : current
@@ -71,6 +87,24 @@ struct ZoneSearchIndex: Sendable {
             }
         }
 
+        entries = terms
+        if !cities.isEmpty { appendCities(cities) }
+    }
+
+    /// Keep the original section order and row identities while the city data loads.
+    func addingCities(_ cities: String) -> Self {
+        var copy = self
+        copy.appendCities(cities)
+        return copy
+    }
+
+    private mutating func appendCities(_ cities: String) {
+        guard !cities.isEmpty, !Task.isCancelled else { return }
+        let chinese = language == .chinese
+        var primary = Dictionary(uniqueKeysWithValues: sections.flatMap(\.rows).map { ($0.id, $0) })
+        for (current, previous) in Self.links where primary[current] == nil {
+            primary[current] = primary[previous]
+        }
         // Batch ICU conversions rather than creating a transliterator for every city.
         let records = Self.simplified(cities).split(whereSeparator: \.isNewline).compactMap { line -> [Substring]? in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
@@ -84,6 +118,7 @@ struct ZoneSearchIndex: Sendable {
             ($0, language.locale.localizedString(forRegionCode: $0) ?? $0)
         })
         for (i, fields) in records.enumerated() {
+            if i.isMultiple(of: 128), Task.isCancelled { return }
             let identifier = String(fields[0])
             guard let base = primary[identifier] else { continue }
             let en = String(fields[3])
@@ -100,9 +135,8 @@ struct ZoneSearchIndex: Sendable {
             let region = String(fields[2])
             let area = !region.isEmpty ? region + " · " : ""
             let place = (chinese && !zh.isEmpty ? zh : en) + " · " + area + (localized[country] ?? country)
-            terms.append(Entry(row: Row(zone: base.zone, city: base.city, match: place), keys: keys))
+            entries.append(Entry(row: Row(zone: base.zone, city: base.city, match: place), keys: keys))
         }
-        entries = terms
     }
 
     func results(for query: String, at date: Date) -> [Row] {
@@ -121,6 +155,8 @@ struct ZoneSearchIndex: Sendable {
         var best = [String: (rank: Int, index: Int)]()
         for (i, entry) in entries.enumerated() {
             if i.isMultiple(of: 128), Task.isCancelled { return [] }
+            // Most cities will not match. Check the normalized keys together first.
+            guard entry.searchable.range(of: needle, options: .literal) != nil else { continue }
             let id = entry.row.id
             let alias = entry.row.match == nil ? 0 : 1
             if let prior = best[id], prior.rank <= alias { continue }
