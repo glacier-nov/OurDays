@@ -234,13 +234,14 @@ private func ownEvent(
     calendar: String,
     external: String? = "UID-1",
     start: TimeInterval = 1_800,
-    title: String = "Dinner"
+    title: String = "Dinner",
+    color: String = "#3A86FF"
 ) -> CalendarSourceEvent {
     CalendarSourceEvent(
         eventIdentifier: id,
         calendarIdentifier: calendar,
         calendarTitle: "Home",
-        calendarColorHex: "#3A86FF",
+        calendarColorHex: color,
         startDate: Date(timeIntervalSince1970: start),
         endDate: Date(timeIntervalSince1970: start + 3_600),
         occurrenceStartDate: Date(timeIntervalSince1970: start),
@@ -419,27 +420,237 @@ final class OwnRecordAdoptionPolicyTests: XCTestCase {
         XCTAssertTrue(result.heldKeys.isEmpty)
     }
 
-    func testEventsSharingOneStableKeyAdoptNothing() {
-        // One invitation in two calendars with the same title: same UID, so the stable
-        // keys collide on the Mac and on the phone, and no record can be told from the other.
-        let first = ownEvent(id: "a", calendar: "mac-cal")
-        let second = ownEvent(id: "b", calendar: "mac-cal-2")
-        let uploaded = ownMirrors(of: [
-            ownEvent(id: "p1", calendar: "phone-cal"),
-            ownEvent(id: "p2", calendar: "phone-cal-2")
-        ])
-        let colliding = Set(EventStableKeyPolicy.stableKeys(for: [first, second]).values)
-        XCTAssertEqual(colliding.count, 1)
-        XCTAssertEqual(uploaded.count, 2)
-        XCTAssertEqual(Set(uploaded.compactMap(\.stableKey)), colliding)
+    // One invitation in two calendars with the same title: same UID, so the stable keys
+    // collide on the Mac and on the phone.
+    private let sharedMac = [ownEvent(id: "a", calendar: "mac-cal-1"), ownEvent(id: "b", calendar: "mac-cal-2")]
+    private let sharedPhone = [ownEvent(id: "p1", calendar: "phone-cal-1"), ownEvent(id: "p2", calendar: "phone-cal-2")]
 
-        let result = resolve([first, second], cloud: uploaded)
+    func testEventsSharingOneStableKeyTakeOneRecordEach() {
+        let uploaded = ownMirrors(of: sharedPhone)
+        let macKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        XCTAssertEqual(Set(uploaded.map(\.stableKey)).count, 1)
+        XCTAssertEqual(Set(ownMirrors(of: sharedMac).map(\.stableKey)), Set(uploaded.map(\.stableKey)))
 
-        // What the Mac does today: each event starts its own record beside the phone's two.
-        let firstKey = EventMirrorKeyPolicy.makeMirrorKey(for: first)
-        let secondKey = EventMirrorKeyPolicy.makeMirrorKey(for: second)
+        let result = resolve(sharedMac, cloud: uploaded)
+
+        // The partner keeps seeing two, not the phone's two and two of the Mac's.
+        let expected = OwnRecordAdoptionPolicy.Result(
+            keptKeys: [macKeys[0]: uploaded[0].mirrorKey, macKeys[1]: uploaded[1].mirrorKey],
+            heldKeys: [],
+            adoptedKeys: Set(uploaded.map(\.mirrorKey))
+        )
+        XCTAssertEqual(result, expected)
+        XCTAssertEqual(resolve(sharedMac.reversed(), cloud: uploaded.reversed()), expected, "the order read doesn't matter")
+
+        // Next sync: both are confirmed and stay where they are.
+        let again = resolve(
+            sharedMac, cloud: uploaded, confirmed: Set(uploaded.map(\.mirrorKey)), keptKeys: result.keptKeys
+        )
+        XCTAssertEqual(again.keptKeys, result.keptKeys)
+        XCTAssertTrue(again.adoptedKeys.isEmpty)
+    }
+
+    func testMacsExtraRecordsForASharedStableKeyGiveWay() {
+        // What versions before pairing-sync-integrity decision 0024 left behind: two records of
+        // the phone's and two of the Mac's.
+        let macKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let prefixed = Dictionary(uniqueKeysWithValues: macKeys.map { ($0, "mac:\($0)") })
+        let phoneRecords = ownMirrors(of: sharedPhone)
+
+        let result = resolve(
+            sharedMac,
+            cloud: ownMirrors(of: sharedMac, keptKeys: prefixed) + phoneRecords,
+            confirmed: Set(prefixed.values),
+            keptKeys: prefixed
+        )
+
+        // Both events move, so the usual diff deletes the two `mac:` records: as
+        // duplicates given up, not as deleted events.
         XCTAssertEqual(result, OwnRecordAdoptionPolicy.Result(
-            keptKeys: [firstKey: "mac:\(firstKey)", secondKey: "mac:\(secondKey)"],
+            keptKeys: [macKeys[0]: phoneRecords[0].mirrorKey, macKeys[1]: phoneRecords[1].mirrorKey],
+            heldKeys: [],
+            adoptedKeys: [],
+            yieldedKeys: Set(prefixed.values)
+        ))
+    }
+
+    func testEventsSharingOneStableKeyTakeTheRecordMostLikeThem() {
+        // The names sort the other way round: the time decides, then the calendar's color.
+        let cases: [(String, [CalendarSourceEvent], [CalendarSourceEvent])] = [
+            (
+                "time",
+                [ownEvent(id: "a", calendar: "mac-cal-1", start: 9_000), ownEvent(id: "b", calendar: "mac-cal-2")],
+                [ownEvent(id: "p1", calendar: "phone-cal-1"), ownEvent(id: "p2", calendar: "phone-cal-2", start: 9_000)]
+            ),
+            (
+                "color",
+                [ownEvent(id: "a", calendar: "mac-cal-1", color: "#FF0000"), ownEvent(id: "b", calendar: "mac-cal-2")],
+                [ownEvent(id: "p1", calendar: "phone-cal-1"), ownEvent(id: "p2", calendar: "phone-cal-2", color: "#FF0000")]
+            )
+        ]
+        for (name, events, onPhone) in cases {
+            let uploaded = ownMirrors(of: onPhone)
+            let result = resolve(events, cloud: uploaded)
+            XCTAssertEqual(result.keptKeys[EventMirrorKeyPolicy.makeMirrorKey(for: events[0])], uploaded[1].mirrorKey, name)
+            XCTAssertEqual(result.keptKeys[EventMirrorKeyPolicy.makeMirrorKey(for: events[1])], uploaded[0].mirrorKey, name)
+        }
+    }
+
+    func testMacPairsAgainWhenAnEditShowsThePairingWasCrossed() {
+        // Identical copies were paired crosswise; then the phone moved its first one.
+        let phoneNames = ownMirrors(of: sharedPhone).map(\.mirrorKey)
+        let macEvents = [ownEvent(id: "a", calendar: "mac-cal-1", start: 9_000), sharedMac[1]]
+        let macKeys = macEvents.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let phoneEvents = [ownEvent(id: "p1", calendar: "phone-cal-1", start: 9_000), sharedPhone[1]]
+        let cloud = ownMirrors(of: phoneEvents, keptKeys: [EventMirrorKeyPolicy.makeMirrorKey(for: phoneEvents[0]): phoneNames[0]])
+        let crossed = [macKeys[0]: phoneNames[1], macKeys[1]: phoneNames[0]]
+
+        let result = resolve(macEvents, cloud: cloud, confirmed: Set(phoneNames), keptKeys: crossed)
+        XCTAssertEqual(result.keptKeys, [macKeys[0]: phoneNames[0], macKeys[1]: phoneNames[1]])
+        XCTAssertTrue(result.yieldedKeys.isEmpty, "both names are still in use")
+
+        // Before the Mac's calendar has caught up, nothing says the pairing is wrong.
+        let staleKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let stale = [staleKeys[0]: phoneNames[0], staleKeys[1]: phoneNames[1]]
+        XCTAssertEqual(resolve(sharedMac, cloud: cloud, confirmed: Set(phoneNames), keptKeys: stale).keptKeys, stale)
+    }
+
+    func testOnceOneOfAGroupIsWrittenTheOthersAreWrittenTooSoNoCopyIsLost() {
+        // The Mac had uploaded its first copy alone when the phone uploaded both. The copies
+        // differ only in their notes, which the pairing doesn't look at.
+        let macKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let alone = ownMirrors(of: [sharedMac[0]], keptKeys: [macKeys[0]: "mac:a"])
+        for phoneNotes in [["first", "second"], ["second", "first"]] {
+            let uploaded = ownMirrors(of: sharedPhone)
+            for (record, notes) in zip(uploaded, phoneNotes) { record.notes = notes }
+            let result = resolve(
+                sharedMac, cloud: alone + uploaded, confirmed: ["mac:a"], keptKeys: [macKeys[0]: "mac:a"]
+            )
+            let mine = ownMirrors(of: sharedMac, keptKeys: result.keptKeys)
+            for (record, notes) in zip(mine, ["first", "second"]) { record.notes = notes }
+
+            var cloud = Dictionary(uniqueKeysWithValues: uploaded.map { ($0.mirrorKey, $0) })
+            for record in OwnRecordUploadFilterPolicy.uploads(mine, cloudByKey: cloud, adoptedKeys: result.adoptedKeys) {
+                cloud[record.mirrorKey] = record
+            }
+            XCTAssertEqual(cloud.values.compactMap(\.notes).sorted(), ["first", "second"])
+        }
+    }
+
+    func testMacWithFewerCopiesLeavesTheIPhonesOtherRecordsAlone() {
+        // Three on the phone, two on the Mac, which uses the records that sort last.
+        let macKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let uploaded = ownMirrors(of: sharedPhone + [ownEvent(id: "p3", calendar: "phone-cal-3")])
+        let kept = [macKeys[0]: uploaded[1].mirrorKey, macKeys[1]: uploaded[2].mirrorKey]
+
+        let result = resolve(sharedMac, cloud: uploaded, confirmed: Set(kept.values), keptKeys: kept)
+        XCTAssertEqual(result.keptKeys, kept)
+        XCTAssertTrue(result.yieldedKeys.isEmpty)
+    }
+
+    func testAGroupOnlyPartlyLikeTheCloudIsWrittenAsAWhole() {
+        // Nothing uploaded from here yet. The first event looks like the first record but is
+        // the other copy; the second event gets a record with other times, or none at all.
+        let events = sharedMac
+        let late = ownMirrors(of: [sharedPhone[0], ownEvent(id: "p2", calendar: "phone-cal-2", start: 9_000)])
+        for uploaded in [late, [late[0]]] {
+            for (record, notes) in zip(uploaded, ["second", "first"]) { record.notes = notes }
+            let result = resolve(events, cloud: uploaded)
+            XCTAssertTrue(result.adoptedKeys.isEmpty)
+
+            let mine = ownMirrors(of: events, keptKeys: result.keptKeys)
+            for (record, notes) in zip(mine, ["first", "second"]) { record.notes = notes }
+            var cloud = Dictionary(uniqueKeysWithValues: uploaded.map { ($0.mirrorKey, $0) })
+            for record in OwnRecordUploadFilterPolicy.uploads(mine, cloudByKey: cloud, adoptedKeys: result.adoptedKeys) {
+                cloud[record.mirrorKey] = record
+            }
+            XCTAssertEqual(cloud.values.compactMap(\.notes).sorted(), ["first", "second"])
+        }
+    }
+
+    func testAnEventWithItsOwnRecordIsNotLeftWithoutAfterSeveralSwaps() {
+        // Three events, two records. The second event has the first record; that one looks
+        // more like the first event, and the other record more like the third.
+        let events = [
+            ownEvent(id: "a", calendar: "1-cal", color: "#111111"),
+            ownEvent(id: "b", calendar: "5-cal", color: "#222222"),
+            ownEvent(id: "c", calendar: "9-cal", color: "#333333")
+        ]
+        let uploaded = ownMirrors(of: [
+            ownEvent(id: "p1", calendar: "5-phone", color: "#111111"),
+            ownEvent(id: "p2", calendar: "6-phone", color: "#333333")
+        ])
+        let keys = events.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let kept = [keys[1]: uploaded[0].mirrorKey]
+
+        let result = resolve(events, cloud: uploaded, confirmed: [uploaded[0].mirrorKey], keptKeys: kept)
+        let names = keys.map { result.keptKeys[$0] ?? $0 }
+        XCTAssertEqual(Set(names).count, 3)
+        XCTAssertTrue(Set(uploaded.map(\.mirrorKey)).isSubset(of: names))
+        XCTAssertEqual(names.filter { $0.hasPrefix("mac:") }.count, 1, "the one left over starts a Mac record")
+    }
+
+    func testMacGivesUpItsOldUnprefixedRecordsButNotThePhonesItEdited() {
+        let macKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let calendars: Set<String> = ["mac-cal-1", "mac-cal-2"]
+        let phoneRecords = ownMirrors(of: sharedPhone)
+        let moved = resolve(
+            sharedMac, cloud: ownMirrors(of: sharedMac) + phoneRecords, confirmed: Set(macKeys), ownCalendars: calendars
+        )
+        XCTAssertEqual(moved.keptKeys, [macKeys[0]: phoneRecords[0].mirrorKey, macKeys[1]: phoneRecords[1].mirrorKey])
+        XCTAssertEqual(moved.yieldedKeys, Set(macKeys))
+
+        // Written from the Mac's calendars, but under the phone's names, which it may use.
+        let kept = [macKeys[0]: "phone-cal-8:p8:1800", macKeys[1]: "phone-cal-9:p9:1800"]
+        let edited = ownMirrors(of: sharedMac, keptKeys: kept)
+        let stays = resolve(
+            sharedMac, cloud: edited + [phoneRecords[0]], confirmed: Set(kept.values), keptKeys: kept, ownCalendars: calendars
+        )
+        XCTAssertEqual(stays.keptKeys, kept)
+        XCTAssertTrue(stays.yieldedKeys.isEmpty)
+    }
+
+    func testAConfirmedRecordStillUnderItsOldStableKeyStaysInTheGroup() {
+        // The Mac confirmed one copy when it was the only one; the second appears now.
+        let macKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let alone = ownMirrors(of: [sharedPhone[0]])
+        let result = resolve(
+            sharedMac, cloud: alone, confirmed: [alone[0].mirrorKey], keptKeys: [macKeys[0]: alone[0].mirrorKey]
+        )
+        XCTAssertEqual(result.keptKeys, [macKeys[0]: alone[0].mirrorKey, macKeys[1]: "mac:\(macKeys[1])"])
+    }
+
+    func testAnEventLeftWithoutASharedRecordStartsOneUnlessItWasDeletedElsewhere() {
+        let macKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let uploaded = ownMirrors(of: sharedPhone)
+
+        let started = resolve(sharedMac, cloud: [uploaded[0]])
+        XCTAssertEqual(started.keptKeys, [macKeys[0]: uploaded[0].mirrorKey, macKeys[1]: "mac:\(macKeys[1])"])
+        XCTAssertTrue(started.heldKeys.isEmpty)
+
+        uploaded[1].deletedAt = Date(timeIntervalSince1970: 5)
+        let held = resolve(sharedMac, cloud: uploaded)
+        XCTAssertEqual(held.keptKeys, [macKeys[0]: uploaded[0].mirrorKey])
+        XCTAssertEqual(held.heldKeys, [macKeys[1]])
+
+        // A copy this device deleted itself doesn't hold back one added since.
+        let ownDeletion = resolve(sharedMac, cloud: uploaded, confirmedTombstones: [uploaded[1].mirrorKey])
+        XCTAssertEqual(ownDeletion, started)
+
+        let notAllowed = resolve(sharedMac, cloud: [uploaded[0]], mayStart: false)
+        XCTAssertEqual(notAllowed.heldKeys, [macKeys[1]])
+    }
+
+    func testIPhoneKeepsItsRecordAndTakesTheMacsForTheOtherCopy() {
+        // The Mac saw the second copy first; it already uses the phone's record for the first.
+        let phoneKeys = sharedPhone.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let macKeys = sharedMac.map { EventMirrorKeyPolicy.makeMirrorKey(for: $0) }
+        let cloud = ownMirrors(of: sharedMac, keptKeys: [macKeys[0]: phoneKeys[0], macKeys[1]: "mac:x"])
+
+        let result = resolve(sharedPhone, cloud: cloud, confirmed: [phoneKeys[0]], wholeZone: false, onMac: false)
+
+        XCTAssertEqual(result, OwnRecordAdoptionPolicy.Result(
+            keptKeys: [phoneKeys[1]: "mac:x"],
             heldKeys: [],
             adoptedKeys: []
         ))
@@ -499,6 +710,8 @@ final class OwnRecordAdoptionPolicyTests: XCTestCase {
         XCTAssertEqual(OwnRecordAdoptionPolicy.preferred(["mac:a", "z"]), "z")
         XCTAssertEqual(OwnRecordAdoptionPolicy.preferred(["b", "a"]), "a")
         XCTAssertEqual(OwnRecordAdoptionPolicy.preferred(["mac:b", "mac:a"]), "mac:a")
+        // The iPhone may still use a record the Mac wrote to last; a `mac:` one is only the Mac's.
+        XCTAssertEqual(OwnRecordAdoptionPolicy.preferred(["mac:a", "z"], demoted: ["z"]), "z")
         XCTAssertNil(OwnRecordAdoptionPolicy.preferred([]))
     }
 }
@@ -531,6 +744,25 @@ final class OwnRecordUploadFilterPolicyTests: XCTestCase {
 
         XCTAssertTrue(OwnRecordUploadFilterPolicy.uploads([macCopy], cloudByKey: cloud, adoptedKeys: [phoneCopy.mirrorKey]).isEmpty)
         XCTAssertEqual(OwnRecordUploadFilterPolicy.uploads([macCopy], cloudByKey: cloud, adoptedKeys: []).count, 1)
+    }
+
+    func testAChangeToOneOfAGroupWritesTheWholeGroup() {
+        let shared = ownMirrors(of: [ownEvent(id: "a", calendar: "c1"), ownEvent(id: "b", calendar: "c2")])
+        let other = ownMirrors(of: [ownEvent(id: "c", calendar: "c1", external: "UID-2")])
+        let all = shared + other
+
+        func names(_ candidates: [EventMirror]) -> Set<String> {
+            Set(OwnRecordUploadFilterPolicy.includingSharedKeyGroups(candidates, among: all).map(\.mirrorKey))
+        }
+        XCTAssertEqual(names([shared[0]]), Set(shared.map(\.mirrorKey)))
+        XCTAssertEqual(names(other), Set(other.map(\.mirrorKey)))
+        XCTAssertTrue(names([]).isEmpty)
+
+        // One deleted here while the key stays the same (another calendar still has the
+        // invitation, so the title stays part of it): the record of the one left may be the
+        // one my other device deleted, so it's written as well.
+        shared[1].deletedAt = Date(timeIntervalSince1970: 9)
+        XCTAssertEqual(names([shared[1]]), Set(shared.map(\.mirrorKey)))
     }
 
     func testDeletingWhatIsAlreadyDeletedIsSkipped() {

@@ -453,12 +453,19 @@ struct SyncCoordinator {
                 deletedMirrorByKey[mirror.mirrorKey] = mirror
             }
             let deletedMirrors = deletedMirrorByKey.keys.sorted().compactMap { deletedMirrorByKey[$0] }
+            // A duplicate given up, not a deleted event: nothing should find it by its key.
+            for mirror in deletedMirrors where adoption.yieldedKeys.contains(mirror.mirrorKey) {
+                mirror.stableKey = ""
+            }
             let mirrorsForSync = mirrors + deletedMirrors
-            let mirrorsNeedingCloudUpload = CloudKitMirrorSyncPolicy.mirrorsNeedingUpload(
-                mirrorsForSync,
-                activeShadows: activeShadows,
-                existingShadows: existingShadows,
-                existingLocalMirrors: existingLocalMirrors
+            let mirrorsNeedingCloudUpload = OwnRecordUploadFilterPolicy.includingSharedKeyGroups(
+                CloudKitMirrorSyncPolicy.mirrorsNeedingUpload(
+                    mirrorsForSync,
+                    activeShadows: activeShadows,
+                    existingShadows: existingShadows,
+                    existingLocalMirrors: existingLocalMirrors
+                ),
+                among: mirrorsForSync
             )
             syncInfo(
                 "foregroundSync mirror upload candidates total=\(mirrorsForSync.count) changed=\(mirrorsNeedingCloudUpload.count) hardDeletes=\(hardDeletedMirrors.count)"

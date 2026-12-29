@@ -1,7 +1,8 @@
 # Decision 0017 — 每台设备都上传自己的日程，Mac 先认领 iPhone 已有的记录
 
-- **日期**：2026-11-25　**状态**：Accepted　**PR**：#73
+- **日期**：2026-11-25　**状态**：Accepted，部分已改（见后续）　**PR**：#73
 - **范围**：`OwnEventUploadPolicy`、`OwnRecordAdoptionPolicy`、`OwnRecordUploadFilterPolicy`；`SyncCoordinator.foregroundSync` 中自己日程的生成、上传、对账删除和硬删除；`OwnRelayedSettings.macUploadsOwnEventsAt`
+- **后续**：第 1 条有补充：几条日程算出同一个编号（同一个邀请出现在两个同名日历里）时，不再放弃认领，而是各认领一条（[0024](0024-events-sharing-a-stable-key-share-out-the-records.md)）。
 
 ## 背景（原本的工作方式）
 记录名起了就不变，评论挂在上面（comment-visibility 0004、0005）。它来自设备本地的日历 ID 和事件 ID，所以 Mac 不上传（0010），只显示 iPhone 上传的那份（0011）。只在 Mac 上的日历（「我的 Mac」、只在 Mac 登录的账户）不能分享；Mac 上新建的日程要等 iPhone 下次同步，对方才看得到。0016 给每条记录加了跨设备一致的 `stableKey`。
