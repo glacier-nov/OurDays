@@ -56,6 +56,7 @@ enum OurDaysIdentity {
     }
 }
 
+#if !AGENDA_EXTENSION
 extension AvatarBackground {
     var fill: Color {
         switch self {
@@ -301,6 +302,8 @@ struct MemberAvatarForID: View {
         }
     }
 }
+
+#endif
 
 extension Color {
     /// A color that follows the system appearance, from two 0xRRGGBB literals.

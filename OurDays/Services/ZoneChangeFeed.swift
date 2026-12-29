@@ -41,6 +41,24 @@ struct ZoneChangeDelta {
     /// Records the server could not hand over. The token already points past them, so a
     /// fetch with any of these must not be remembered.
     var failedRecordCount = 0
+    var moreComing = true
+}
+
+/// Read quality travels with the records, including when callers share a task.
+/// A successful zone read alone cannot establish calendar selection or coverage.
+struct ZoneReadQuality {
+    enum Source: Equatable {
+        case personal
+        case shared(owner: String)
+    }
+    let accountID: String?
+    let source: Source?
+    let failedRecordCount: Int
+    let reachedEnd: Bool
+
+    func isComplete(account: String, expected: Source) -> Bool {
+        accountID == account && source == expected && failedRecordCount == 0 && reachedEnd
+    }
 }
 
 /// Reads a zone the incremental way: the first read downloads it whole, later reads ask
@@ -66,7 +84,13 @@ actor ZoneChangeFeed {
 
     private var accountID: String?
     private var zonesByFileName: [String: Zone] = [:]
-    private var inFlight: [String: Task<[CKRecord], Error>] = [:]
+    struct Read {
+        let zoneID: CKRecordZone.ID
+        let records: [CKRecord]
+        let quality: ZoneReadQuality
+    }
+
+    private var inFlight: [String: Task<Read, Error>] = [:]
 
     init(
         store: ZoneChangeSnapshotStore = .standard,
@@ -91,6 +115,10 @@ actor ZoneChangeFeed {
 
     /// Every record of the zone (of the types a sync reads), sorted by record name.
     func records(in zoneID: CKRecordZone.ID, database: CKDatabase) async throws -> [CKRecord] {
+        try await read(in: zoneID, database: database).records
+    }
+
+    func read(in zoneID: CKRecordZone.ID, database: CKDatabase, afterWrites: Bool = false) async throws -> Read {
         let scope = database.databaseScope == .shared ? "shared" : "private"
         let fileName = accountID.map {
             ZoneChangeCachePolicy.fileName(
@@ -103,10 +131,19 @@ actor ZoneChangeFeed {
         }
         let flightKey = fileName ?? "unremembered.\(scope).\(zoneID.ownerName).\(zoneID.zoneName)"
         if let running = inFlight[flightKey] {
-            return try await running.value
+            guard afterWrites else { return try await running.value }
+            // Drain the older task without using its rows or racing its cache
+            // update. Any successor now in flight started after our call.
+            let account = accountID
+            _ = await running.result
+            try Task.checkCancellation()
+            guard accountID == account else { throw CancellationError() }
+            return try await read(in: zoneID, database: database)
         }
+        let account = accountID
         let task = Task {
-            try await self.refresh(zoneID: zoneID, database: database, fileName: fileName, flightKey: flightKey)
+            try await self.refresh(zoneID: zoneID, database: database, fileName: fileName,
+                                   flightKey: flightKey, account: account)
         }
         inFlight[flightKey] = task
         return try await task.value
@@ -116,8 +153,9 @@ actor ZoneChangeFeed {
         zoneID: CKRecordZone.ID,
         database: CKDatabase,
         fileName: String?,
-        flightKey: String
-    ) async throws -> [CKRecord] {
+        flightKey: String,
+        account: String?
+    ) async throws -> Read {
         // Cleared before the task ends, so a read that starts after this fetch finished
         // (say, right after a write) never gets this older answer.
         defer { inFlight[flightKey] = nil }
@@ -214,7 +252,20 @@ actor ZoneChangeFeed {
                 Date().timeIntervalSince(startedAt)
             )
         )
-        return recordsByName.values.sorted { $0.recordID.recordName < $1.recordID.recordName }
+        let source: ZoneReadQuality.Source?
+        switch database.databaseScope {
+        case .private: source = .personal
+        case .shared: source = .shared(owner: zoneID.ownerName)
+        default: source = nil
+        }
+        return Read(
+            zoneID: zoneID,
+            records: recordsByName.values.sorted { $0.recordID.recordName < $1.recordID.recordName },
+            quality: ZoneReadQuality(
+                accountID: account, source: source, failedRecordCount: delta.failedRecordCount,
+                reachedEnd: delta.token != nil && !delta.moreComing
+            )
+        )
     }
 
     /// Drops what is remembered about a zone, e.g. after leaving the partner's share.
@@ -307,6 +358,7 @@ actor ZoneChangeFeed {
                 switch result {
                 case .success(let finished):
                     delta.token = finished.serverChangeToken
+                    delta.moreComing = finished.moreComing
                 case .failure(let error):
                     zoneError = error
                 }
