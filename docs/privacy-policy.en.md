@@ -4,7 +4,7 @@
 
 Published at https://ourdays.cn/privacy-en.html (English) and https://ourdays.cn/privacy.html (中文).
 
-Last updated: December 15, 2026 (v2.1, iPhone & Mac)
+Last updated: December 30, 2026 (v2.2, iPhone & Mac)
 
 OurDays is a private calendar app for two people on iPhone and Mac. It helps two paired users view the system calendars they choose side by side, send each other event invitations, and comment on shared events.
 

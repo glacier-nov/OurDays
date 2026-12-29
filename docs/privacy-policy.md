@@ -4,7 +4,7 @@
 
 官网发布地址：https://ourdays.cn/privacy.html（中文）与 https://ourdays.cn/privacy-en.html（English）。
 
-最后更新：2026 年 12 月 15 日（对应 v2.1，适用 iPhone 与 Mac 版）
+最后更新：2026 年 12 月 30 日（对应 v2.2，适用 iPhone 与 Mac 版）
 
 OurDays 是一款私密的双人日历应用（支持 iPhone 与 Mac）。它帮助两位受邀配对的用户并排查看各自选择的系统日历、互发日程邀请，并对共享日程进行评论。
 
