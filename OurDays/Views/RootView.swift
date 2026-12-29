@@ -50,6 +50,9 @@ struct RootView: View {
     @State private var isRunningForegroundSync = false
     /// My zone or its setting changed and no sync has picked that up yet.
     @State private var needsOwnZoneSync = false
+    /// The system zone this view last saw. Every sync resets the cached system zone, so if
+    /// that ever posted a change notification, only a real change may ask for another sync.
+    @State private var seenSystemZoneIdentifier = TimeZone.autoupdatingCurrent.identifier
     @State private var selectedTab: ShareCalTab = .calendar
     @State private var calendarFocusRequest: CalendarFocusRequest?
     @State private var settingsFocus: SettingsFocusTarget?
@@ -110,6 +113,9 @@ struct RootView: View {
                 Task { await requestOwnZoneSync() }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name.NSSystemTimeZoneDidChange)) { _ in
+                let identifier = TimeZone.autoupdatingCurrent.identifier
+                guard identifier != seenSystemZoneIdentifier else { return }
+                seenSystemZoneIdentifier = identifier
                 Task { await requestOwnZoneSync() }
             }
             .task { await requestReviewAtHappyMomentIfNeeded() }

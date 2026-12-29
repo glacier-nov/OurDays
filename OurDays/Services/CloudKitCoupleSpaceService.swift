@@ -1240,16 +1240,18 @@ final class CloudKitCoupleSpaceService {
             if !MemberProfileZoneSchemaGate.shared.isRejected {
                 let cloudZone = existing.flatMap(MemberProfileRecordMapper.zoneReport(from:))
                 let decision = zoneReport(cloudZone)
+                // The report comes first: building the upload record changes `existing`, which
+                // must stay untouched when there is no zone to write.
                 // Never a new record without a nickname: it would break the partner's sync.
-                let record = profileDecision == .upload
+                if let report = OwnZoneReportPolicy.report(for: decision, cloud: cloudZone, now: .now),
+                   let record = profileDecision == .upload
                     ? MemberProfileRecordMapper.record(
                         from: profile,
                         zoneID: zoneID,
                         parentRecordID: CloudKitShareHierarchyPolicy.rootRecordID(zoneID: zoneID),
                         existingRecord: existing
                     )
-                    : existing
-                if let record, let report = OwnZoneReportPolicy.report(for: decision, cloud: cloudZone, now: .now) {
+                    : existing {
                     do {
                         try await saveOwnZone(report, on: record)
                         zone = .settled(cloudAfter: report, decision: decision)
