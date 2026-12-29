@@ -160,11 +160,13 @@ OurDays/
 │   ├── ExportOptions.AppStoreUpload.plist / ExportOptions.TestFlight.plist / ExportOptions.DeveloperID.plist
 │   └── dmg/                               DMG 窗口背景图源码与 dmgbuild 配置（background.html、background.png、background@2x.png、dmgbuild-settings.py）
 ├── .github/workflows/ios-ci.yml           GitHub Actions CI 配置
+├── .github/workflows/rerun-unstarted-ci.yml  没等到 Mac 的 CI 自动重跑
 └── docs/                                  双语文档、架构图（diagrams/）、交互讲解（sync-explainer/）、官网（site/）、设计决策（plantree/）
 ```
 
 ### CI 工作流（`.github/workflows/ios-ci.yml`）
 
 - **纯文档变更跳过**：仅修改 `**.md`、`docs/**` 或 `LICENSE` 时通过 `paths-ignore` 跳过 macOS runner。
-- **Pull Request（面向 `main`）**：并行执行两项任务——直接在 `macos-15` 上以 **Mac Catalyst** 运行 `OurDaysTests` 全部 503 个单元测试（免去创建/启动 iOS 模拟器的数分钟耗时），以及无签名构建通用架构（`arm64 x86_64`）Release 版 Mac Catalyst App，防止 iOS 专属 API 破坏 Mac 构建。
-- **推送到 `main` 与手动触发**：创建并启动 iOS Simulator，运行 `OurDays` scheme 的全部单元测试与 3 个 CI 可运行 UI 测试（失败时自动重试，最多 3 次），同时并行构建通用架构 Release 版 Mac Catalyst App。需要登录 iCloud 账号的双模拟器冒烟测试仅在本地运行。
+- **Pull Request（面向 `main`）**：在一台 `macos-15` 上先后执行——以 **Mac Catalyst** 运行 `OurDaysTests` 全部 503 个单元测试（免去创建/启动 iOS 模拟器的数分钟耗时），再无签名构建通用架构（`arm64 x86_64`）Release 版 Mac Catalyst App，防止 iOS 专属 API 破坏 Mac 构建。
+- **推送到 `main` 与手动触发**：创建并启动 iOS Simulator，运行 `OurDays` scheme 的全部单元测试与 3 个 CI 可运行 UI 测试（失败时自动重试，最多 3 次），随后在同一台机器上构建通用架构 Release 版 Mac Catalyst App。需要登录 iCloud 账号的双模拟器冒烟测试仅在本地运行。
+- **没等到 Mac 时自动重跑（`rerun-unstarted-ci.yml`）**：GitHub 会取消 15 分钟内没分到 macOS 机器的任务，这个 Linux 任务随后自动重跑，最多两次。

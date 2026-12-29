@@ -48,8 +48,9 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
 ## CI 行为（`.github/workflows/ios-ci.yml`）
 
 - **纯文档变更跳过**：仅修改 `**.md`、`docs/**` 或 `LICENSE` 时通过 `paths-ignore` 跳过，不启动 macOS runner。
-- **面向 `main` 的 Pull Request**：在 `macos-15` 上并行运行两个任务——以 Mac Catalyst 运行 `OurDaysTests` 全部 503 个单元测试，以及无签名构建通用架构（`arm64 x86_64`）Release 版 Mac Catalyst App。
-- **推送到 `main` 与手动 `workflow_dispatch`**：创建并启动一台 iOS Simulator，运行 `OurDays` scheme 的全部 503 个单元测试与 3 个 CI 可运行 UI 测试（启用 `-retry-tests-on-failure -test-iterations 3`），同时并行构建通用架构 Release 版 Mac Catalyst App。双模拟器 CloudKit 冒烟测试需要已登录 iCloud 的账号，仅在本地运行。
+- **面向 `main` 的 Pull Request**：在一台 `macos-15` 上先后执行——以 Mac Catalyst 运行 `OurDaysTests` 全部 503 个单元测试，再无签名构建通用架构（`arm64 x86_64`）Release 版 Mac Catalyst App。
+- **推送到 `main` 与手动 `workflow_dispatch`**：创建并启动一台 iOS Simulator，运行 `OurDays` scheme 的全部 503 个单元测试与 3 个 CI 可运行 UI 测试（启用 `-retry-tests-on-failure -test-iterations 3`），随后在同一台机器上构建通用架构 Release 版 Mac Catalyst App。双模拟器 CloudKit 冒烟测试需要已登录 iCloud 的账号，仅在本地运行。
+- **没等到 Mac 时自动重跑（`.github/workflows/rerun-unstarted-ci.yml`）**：GitHub 会取消 15 分钟内没分到 macOS 机器的任务；这个 Linux 任务随后自动重跑，最多两次。测试或构建真的失败、已有更新的提交、手动取消时都不重跑。
 
 ## 固定模拟器测试设备
 

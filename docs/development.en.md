@@ -48,8 +48,9 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
 ## CI Behavior (`.github/workflows/ios-ci.yml`)
 
 - **Docs-only changes** (`**.md`, `docs/**`, `LICENSE`) are skipped via `paths-ignore` and do not start a macOS runner.
-- **Pull requests targeting `main`**: runs two jobs in parallel on `macos-15` — `OurDaysTests` on Mac Catalyst (503 unit tests) and an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build of `OurDays`.
-- **Pushes to `main` & manual `workflow_dispatch`**: creates and boots an iOS Simulator, runs `OurDays` (all 503 unit tests + the 3 CI-runnable UI tests, with `-retry-tests-on-failure -test-iterations 3`), alongside the universal Release Mac Catalyst build. Two-simulator CloudKit smoke tests require signed-in iCloud accounts and run locally only.
+- **Pull requests targeting `main`**: runs on one `macos-15` machine, one after the other — `OurDaysTests` on Mac Catalyst (503 unit tests), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build of `OurDays`.
+- **Pushes to `main` & manual `workflow_dispatch`**: creates and boots an iOS Simulator, runs `OurDays` (all 503 unit tests + the 3 CI-runnable UI tests, with `-retry-tests-on-failure -test-iterations 3`), then the universal Release Mac Catalyst build on the same machine. Two-simulator CloudKit smoke tests require signed-in iCloud accounts and run locally only.
+- **Automatic rerun when no Mac was free (`.github/workflows/rerun-unstarted-ci.yml`)**: GitHub cancels a job that gets no macOS machine within 15 minutes; this Linux job then reruns it, at most twice. It leaves alone real test or build failures, runs with a newer commit, and runs cancelled by hand.
 
 ## Simulator Test Devices
 

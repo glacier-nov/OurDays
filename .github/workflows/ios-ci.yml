@@ -28,6 +28,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Tests and the Mac Catalyst build share one job on purpose. GitHub gives each
+  # macOS job its own 15 minutes to find a machine and then cancels it, so two
+  # jobs are two chances to lose the run. rerun-unstarted-ci.yml retries the run
+  # when that still happens.
   test:
     name: Build and test
     runs-on: macos-15
@@ -174,22 +178,17 @@ jobs:
             -retry-tests-on-failure \
             -test-iterations 3
 
-  # The unit-test job above never compiles the SwiftUI views. This one builds the
-  # whole app for Mac Catalyst (unsigned), so iOS-only API slipping into a view
-  # fails here instead of on someone's Mac. It runs beside the test job.
-  mac-catalyst:
-    name: Build Mac Catalyst app
-    runs-on: macos-15
-    timeout-minutes: 30
+      # A booted simulator takes CPU and memory away from the build below.
+      - name: Shut down the simulator
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        run: xcrun simctl shutdown all
 
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
-
-      - name: Skip Apple developer services lookup
-        run: sudo sh -c 'echo "127.0.0.1 developerservices2.apple.com" >> /etc/hosts'
-
+      # The PR unit tests above never compile the SwiftUI views. This builds the
+      # whole app for Mac Catalyst (unsigned), so iOS-only API slipping into a view
+      # fails here instead of on someone's Mac. It also runs when the tests failed,
+      # so one run reports both results.
       - name: Build for Mac Catalyst
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           xcodebuild build \

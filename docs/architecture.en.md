@@ -160,11 +160,13 @@ OurDays/
 │   ├── ExportOptions.AppStoreUpload.plist / ExportOptions.TestFlight.plist / ExportOptions.DeveloperID.plist
 │   └── dmg/                               DMG Finder background sources & dmgbuild config (background.html, background.png, background@2x.png, dmgbuild-settings.py)
 ├── .github/workflows/ios-ci.yml           GitHub Actions CI workflow
+├── .github/workflows/rerun-unstarted-ci.yml  Reruns CI that got no Mac
 └── docs/                                  Bilingual docs, diagrams (diagrams/), walkthrough (sync-explainer/), site (site/), decisions (plantree/)
 ```
 
 ### CI Workflow (`.github/workflows/ios-ci.yml`)
 
 - **Docs-only changes skipped**: commits touching only `**.md`, `docs/**`, or `LICENSE` are ignored via `paths-ignore` and never start a macOS runner.
-- **Pull requests to `main`**: runs two jobs in parallel — all 503 unit tests in `OurDaysTests` directly as a **Mac Catalyst** bundle on `macos-15` (avoiding the multi-minute iOS simulator boot overhead), plus an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build to catch iOS-only API regressions in SwiftUI views.
-- **Pushes to `main` & manual dispatch**: creates and boots an iOS Simulator, runs all unit tests plus the 3 CI-runnable UI tests in the `OurDays` scheme (retrying failures up to 3 iterations), alongside the universal Release Mac Catalyst build. The two-simulator iCloud smoke test requires signed-in Apple Accounts and runs locally.
+- **Pull requests to `main`**: runs on one `macos-15` machine, one after the other — all 503 unit tests in `OurDaysTests` directly as a **Mac Catalyst** bundle (avoiding the multi-minute iOS simulator boot overhead), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build to catch iOS-only API regressions in SwiftUI views.
+- **Pushes to `main` & manual dispatch**: creates and boots an iOS Simulator, runs all unit tests plus the 3 CI-runnable UI tests in the `OurDays` scheme (retrying failures up to 3 iterations), then the universal Release Mac Catalyst build on the same machine. The two-simulator iCloud smoke test requires signed-in Apple Accounts and runs locally.
+- **Automatic rerun when no Mac was free (`rerun-unstarted-ci.yml`)**: GitHub cancels a job that gets no macOS machine within 15 minutes; this Linux job then reruns it, at most twice.
