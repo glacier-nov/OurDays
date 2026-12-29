@@ -474,6 +474,7 @@ enum ShareCalModelContainer {
         let configuration = ModelConfiguration(
             schema: schema,
             isStoredInMemoryOnly: isStoredInMemoryOnly,
+            groupContainer: .none,
             cloudKitDatabase: .none
         )
         return try ModelContainer(for: schema, configurations: [configuration])

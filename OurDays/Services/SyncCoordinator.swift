@@ -1,5 +1,6 @@
 import BackgroundTasks
 import Foundation
+import CloudKit
 import Observation
 import OSLog
 import SwiftData
@@ -246,6 +247,12 @@ struct SyncCoordinator {
         settings.lastSyncError = nil
         var timing = SyncTimingLog()
         syncInfo("foregroundSync begin")
+        let live = cloudKit == nil ? nil : LiveAgenda.shared
+        var liveID: UUID?
+        var discoveringPair = true
+        var liveZone: CKRecordZone.ID?
+        var liveMirrors: [EventMirror]?
+        defer { if let liveID { live?.abort(liveID) } }
 
         do {
             let syncedAt = Date()
@@ -298,6 +305,10 @@ struct SyncCoordinator {
                 accessRequests: localAccessRequests
             )
             let window = CalendarSharingWindowPolicy.enclosingInterval(for: sharingWindows)
+            if let live { liveID = live.begin(.init(settings)) }
+            let canCertify = liveID != nil && calendarAccess.authorizationState().canReadEvents &&
+                settings.selectedCalendarIDs.isSubset(of: Set(calendarAccess.calendars().map(\.id))) &&
+                sharingWindows.contains { $0.start <= syncedAt && $0.end >= syncedAt.addingTimeInterval(AgendaCoverage.horizon) }
             let sourceEvents = calendarAccess.events(
                 from: window.start,
                 to: window.end,
@@ -419,6 +430,14 @@ struct SyncCoordinator {
                 sharingWindows: sharingWindows,
                 keptKeys: keptKeys
             ).filter { !adoption.heldKeys.contains($0.mirrorKey) }
+            let expectedDigest = canCertify && adoption.heldKeys.isEmpty && !isRunningOnMac
+                ? try? AgendaCoverage.fingerprint(mirrors, owner: settings.currentMemberID, since: syncedAt,
+                                                  busyOnly: settings.defaultVisibility == .busyOnly)
+                : nil
+            let previousDigest = expectedDigest != nil
+                ? try? AgendaCoverage.fingerprint(mirrors, owner: settings.currentMemberID, since: syncedAt,
+                                                  busyOnly: settings.defaultVisibility == .busyOnly, previous: true)
+                : nil
             // Shadows are recorded without an upload stamp; the stamp is set
             // only after CloudKit writes succeed, so events synced before
             // pairing still upload once a partner exists.
@@ -486,6 +505,7 @@ struct SyncCoordinator {
                 }
             )
             let canceledInvitations = invitationCheck.canceled
+            if let liveID { live?.receivedInvitations(localInvitations, id: liveID) }
             settings.invitationIDsWithLocalEventSeen = invitationCheck.seenInvitationIDs
             if !canceledInvitations.isEmpty {
                 try modelContext.save()
@@ -513,6 +533,7 @@ struct SyncCoordinator {
                 )
                 async let sharedZoneIDsTask = cloudKit.fetchSharedCoupleSpaceZoneIDs()
                 let outgoingParticipantIDs = try await outgoingParticipantIDsTask
+                discoveringPair = false
                 timing.mark("cloudOutgoingParticipantsFetched count=\(outgoingParticipantIDs.count)")
                 let fetchedSharedZoneIDs = try await sharedZoneIDsTask
                 timing.mark("cloudSharedZonesFetched count=\(fetchedSharedZoneIDs.count)")
@@ -574,6 +595,7 @@ struct SyncCoordinator {
                 if let relayedSettings {
                     settings.adoptRelayedSettings(relayedSettings.settings, calendars: relayedSettings.calendars)
                 }
+                if let liveID { live?.revalidatePair(.init(settings), id: liveID) }
                 if pairingDayConfirmed, settings.iCloudSharingEnabled {
                     // Upload the confirmation now rather than on the next sync.
                     _ = await relayOwnSettings(cloudKit: cloudKit, settings: settings)
@@ -606,6 +628,7 @@ struct SyncCoordinator {
                     // half too, so both of us start over from step 1 instead of me holding
                     // an invitation nobody is coming back to.
                     settings.clearPairingState()
+                    if let liveID { live?.revalidatePair(.init(settings), id: liveID) }
                     pairingChangeCountAtStart = settings.localPairingChangeCount
                     do {
                         try await cloudKit.stopSharing(ownerMemberID: settings.currentMemberID)
@@ -724,6 +747,8 @@ struct SyncCoordinator {
                 timing.mark("cloudActiveSharedZones selected=\(activeSharedZoneIDs.count)")
 
                 async let accessRequestsTask = cloudKit.fetchCalendarAccessRequests(sharedZoneIDs: activeSharedZoneIDs)
+                // The importer can trigger further writes. Its reads must not
+                // be used as the widget's final publication evidence.
                 async let sharedMirrorsTask = cloudKit.fetchSharedEventMirrors(sharedZoneIDs: activeSharedZoneIDs)
                 async let commentsTask = cloudKit.fetchEventCommentsByZone(sharedZoneIDs: activeSharedZoneIDs)
                 async let invitationsTask = cloudKit.fetchEventInvitations(sharedZoneIDs: activeSharedZoneIDs)
@@ -780,6 +805,10 @@ struct SyncCoordinator {
                     if display.adoptPartnerReport(report, now: .now) { settings.calendarDisplay = display }
                 }
                 let sharedMirrors = try await sharedMirrorsTask
+                if let liveID {
+                    live?.receivedMirrors(sharedMirrors, id: liveID)
+                    liveMirrors = sharedMirrors
+                }
                 let importableSharedMirrors = CloudKitSharedDatabaseImportPolicy.importableMirrors(
                     sharedMirrors,
                     currentMemberID: settings.currentMemberID
@@ -809,6 +838,7 @@ struct SyncCoordinator {
                     currentMemberID: settings.currentMemberID,
                     partnerID: resolution.partnerID
                 )
+                if let liveID { live?.receivedInvitations(cloudInvitations, id: liveID) }
                 try upsert(invitations: cloudInvitations, modelContext: modelContext)
                 timing.mark("cloudInvitationsFetched count=\(cloudInvitations.count)")
                 try ShareCalLocalDataCleanupService.purgeForeignPartnerData(
@@ -896,6 +926,10 @@ struct SyncCoordinator {
                     ownCalendarIDs: ownCalendarIDs,
                     now: syncedAt
                 )
+                if liveID != nil, fetchedSharedZoneIDs.count == 1, activeSharedZoneIDs.count == 1,
+                   Set(outgoingParticipantIDs) == [activeSharedZoneIDs[0].ownerName] {
+                    liveZone = activeSharedZoneIDs[0]
+                }
                 if !expiredTombstones.isEmpty {
                     do {
                         let ownZoneComments = fetchedCommentsByZone
@@ -912,6 +946,7 @@ struct SyncCoordinator {
                         )
                         timing.mark("cloudExpiredTombstonesPurged count=\(expiredTombstones.count)")
                     } catch {
+                        liveZone = nil
                         syncInfo("foregroundSync expired tombstone purge failed; retrying next sync error=\(error.localizedDescription)")
                     }
                 }
@@ -929,6 +964,15 @@ struct SyncCoordinator {
             try purgeShadows(mirrorKeys: hardDeletedMirrorKeys, modelContext: modelContext)
 
             await postPendingNotifications(modelContext: modelContext, settings: settings, syncedAt: syncedAt)
+            if let live, let liveID, let liveZone, let liveMirrors, let cloudKit, settings.lastSyncError == nil {
+                do {
+                    try await live.finish(liveID, settings: settings, cloud: cloudKit, access: calendarAccess,
+                                          started: syncedAt, expectedDigest: expectedDigest, previousDigest: previousDigest,
+                                          zone: liveZone, imported: liveMirrors, modelContext: modelContext)
+                } catch {
+                    syncInfo("Widget coverage unavailable")
+                }
+            }
             settings.lastSyncAt = .now
             settings.syncPhase = .idle
             timing.mark("finished")
@@ -938,6 +982,9 @@ struct SyncCoordinator {
             settings.syncPhase = .idle
             timing.mark("cancelled")
         } catch {
+            if discoveringPair, let liveID, calendarAccess.authorizationState().canReadEvents {
+                live?.disconnected(liveID, context: .init(settings), error: error)
+            }
             settings.lastSyncError = CloudKitSharingFailureMessage.userFacingMessage(for: error)
             settings.syncPhase = .failed
             timing.mark("failed")
