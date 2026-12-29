@@ -172,9 +172,8 @@ final class PartnerZoneStateTests: XCTestCase {
         XCTAssertEqual(overridden.partnerZoneStatus(now: now), .overridden(reported: nil))
     }
 
-    func testTurningTheDisplayOnFirstWaitsForTheReport() {
+    func testTheDefaultDisplayWaitsForTheReport() {
         var preferences = CalendarDisplayPreferences()
-        preferences.isEnabled = true
         XCTAssertNil(preferences.zones(viewer: london, locale: AppLanguage.english.locale))
         preferences.adoptPartnerReport(report(newYork), now: now)
         XCTAssertEqual(preferences.zones(viewer: london, locale: AppLanguage.english.locale)?.partner, newYork)
@@ -188,7 +187,7 @@ final class PartnerZoneStateTests: XCTestCase {
 
         var cleared = overriding(london, reported: report(newYork))
         cleared.clearPartner()
-        XCTAssertFalse(cleared.isEnabled)
+        XCTAssertTrue(cleared.isEnabled)
         XCTAssertNil(cleared.partnerZone)
         XCTAssertNil(cleared.partnerReport)
         XCTAssertEqual(cleared.partnerZoneStatus(now: now), .notSynced(.neverReported))

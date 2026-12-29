@@ -49,7 +49,8 @@ enum PartnerZoneStatus: Equatable {
 /// fallback until one arrives. Without an override a fresh report always clears my
 /// choice, so `partnerZone` can prefer the choice without looking at the time.
 struct CalendarDisplayPreferences: Codable {
-    var isEnabled = false
+    /// On unless I turn it off: a day without a time difference looks as it always did.
+    var isEnabled = true
     /// The zone I chose for the partner.
     private var partnerIdentifier: String?
     // Optional: settings saved before these existed must still decode.
@@ -127,8 +128,8 @@ struct CalendarDisplayPreferences: Codable {
         return true
     }
 
+    /// Pairing runs this too, so it leaves my own switch alone.
     mutating func clearPartner() {
-        isEnabled = false
         restorePartnerSync()
         partnerReport = nil
         partnerCities = [:]

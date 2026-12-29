@@ -253,8 +253,8 @@ struct ShareCalStrings {
     var dualZonesToggle: String { text("Show both time zones", "显示双时区") }
     var dualZonesOff: String { text("Off", "已关闭") }
     var dualZonesHelp: String {
-        text("Shows the day view in both time zones. Your partner's time zone syncs automatically. Only the display changes.",
-             "开启后，日视图按两地时间对照显示。对方的时区默认自动同步。仅改变显示，不修改日程。")
+        text("Shows the day view in both time zones. It updates once your partner syncs their time zone, or you can choose one yourself. With no time difference, the day view looks as usual. Only the display changes, never your events.",
+             "开启后，日视图按两地时间对照显示。对方同步时区后会自动更新，也可以手动选择。两地没有时差时，日视图和平时一样。仅改变显示，不修改日程。")
     }
     var dualZonesWaiting: String { text("Waiting for partner", "等待对方同步") }
     var dualZonesNoneChosen: String { text("No zone chosen", "未选择时区") }

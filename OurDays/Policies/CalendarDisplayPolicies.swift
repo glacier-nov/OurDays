@@ -40,7 +40,8 @@ enum EventDetailTimePolicy {
         } else {
             range = "\(dayFormatter.string(from: startDate)) \(timeFormatter.string(from: startDate)) – \(dayFormatter.string(from: endDate)) \(timeFormatter.string(from: endDate))"
         }
-        guard let zones = display.zones(viewer: calendar.timeZone, locale: locale) else { return range }
+        // Two people in one city have nothing to tell apart, as in the day view's header.
+        guard let zones = display.zones(viewer: calendar.timeZone, locale: locale), zones.showsCities else { return range }
         return "\(range)\n\(strings.eventDetailLocalTime(city: zones.viewerCity))"
     }
 }
