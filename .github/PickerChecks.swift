@@ -256,19 +256,20 @@ final class PickerChecks: XCTestCase {
             let start = ProcessInfo.processInfo.systemUptime
             field.typeText(term)
             let typed = ProcessInfo.processInfo.systemUptime
-            let match = element("dual-zone-Asia/Shanghai")
-            XCTAssertTrue(match.waitForExistence(timeout: 75))
+            let candidates = app.buttons.matching(identifier: "dual-zone-Asia/Shanghai")
+            XCTAssertTrue(candidates.firstMatch.waitForExistence(timeout: 75))
             let found = ProcessInfo.processInfo.systemUptime
-            let hit = match.wait(for: \.isHittable, toEqual: true, timeout: 15)
-            let checked = ProcessInfo.processInfo.systemUptime
-            print("WAIT_TRACE", term, start, typed, found, checked, hit)
-            if !hit { missed.append(term) }
             shot("observed-" + term)
-            let rows = app.buttons.matching(identifier: "dual-zone-Asia/Shanghai").allElementsBoundByIndex
-            print("ROW_TRACE", term, rows.count)
-            for row in rows {
-                print("ROW_DETAIL", term, row.label, row.frame, row.isEnabled, row.isSelected, row.isHittable)
-            }
+            // The preserved browse viewport can expose a second, non-hittable button to XCTest.
+            let rows = candidates.allElementsBoundByIndex
+            let visible = rows.filter { $0.isHittable }
+            print("ROW_TRACE", term, rows.count, visible.count)
+            XCTAssertEqual(visible.count, 1)
+            guard let match = visible.first else { return }
+            let hit = match.wait(for: \.isHittable, toEqual: true, timeout: 15)
+            print("WAIT_TRACE", term, start, typed, found, ProcessInfo.processInfo.systemUptime, hit)
+            if !hit { missed.append(term) }
+            print("ROW_DETAIL", term, match.label, match.frame, match.isEnabled, match.isSelected, match.isHittable)
             XCTAssertTrue(match.isHittable)
             XCTAssertTrue(match.isEnabled)
             XCTAssertEqual(match.isSelected, i > 0)
@@ -277,6 +278,9 @@ final class PickerChecks: XCTestCase {
             if i == 0 {
                 XCTAssertTrue(match.label.contains("北京") || match.label.lowercased().contains("beijing"), match.label)
                 shot("beijing")
+            }
+            if i == 2 {
+                XCTAssertTrue(match.label.contains("杭州") || match.label.lowercased().contains("hangzhou"))
             }
             match.tap()
             XCTAssertTrue(element("dual-zones-picker").waitForExistence(timeout: 18))
