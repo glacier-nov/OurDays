@@ -146,6 +146,22 @@ struct ZoneSearchIndex: Sendable {
         }
     }
 
+    /// Only an offset filter can gain or lose matches when the clock changes.
+    struct Request: Equatable {
+        let query: String
+        let minute: Int?
+
+        init(query: String, at date: Date) {
+            self.query = query
+            minute = ZoneSearchIndex.utcFilter(query) == nil ? nil : Int(date.timeIntervalSinceReferenceDate / 60)
+        }
+    }
+
+    private static func utcFilter(_ text: String) -> String? {
+        let utc = text.uppercased().filter { !$0.isWhitespace }.replacingOccurrences(of: "−", with: "-")
+        return utc == "UTC" || utc.hasPrefix("UTC+") || utc.hasPrefix("UTC-") ? utc : nil
+    }
+
     /// A non-nil result is complete even before the supplemental cities have loaded.
     func systemResults(for query: String, at date: Date) -> [Row]? {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -153,8 +169,7 @@ struct ZoneSearchIndex: Sendable {
         if text.contains("/"), let exact = sections.lazy.flatMap(\.rows).first(where: { $0.id.caseInsensitiveCompare(text) == .orderedSame }) {
             return [exact]
         }
-        let utc = text.uppercased().filter { !$0.isWhitespace }.replacingOccurrences(of: "−", with: "-")
-        if utc == "UTC" || utc.hasPrefix("UTC+") || utc.hasPrefix("UTC-") {
+        if let utc = Self.utcFilter(text) {
             guard let seconds = Self.offset(utc) else { return [] }
             return sections.flatMap(\.rows).filter { $0.zone.secondsFromGMT(for: date) == seconds }
         }

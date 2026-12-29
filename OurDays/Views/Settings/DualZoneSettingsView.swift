@@ -367,16 +367,13 @@ private struct ZoneSearchResults<Row: View>: View {
     let strings: ShareCalStrings
     let row: (ZoneSearchIndex.Row, Date) -> Row
     @State private var results: [ZoneSearchIndex.Row] = []
-    @State private var displayedRequest: Request?
+    @State private var displayedRequest: ZoneSearchIndex.Request?
     @State private var displayedDate = Date.now
 
-    private struct Request: Equatable {
-        let query: String
-        let minute: Int
-    }
-
     var body: some View {
-        let request = Request(query: query, minute: Int(date.timeIntervalSinceReferenceDate / 60))
+        let request = ZoneSearchIndex.Request(query: query, at: date)
+        // Keep offset-filtered rows on the same instant as the filter until it refreshes.
+        let rowDate = displayedRequest?.minute == nil ? date : displayedDate
         ZStack {
             OurDaysTheme.paper
             if displayedRequest == request && results.isEmpty {
@@ -385,7 +382,7 @@ private struct ZoneSearchResults<Row: View>: View {
                 }
             } else if !results.isEmpty {
                 List(results) { item in
-                    row(item, displayedDate).listRowBackground(OurDaysTheme.surface)
+                    row(item, rowDate).listRowBackground(OurDaysTheme.surface)
                 }
                 .id(displayedRequest?.query)
                 .ourDaysListBackground()

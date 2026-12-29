@@ -70,6 +70,21 @@ final class ZoneSearchIndexTests: XCTestCase {
         XCTAssertTrue(picker.results(for: "no-such-city", at: .now).isEmpty)
     }
 
+    func testMinuteBoundaryOnlyInvalidatesOffsetSearches() throws {
+        let transition = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-03-29T01:00:00Z"))
+        let before = transition.addingTimeInterval(-1)
+        typealias Request = ZoneSearchIndex.Request
+        for term in ["Haikou", "海口", "aidingbao", london, "Etc/UTC"] {
+            XCTAssertEqual(Request(query: term, at: before), Request(query: term, at: transition))
+            XCTAssertNil(Request(query: term, at: transition).minute)
+        }
+        XCTAssertNotEqual(Request(query: "Haikou", at: before), Request(query: "London", at: before))
+        for term in ["UTC", "utc +1", "UTC−05:00"] {
+            XCTAssertNotEqual(Request(query: term, at: before), Request(query: term, at: transition))
+            XCTAssertEqual(Request(query: term, at: transition), Request(query: term, at: transition.addingTimeInterval(59)))
+        }
+    }
+
     func testCompleteSystemQueriesDoNotWaitForCityAliases() throws {
         let system = index([shanghai, london, "Asia/Singapore"])
         let full = system.addingCities("Asia/Shanghai\tCN\t\tHaikou\t海口\t-\r\n")
