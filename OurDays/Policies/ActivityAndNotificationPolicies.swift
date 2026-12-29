@@ -357,13 +357,16 @@ enum PartnerNudgeKind: String, CaseIterable {
     case invitationReceived = "invitation"
     case invitationAccepted = "invitation-accepted"
     case invitationDeclined = "invitation-declined"
+    case timeZoneSync = "time-zone-sync"
 }
 
 struct PartnerNudge: Equatable {
     let kind: PartnerNudgeKind
-    /// Record name of what the nudge is about (the invitation).
+    /// Record name of what the nudge is about (the invitation), or the day of a time zone
+    /// reminder.
     let subjectID: String
-    /// Shown as the push body (the invitation title).
+    /// Shown as the push body (the invitation title), unless the receiver's subscription
+    /// for the kind has a fixed one.
     let text: String
 }
 
@@ -413,6 +416,23 @@ enum PartnerNudgePolicy {
             }
         }
         return PartnerNudge(kind: kind, subjectID: subjectID(for: invitation), text: invitation.title)
+    }
+
+    /// Asks the partner to open the app so their zone is reported again (calendar-ux-fixes
+    /// decision 0008). Named by the UTC day, so the server takes one a day from any of my
+    /// devices. The push text is fixed by the receiver, in their language; `text` only
+    /// fills the field.
+    static func timeZoneSyncNudge(now: Date) -> PartnerNudge {
+        PartnerNudge(kind: .timeZoneSync, subjectID: reminderDay(now), text: PartnerNudgeKind.timeZoneSync.rawValue)
+    }
+
+    static func isSameReminderDay(_ a: Date, _ b: Date) -> Bool {
+        reminderDay(a) == reminderDay(b)
+    }
+
+    /// `yyyy-MM-dd` in UTC.
+    private static func reminderDay(_ date: Date) -> String {
+        date.formatted(.iso8601.year().month().day())
     }
 
     static func isNudged(

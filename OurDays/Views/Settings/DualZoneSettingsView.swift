@@ -264,7 +264,8 @@ private struct RegionZonePicker: View {
                 if let saved = preferences.partnerZone?.identifier, !identifiers.contains(saved) {
                     identifiers.append(saved)
                 }
-                return ZoneSearchIndex(zones: preferences.selectableZones(identifiers), language: language)
+                let zones = preferences.selectableZones(identifiers, selected: preferences.partnerZone, for: .partner)
+                return ZoneSearchIndex(zones: zones, language: language)
             }
             guard !Task.isCancelled else { return }
             // The index disappears during search. Keep its cursor with the browsing page.

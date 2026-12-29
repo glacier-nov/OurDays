@@ -47,6 +47,13 @@ struct OwnRelayedSettings: Codable, Equatable {
         var confirmedAt: Date? = nil
     }
 
+    /// The zone I fixed for my partner to see (calendar-ux-fixes decision 0008). A nil
+    /// `pinnedIdentifier` is an edit too: following the device was turned back on.
+    struct OwnZone: Codable, Equatable {
+        let pinnedIdentifier: String?
+        let updatedAt: Date
+    }
+
     var partnerNote: PartnerNote?
     var calendars: Calendars?
     var defaultVisibility: Value?
@@ -61,6 +68,7 @@ struct OwnRelayedSettings: Codable, Equatable {
     /// iPhone to look for a record the Mac already made before starting one of its own
     /// (`OwnEventUploadPolicy`).
     var macUploadsOwnEventsAt: Date?
+    var ownZone: OwnZone?
 
     static let empty = OwnRelayedSettings()
 }
@@ -97,7 +105,8 @@ enum OwnSettingsRelayMergePolicy {
                 calendar: calendar
             ),
             pairingClearedAt: clearedAt,
-            macUploadsOwnEventsAt: [local.macUploadsOwnEventsAt, cloud.macUploadsOwnEventsAt].compactMap { $0 }.max()
+            macUploadsOwnEventsAt: [local.macUploadsOwnEventsAt, cloud.macUploadsOwnEventsAt].compactMap { $0 }.max(),
+            ownZone: newer(local.ownZone, cloud.ownZone, \.updatedAt)
         )
     }
 

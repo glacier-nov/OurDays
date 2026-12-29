@@ -1,0 +1,442 @@
+import XCTest
+
+private let hour: TimeInterval = 3_600
+private let day: TimeInterval = 24 * hour
+
+/// What the partner's reports, my own choice and time do to the zone shown for them
+/// (calendar-ux-fixes decision 0008).
+final class PartnerZoneStateTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let newYork = TimeZone(identifier: "America/New_York")!
+    private let london = TimeZone(identifier: "Europe/London")!
+    private let shanghai = TimeZone(identifier: "Asia/Shanghai")!
+
+    private func report(_ zone: TimeZone, age: TimeInterval = 0) -> ZoneReport {
+        ZoneReport(identifier: zone.identifier, reportedAt: now.addingTimeInterval(-age))
+    }
+
+    private func overriding(_ zone: TimeZone, reported: ZoneReport) -> CalendarDisplayPreferences {
+        var preferences = CalendarDisplayPreferences()
+        preferences.adoptPartnerReport(reported, now: reported.reportedAt)
+        preferences.selectPartnerZone(zone, now: reported.reportedAt)
+        return preferences
+    }
+
+    func testSettingsSavedBeforeZoneSyncDecodeUnchanged() throws {
+        // As PR #101 saved them.
+        let json = """
+        {"isEnabled":true,"partnerIdentifier":"America/New_York",\
+        "viewerCities":{"Europe/London":"Edinburgh"},"partnerCities":{"America/New_York":"Boston"}}
+        """
+        let restored = try JSONDecoder().decode(CalendarDisplayPreferences.self, from: Data(json.utf8))
+        XCTAssertTrue(restored.isEnabled)
+        XCTAssertEqual(restored.partnerZone, newYork)
+        XCTAssertEqual(restored[.viewer, london], "Edinburgh")
+        XCTAssertEqual(restored[.partner, newYork], "Boston")
+        XCTAssertEqual(restored.partnerZoneStatus(now: now), .notSynced(.neverReported))
+
+        // Nothing chosen yet: the key is simply absent.
+        let empty = #"{"isEnabled":false,"viewerCities":{},"partnerCities":{}}"#
+        XCTAssertNil(try JSONDecoder().decode(CalendarDisplayPreferences.self, from: Data(empty.utf8)).partnerZone)
+    }
+
+    func testReportAndOverrideSurviveARelaunch() throws {
+        let saved = overriding(london, reported: report(newYork))
+        let restored = try JSONDecoder().decode(CalendarDisplayPreferences.self, from: JSONEncoder().encode(saved))
+        XCTAssertEqual(restored.partnerZone, london)
+        XCTAssertEqual(restored.partnerReport, report(newYork))
+        XCTAssertEqual(restored.partnerZoneStatus(now: now), .overridden(reported: newYork))
+    }
+
+    func testEveryStatusAndTheZoneShownWithIt() {
+        let fresh = report(newYork)
+        var synced = CalendarDisplayPreferences()
+        synced.adoptPartnerReport(fresh, now: now)
+        var fallback = CalendarDisplayPreferences()
+        fallback.selectPartnerZone(london, now: now)
+        var fallbackOverExpired = synced
+        fallbackOverExpired.selectPartnerZone(london, now: now + 8 * day)
+
+        let rows: [(String, CalendarDisplayPreferences, Date, PartnerZoneStatus, TimeZone?)] = [
+            ("overriding a fresh report", overriding(london, reported: fresh), now, .overridden(reported: newYork), london),
+            ("overriding an expired report", overriding(london, reported: fresh), now + 8 * day, .overridden(reported: nil), london),
+            ("following a fresh report", synced, now, .synced(reportedAt: now), newYork),
+            ("following an expired report", synced, now + 8 * day, .notSynced(.expired(newYork)), newYork),
+            ("own choice over an expired report", fallbackOverExpired, now + 8 * day, .notSynced(.expired(newYork)), london),
+            ("own choice, never reported", fallback, now, .notSynced(.neverReported), london),
+            ("nothing at all", CalendarDisplayPreferences(), now, .notSynced(.neverReported), nil)
+        ]
+        for (name, preferences, date, status, zone) in rows {
+            XCTAssertEqual(preferences.partnerZoneStatus(now: date), status, name)
+            XCTAssertEqual(preferences.partnerZone, zone, name)
+        }
+    }
+
+    func testAReportIsFreshThroughExactlySevenDaysAndWhenDatedInTheFuture() {
+        var preferences = CalendarDisplayPreferences()
+        preferences.adoptPartnerReport(report(newYork), now: now)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now + 7 * day), .synced(reportedAt: now))
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now + 7 * day + 1), .notSynced(.expired(newYork)))
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now - 30 * day), .synced(reportedAt: now))
+    }
+
+    func testAClockSetBackCannotLeaveMyChoiceWithoutAWayOut() {
+        // My fallback over an expired report, then this device's clock goes back.
+        var preferences = CalendarDisplayPreferences()
+        preferences.adoptPartnerReport(report(newYork), now: now)
+        preferences.selectPartnerZone(london, now: now + 8 * day)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now), .overridden(reported: newYork))
+        preferences.restorePartnerSync()
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now), .synced(reportedAt: now))
+    }
+
+    func testChoosingAZoneWhileTheReportIsFresh() {
+        var preferences = CalendarDisplayPreferences()
+        preferences.adoptPartnerReport(report(newYork), now: now)
+        preferences.selectPartnerZone(newYork, now: now)
+        XCTAssertTrue(preferences.isEnabled)
+        XCTAssertNil(preferences.manualPartnerZone)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now), .synced(reportedAt: now))
+
+        preferences.selectPartnerZone(london, now: now)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now), .overridden(reported: newYork))
+        preferences.selectPartnerZone(newYork, now: now)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now), .synced(reportedAt: now))
+        XCTAssertNil(preferences.manualPartnerZone)
+    }
+
+    func testChoosingAZoneWithoutAFreshReportIsOnlyAFallback() {
+        var preferences = CalendarDisplayPreferences()
+        preferences.adoptPartnerReport(report(newYork), now: now)
+        let later = now + 8 * day
+        preferences.selectPartnerZone(london, now: later)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: later), .notSynced(.expired(newYork)))
+        XCTAssertEqual(preferences.manualPartnerZone, london)
+        preferences.selectPartnerZone(newYork, now: later)
+        XCTAssertNil(preferences.manualPartnerZone)
+        XCTAssertEqual(preferences.partnerZone, newYork)
+
+        // An override that outlived the report becomes a fallback once chosen again.
+        var overridden = overriding(london, reported: report(newYork))
+        overridden.selectPartnerZone(shanghai, now: later)
+        XCTAssertEqual(overridden.partnerZoneStatus(now: later), .notSynced(.expired(newYork)))
+    }
+
+    func testAFreshReportReplacesTheFallbackEvenWhenOnlyItsTimeChanged() {
+        var preferences = CalendarDisplayPreferences()
+        preferences.adoptPartnerReport(report(newYork), now: now)
+        let later = now + 8 * day
+        preferences.selectPartnerZone(london, now: later)
+        let refreshed = ZoneReport(identifier: newYork.identifier, reportedAt: later)
+        XCTAssertTrue(preferences.adoptPartnerReport(refreshed, now: later))
+        XCTAssertNil(preferences.manualPartnerZone)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: later), .synced(reportedAt: later))
+        XCTAssertFalse(preferences.adoptPartnerReport(refreshed, now: later))
+    }
+
+    func testAFirstReportThatIsAlreadyExpiredKeepsTheFallback() {
+        var preferences = CalendarDisplayPreferences()
+        preferences.selectPartnerZone(london, now: now)
+        XCTAssertTrue(preferences.adoptPartnerReport(report(newYork, age: 10 * day), now: now))
+        XCTAssertEqual(preferences.partnerZone, london)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now), .notSynced(.expired(newYork)))
+
+        preferences.adoptPartnerReport(report(newYork), now: now)
+        XCTAssertEqual(preferences.partnerZone, newYork)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now), .synced(reportedAt: now))
+    }
+
+    func testAnOverrideEndsOnlyWhenThePartnerReallyGetsThere() {
+        var preferences = overriding(london, reported: report(newYork, age: hour))
+        preferences.adoptPartnerReport(report(shanghai), now: now)
+        XCTAssertEqual(preferences.partnerZone, london)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now), .overridden(reported: shanghai))
+
+        let arrived = ZoneReport(identifier: london.identifier, reportedAt: now + hour)
+        preferences.adoptPartnerReport(arrived, now: now + hour)
+        XCTAssertNil(preferences.manualPartnerZone)
+        XCTAssertEqual(preferences.partnerZoneStatus(now: now + hour), .synced(reportedAt: now + hour))
+    }
+
+    func testAZoneThisSystemDoesNotKnowChangesNeitherChoiceNorOverride() {
+        let unknown = ZoneReport(identifier: "Mars/Olympus_Mons", reportedAt: now)
+        var fallback = CalendarDisplayPreferences()
+        fallback.selectPartnerZone(london, now: now)
+        XCTAssertTrue(fallback.adoptPartnerReport(unknown, now: now))
+        XCTAssertEqual(fallback.partnerZone, london)
+        XCTAssertEqual(fallback.partnerZoneStatus(now: now), .notSynced(.neverReported))
+
+        var overridden = overriding(london, reported: report(newYork, age: hour))
+        overridden.adoptPartnerReport(unknown, now: now)
+        XCTAssertEqual(overridden.partnerZone, london)
+        XCTAssertEqual(overridden.partnerZoneStatus(now: now), .overridden(reported: nil))
+    }
+
+    func testTurningTheDisplayOnFirstWaitsForTheReport() {
+        var preferences = CalendarDisplayPreferences()
+        preferences.isEnabled = true
+        XCTAssertNil(preferences.zones(viewer: london, locale: AppLanguage.english.locale))
+        preferences.adoptPartnerReport(report(newYork), now: now)
+        XCTAssertEqual(preferences.zones(viewer: london, locale: AppLanguage.english.locale)?.partner, newYork)
+    }
+
+    func testRestoringAndUnpairingForgetWhatTheyShould() {
+        var restored = overriding(london, reported: report(newYork))
+        restored.restorePartnerSync()
+        XCTAssertNil(restored.manualPartnerZone)
+        XCTAssertEqual(restored.partnerZoneStatus(now: now), .synced(reportedAt: now))
+
+        var cleared = overriding(london, reported: report(newYork))
+        cleared.clearPartner()
+        XCTAssertFalse(cleared.isEnabled)
+        XCTAssertNil(cleared.partnerZone)
+        XCTAssertNil(cleared.partnerReport)
+        XCTAssertEqual(cleared.partnerZoneStatus(now: now), .notSynced(.neverReported))
+        // Nothing of the override is left for the next partner's first report.
+        cleared.adoptPartnerReport(report(shanghai), now: now)
+        XCTAssertEqual(cleared.partnerZoneStatus(now: now), .synced(reportedAt: now))
+    }
+
+    func testEachPickerKeepsTheSpellingItsOwnMemberUses() throws {
+        let ids = ["Asia/Kathmandu", "Asia/Katmandu"]
+        let current = try XCTUnwrap(TimeZone(identifier: ids[0]))
+        let legacy = try XCTUnwrap(TimeZone(identifier: ids[1]))
+        var preferences = CalendarDisplayPreferences()
+        XCTAssertEqual(preferences.selectableZones(ids, selected: legacy, for: .viewer), [legacy])
+        XCTAssertEqual(preferences.selectableZones(ids, selected: current, for: .viewer), [current])
+        preferences[.viewer, legacy] = "Patan"
+        XCTAssertEqual(preferences.selectableZones(ids, selected: nil, for: .viewer), [legacy])
+        XCTAssertEqual(preferences.selectableZones(ids, selected: nil, for: .partner), [current])
+    }
+}
+
+/// When this device writes the zone my partner sees.
+final class OwnZoneReportPolicyTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let home = "Asia/Shanghai"
+    private let away = "America/New_York"
+    private let pin = "Europe/London"
+
+    private func input(
+        device: String = "Asia/Shanghai",
+        pinned: String? = nil,
+        relayConfirmed: Bool = true,
+        lastSeenDevice: String? = "Asia/Shanghai",
+        explicit: Bool = false,
+        isPhoneInForeground: Bool = false,
+        lastForegroundClaimAt: Date? = nil,
+        now: Date? = nil
+    ) -> OwnZoneReportPolicy.Input {
+        OwnZoneReportPolicy.Input(
+            device: device, pinned: pinned, relayConfirmed: relayConfirmed,
+            lastSeenDevice: lastSeenDevice, explicit: explicit, isPhoneInForeground: isPhoneInForeground,
+            lastForegroundClaimAt: lastForegroundClaimAt, now: now ?? self.now
+        )
+    }
+
+    private func cloud(_ identifier: String, age: TimeInterval = 0) -> ZoneReport {
+        ZoneReport(identifier: identifier, reportedAt: now.addingTimeInterval(-age))
+    }
+
+    func testEveryRuleInOrder() {
+        let rows: [(String, OwnZoneReportPolicy.Input, ZoneReport?, OwnZoneReportPolicy.Decision)] = [
+            ("1 pinned, nothing in the cloud", input(pinned: pin), nil, .write(pin, .pinned)),
+            ("1 pinned, cloud differs", input(pinned: pin), cloud(home), .write(pin, .pinned)),
+            ("1 pinned, relay failed", input(pinned: pin, relayConfirmed: false), cloud(home), .write(pin, .pinned)),
+            ("2 pinned, confirmed lately", input(pinned: pin), cloud(pin, age: day - 1), .keep),
+            ("2 pinned, a day old", input(pinned: pin), cloud(pin, age: day), .refresh),
+            ("3 following, relay failed", input(relayConfirmed: false), nil, .deferred),
+            ("3 before 6a", input(relayConfirmed: false, explicit: true), cloud(away), .deferred),
+            ("4 following, nothing in the cloud", input(lastSeenDevice: nil), nil, .write(home, .firstReport)),
+            ("5 same zone, confirmed lately", input(), cloud(home, age: day - 1), .keep),
+            ("5 same zone, a day old", input(), cloud(home, age: day), .refresh),
+            ("5 same zone, dated far ahead", input(), cloud(home, age: -day), .refresh),
+            ("5 same zone, slightly ahead", input(), cloud(home, age: -hour), .keep),
+            ("6a following again", input(explicit: true), cloud(pin), .write(home, .resumedFollowing)),
+            ("6b this device moved", input(lastSeenDevice: away), cloud(away), .write(home, .deviceMoved)),
+            ("6c new phone in hand", input(lastSeenDevice: nil, isPhoneInForeground: true), cloud(away),
+             .write(home, .foregroundClaim)),
+            ("6d nobody confirms it any more", input(), cloud(away, age: 7 * day), .write(home, .takeover)),
+            ("6d a date ahead is not old", input(), cloud(away, age: -30 * day), .keep),
+            ("6e the Mac at home", input(), cloud(away, age: 6 * day), .keep),
+            ("6e a new device not in hand", input(lastSeenDevice: nil), cloud(away), .keep)
+        ]
+        for (name, input, cloud, expected) in rows {
+            XCTAssertEqual(OwnZoneReportPolicy.decide(input, cloud: cloud), expected, name)
+        }
+    }
+
+    func testForegroundClaimIsLimitedToOnceADayInEitherDirection() {
+        func decide(claimed: TimeInterval) -> OwnZoneReportPolicy.Decision {
+            OwnZoneReportPolicy.decide(
+                input(isPhoneInForeground: true, lastForegroundClaimAt: now - claimed), cloud: cloud(away)
+            )
+        }
+        XCTAssertEqual(decide(claimed: day - 1), .keep)
+        XCTAssertEqual(decide(claimed: day), .write(home, .foregroundClaim))
+        // A claim stamped by a clock that ran ahead doesn't lock the phone out.
+        XCTAssertEqual(decide(claimed: -2 * day), .write(home, .foregroundClaim))
+        XCTAssertEqual(decide(claimed: -hour), .keep)
+    }
+
+    func testTheReportEachDecisionWrites() {
+        let held = cloud(home, age: 2 * day)
+        XCTAssertEqual(OwnZoneReportPolicy.report(for: .write(pin, .pinned), cloud: held, now: now),
+                       ZoneReport(identifier: pin, reportedAt: now))
+        XCTAssertEqual(OwnZoneReportPolicy.report(for: .refresh, cloud: held, now: now),
+                       ZoneReport(identifier: home, reportedAt: now))
+        XCTAssertNil(OwnZoneReportPolicy.report(for: .keep, cloud: held, now: now))
+        XCTAssertNil(OwnZoneReportPolicy.report(for: .deferred, cloud: held, now: now))
+    }
+
+    // MARK: Settling
+
+    private let before = OwnZoneReportPolicy.LocalState(
+        lastSeenDevice: "America/New_York", reportRequested: true,
+        foregroundClaimAt: nil, reportedIdentifier: "America/New_York"
+    )
+
+    private func settle(
+        _ outcome: OwnZoneReportOutcome,
+        inputsStillCurrent: Bool = true
+    ) -> OwnZoneReportPolicy.LocalState {
+        OwnZoneReportPolicy.settle(local: before, input: input(), outcome: outcome, inputsStillCurrent: inputsStillCurrent)
+    }
+
+    func testAnUndecidedOrUnsavedReportChangesNothing() {
+        XCTAssertEqual(settle(.deferred), before)
+        XCTAssertEqual(settle(.notEvaluated), before)
+    }
+
+    func testASettledReportMovesTheBaselineToTheDeviceZoneThatWasJudged() {
+        for decision: OwnZoneReportPolicy.Decision in [.keep, .refresh, .write(home, .deviceMoved)] {
+            let after = settle(.settled(cloudAfter: cloud(home), decision: decision))
+            XCTAssertEqual(after.lastSeenDevice, home)
+            XCTAssertFalse(after.reportRequested)
+            XCTAssertNil(after.foregroundClaimAt)
+            XCTAssertEqual(after.reportedIdentifier, home)
+        }
+        let claimed = settle(.settled(cloudAfter: cloud(home), decision: .write(home, .foregroundClaim)))
+        XCTAssertEqual(claimed.foregroundClaimAt, now)
+    }
+
+    func testAChangeMadeDuringTheSaveIsNotSettledAway() {
+        let after = settle(
+            .settled(cloudAfter: cloud(home), decision: .write(home, .foregroundClaim)), inputsStillCurrent: false
+        )
+        XCTAssertEqual(after.lastSeenDevice, before.lastSeenDevice)
+        XCTAssertTrue(after.reportRequested)
+        XCTAssertNil(after.foregroundClaimAt)
+        XCTAssertEqual(after.reportedIdentifier, home)
+    }
+
+    // MARK: Several devices on one record
+
+    /// One device of mine, syncing against the shared record the way `SyncCoordinator` does.
+    private struct Device {
+        var zone: String
+        var isPhone: Bool
+        var pinned: String?
+        var state = OwnZoneReportPolicy.LocalState(
+            lastSeenDevice: nil, reportRequested: false, foregroundClaimAt: nil, reportedIdentifier: nil
+        )
+
+        /// Returns whether it wrote.
+        mutating func sync(_ record: inout ZoneReport?, at now: Date) -> Bool {
+            let input = OwnZoneReportPolicy.Input(
+                device: zone, pinned: pinned, relayConfirmed: true, lastSeenDevice: state.lastSeenDevice,
+                explicit: state.reportRequested, isPhoneInForeground: isPhone,
+                lastForegroundClaimAt: state.foregroundClaimAt, now: now
+            )
+            let decision = OwnZoneReportPolicy.decide(input, cloud: record)
+            let written = OwnZoneReportPolicy.report(for: decision, cloud: record, now: now)
+            if let written { record = written }
+            state = OwnZoneReportPolicy.settle(
+                local: state, input: input,
+                outcome: .settled(cloudAfter: record, decision: decision), inputsStillCurrent: true
+            )
+            return written != nil
+        }
+    }
+
+    func testTheMacAtHomeLeavesTheTravellingPhoneAloneAndWritesStop() {
+        var record: ZoneReport?
+        var phone = Device(zone: home, isPhone: true)
+        var mac = Device(zone: home, isPhone: false)
+        XCTAssertTrue(phone.sync(&record, at: now))
+        XCTAssertFalse(mac.sync(&record, at: now))
+
+        phone.zone = away
+        XCTAssertTrue(phone.sync(&record, at: now + hour))
+        // Each writer's push makes the other sync; nobody answers with a write.
+        for step in 0..<20 {
+            let time = now + hour + TimeInterval(step)
+            XCTAssertFalse(mac.sync(&record, at: time))
+            XCTAssertFalse(phone.sync(&record, at: time))
+        }
+        XCTAssertEqual(record?.identifier, away)
+    }
+
+    func testANewPhoneCorrectsTheOldOnesZoneTheFirstTimeItIsUsed() {
+        var record: ZoneReport? = cloud(away, age: hour)
+        var phone = Device(zone: home, isPhone: true)
+        XCTAssertTrue(phone.sync(&record, at: now))
+        XCTAssertEqual(record?.identifier, home)
+        XCTAssertFalse(phone.sync(&record, at: now + 1))
+    }
+
+    func testTwoPhonesInUseOverwriteEachOtherAtMostOnceADayEach() {
+        var record: ZoneReport?
+        var first = Device(zone: home, isPhone: true)
+        var second = Device(zone: away, isPhone: true)
+        var writes = 0
+        for step in 0..<50 {
+            let time = now + TimeInterval(step) * 60
+            if first.sync(&record, at: time) { writes += 1 }
+            if second.sync(&record, at: time) { writes += 1 }
+        }
+        // First report, then one claim each.
+        XCTAssertEqual(writes, 3)
+    }
+
+    func testTheMacTakesOverAfterAWeekAndThePhoneTakesItBack() {
+        var record: ZoneReport?
+        var phone = Device(zone: away, isPhone: true)
+        var mac = Device(zone: home, isPhone: false)
+        XCTAssertTrue(phone.sync(&record, at: now))
+        XCTAssertFalse(mac.sync(&record, at: now + 7 * day - 1))
+        XCTAssertTrue(mac.sync(&record, at: now + 7 * day))
+        XCTAssertEqual(record?.identifier, home)
+        XCTAssertTrue(phone.sync(&record, at: now + 8 * day))
+        XCTAssertEqual(record?.identifier, away)
+    }
+
+    func testAPinnedZoneIsTheSameFromEveryDevice() {
+        var record: ZoneReport? = cloud(home)
+        var phone = Device(zone: away, isPhone: true, pinned: pin)
+        var mac = Device(zone: home, isPhone: false, pinned: pin)
+        XCTAssertTrue(phone.sync(&record, at: now))
+        XCTAssertFalse(mac.sync(&record, at: now))
+        XCTAssertFalse(phone.sync(&record, at: now + 1))
+        XCTAssertEqual(record?.identifier, pin)
+    }
+
+    func testFollowingAgainDuringASaveStillReportsTheDeviceNext() {
+        // Pinned to New York; the sync judged that when I turned following back on.
+        let judged = input(pinned: away)
+        let held = cloud(away)
+        XCTAssertEqual(OwnZoneReportPolicy.decide(judged, cloud: held), .keep)
+        let requested = OwnZoneReportPolicy.LocalState(
+            lastSeenDevice: home, reportRequested: true, foregroundClaimAt: nil, reportedIdentifier: away
+        )
+        let after = OwnZoneReportPolicy.settle(
+            local: requested, input: judged,
+            outcome: .settled(cloudAfter: held, decision: .keep), inputsStillCurrent: false
+        )
+        XCTAssertTrue(after.reportRequested)
+        XCTAssertEqual(
+            OwnZoneReportPolicy.decide(input(lastSeenDevice: after.lastSeenDevice, explicit: after.reportRequested), cloud: held),
+            .write(home, .resumedFollowing)
+        )
+    }
+}

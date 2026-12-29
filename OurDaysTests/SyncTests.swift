@@ -814,6 +814,26 @@ final class OwnSettingsRelayMergePolicyTests: XCTestCase {
         XCTAssertTrue(OwnSettingsRelayMergePolicy.needsUpload(merged: merged, cloud: cloud))
     }
 
+    func testNewerOwnZoneWinsAndFollowingAgainIsAnEdit() {
+        let pinned = OwnRelayedSettings.OwnZone(pinnedIdentifier: "Europe/London", updatedAt: t1)
+        let following = OwnRelayedSettings.OwnZone(pinnedIdentifier: nil, updatedAt: t2)
+        var local = OwnRelayedSettings()
+        local.ownZone = following
+        var cloud = OwnRelayedSettings()
+        cloud.ownZone = pinned
+
+        let merged = OwnSettingsRelayMergePolicy.merge(local: local, cloud: cloud)
+        XCTAssertEqual(merged.ownZone, following)
+        XCTAssertTrue(OwnSettingsRelayMergePolicy.needsUpload(merged: merged, cloud: cloud))
+        XCTAssertEqual(OwnSettingsRelayMergePolicy.merge(local: cloud, cloud: local).ownZone, following)
+        XCTAssertFalse(OwnSettingsRelayMergePolicy.needsUpload(merged: local, cloud: local))
+
+        // An older version of the app rewrote the record without the part it doesn't know.
+        let restored = OwnSettingsRelayMergePolicy.merge(local: local, cloud: .empty)
+        XCTAssertEqual(restored.ownZone, following)
+        XCTAssertTrue(OwnSettingsRelayMergePolicy.needsUpload(merged: restored, cloud: .empty))
+    }
+
     func testTieKeepsCloudAndNeedsNoWrite() {
         var local = OwnRelayedSettings()
         local.language = .init(rawValue: AppLanguage.english.rawValue, updatedAt: t1)

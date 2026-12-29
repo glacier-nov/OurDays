@@ -10,12 +10,12 @@ final class CalendarDisplayPreferencesTests: XCTestCase {
         let ids = ["Asia/Kathmandu", "Asia/Katmandu", "Asia/Shanghai"]
         let legacy = try XCTUnwrap(TimeZone(identifier: ids[1]))
         var preferences = CalendarDisplayPreferences()
-        XCTAssertEqual(preferences.selectableZones(ids).count, 2)
-        XCTAssertEqual(preferences.selectableZones([ids[1]]), [legacy])
+        XCTAssertEqual(preferences.selectableZones(ids, selected: nil, for: .partner).count, 2)
+        XCTAssertEqual(preferences.selectableZones([ids[1]], selected: nil, for: .partner), [legacy])
         preferences.selectPartnerZone(legacy)
         preferences[.partner, legacy] = "Lalitpur"
         preferences.selectPartnerZone(london)
-        let options = preferences.selectableZones(ids)
+        let options = preferences.selectableZones(ids, selected: preferences.partnerZone, for: .partner)
         XCTAssertEqual(options, [legacy, shanghai])
         preferences.selectPartnerZone(try XCTUnwrap(options.first))
         XCTAssertEqual(preferences.zones(viewer: london, locale: english)?.partnerCity, "Lalitpur")

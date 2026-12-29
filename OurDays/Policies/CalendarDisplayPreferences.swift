@@ -12,36 +12,125 @@ struct CalendarDisplayZones: Equatable {
     }
 }
 
+/// The zone a member told the other one about, and when they last confirmed it.
+struct ZoneReport: Codable, Equatable {
+    /// A report nobody confirmed for longer than this no longer counts as current.
+    static let staleAfter: TimeInterval = 7 * 24 * 60 * 60
+
+    let identifier: String
+    let reportedAt: Date
+
+    /// Nil when this system doesn't know the identifier.
+    var zone: TimeZone? { TimeZone(identifier: identifier) }
+
+    /// A time ahead of this device's clock counts as fresh.
+    func isFresh(now: Date) -> Bool {
+        now.timeIntervalSince(reportedAt) <= Self.staleAfter
+    }
+}
+
+/// How the partner's zone on this device relates to what they reported. For display only:
+/// the zone in effect (`partnerZone`) never changes just because time passes.
+enum PartnerZoneStatus: Equatable {
+    enum Missing: Equatable {
+        case neverReported
+        case expired(TimeZone)
+    }
+
+    case synced(reportedAt: Date)
+    /// My own choice is shown instead; `reported` is where they are, nil when that is
+    /// unknown or no longer current.
+    case overridden(reported: TimeZone?)
+    case notSynced(Missing)
+}
+
+/// The partner's zone follows their reports (calendar-ux-fixes decision 0008). What I
+/// choose myself is either an override, while a fresh report says otherwise, or a
+/// fallback until one arrives. Without an override a fresh report always clears my
+/// choice, so `partnerZone` can prefer the choice without looking at the time.
 struct CalendarDisplayPreferences: Codable {
     var isEnabled = false
+    /// The zone I chose for the partner.
     private var partnerIdentifier: String?
+    // Optional: settings saved before these existed must still decode.
+    private(set) var partnerReport: ZoneReport?
+    private var overridesPartnerReport: Bool?
     private var viewerCities: [String: String] = [:]
     private var partnerCities: [String: String] = [:]
 
-    var partnerZone: TimeZone? {
+    var manualPartnerZone: TimeZone? {
         partnerIdentifier.flatMap { TimeZone(identifier: $0) }
     }
 
-    // Some systems list both spellings. Keep the saved identifier and any
+    /// The zone in effect for the partner.
+    var partnerZone: TimeZone? {
+        manualPartnerZone ?? partnerReport?.zone
+    }
+
+    private var isOverriding: Bool {
+        overridesPartnerReport == true && manualPartnerZone != nil
+    }
+
+    private func freshReportedZone(now: Date) -> TimeZone? {
+        partnerReport.flatMap { $0.isFresh(now: now) ? $0.zone : nil }
+    }
+
+    func partnerZoneStatus(now: Date) -> PartnerZoneStatus {
+        let fresh = freshReportedZone(now: now)
+        // A choice next to a fresh report without an override only happens when this
+        // device's clock went back; calling it an override keeps the way out visible.
+        if isOverriding || (manualPartnerZone != nil && fresh != nil) {
+            return .overridden(reported: fresh)
+        }
+        guard let report = partnerReport, let zone = report.zone else { return .notSynced(.neverReported) }
+        return fresh == nil ? .notSynced(.expired(zone)) : .synced(reportedAt: report.reportedAt)
+    }
+
+    // Some systems list both spellings. Keep the selected identifier and any
     // custom city associated with it, including after switching regions.
-    func selectableZones(_ identifiers: [String]) -> [TimeZone] {
+    func selectableZones(_ identifiers: [String], selected: TimeZone?, for member: Member) -> [TimeZone] {
         let legacy = "Asia/Katmandu"
         let current = "Asia/Kathmandu"
-        let keepLegacy = partnerIdentifier == legacy ||
-            (partnerIdentifier != current && partnerCities[legacy] != nil && partnerCities[current] == nil)
+        let cities = member == .viewer ? viewerCities : partnerCities
+        let keepLegacy = selected?.identifier == legacy ||
+            (selected?.identifier != current && cities[legacy] != nil && cities[current] == nil)
         let omit = identifiers.contains(legacy) && identifiers.contains(current)
             ? (keepLegacy ? current : legacy) : nil
         return identifiers.compactMap { $0 == omit ? nil : TimeZone(identifier: $0) }
     }
 
-    mutating func selectPartnerZone(_ zone: TimeZone) {
-        partnerIdentifier = zone.identifier
+    mutating func selectPartnerZone(_ zone: TimeZone, now: Date = .now) {
         isEnabled = true
+        let matchesReport = partnerReport?.zone?.identifier == zone.identifier
+        partnerIdentifier = matchesReport ? nil : zone.identifier
+        overridesPartnerReport = !matchesReport && freshReportedZone(now: now) != nil
+    }
+
+    /// Back to what the partner reports.
+    mutating func restorePartnerSync() {
+        partnerIdentifier = nil
+        overridesPartnerReport = nil
+    }
+
+    /// Takes a report read from the partner's profile. Returns whether anything changed.
+    @discardableResult
+    mutating func adoptPartnerReport(_ report: ZoneReport, now: Date) -> Bool {
+        guard report != partnerReport else { return false }
+        partnerReport = report
+        guard let zone = report.zone else { return true }
+        // An override ends when they really are where I put them. A fallback ends with the
+        // first fresh report; an old one, read for the first time, must not replace it.
+        let choiceIsOver = isOverriding
+            ? manualPartnerZone?.identifier == zone.identifier
+            : report.isFresh(now: now)
+        if choiceIsOver { restorePartnerSync() }
+        return true
     }
 
     mutating func clearPartner() {
         isEnabled = false
-        partnerIdentifier = nil
+        restorePartnerSync()
+        partnerReport = nil
         partnerCities = [:]
     }
 
