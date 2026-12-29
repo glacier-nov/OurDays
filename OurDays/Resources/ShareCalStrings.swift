@@ -281,20 +281,11 @@ struct ShareCalStrings {
         return minutes > 0 ? text("\(parts) ahead", "快 \(parts)") : text("\(parts) behind", "慢 \(parts)")
     }
 
-    func dualZonesGroup(_ region: String) -> String {
-        switch region {
-        case "Africa": text(region, "非洲")
-        case "America": text("Americas", "美洲")
-        case "Antarctica": text(region, "南极洲")
-        case "Arctic": text(region, "北极")
-        case "Asia": text(region, "亚洲")
-        case "Atlantic": text("Atlantic Ocean", "大西洋")
-        case "Australia": text(region, "澳大利亚")
-        case "Europe": text(region, "欧洲")
-        case "Indian": text("Indian Ocean", "印度洋")
-        case "Pacific": text("Pacific Ocean", "太平洋")
-        default: region
-        }
+    var dualZonesSearch: String { text("City, time zone or UTC offset", "城市、时区或 UTC 偏移") }
+    var dualZonesNoMatches: String { text("No matching time zones", "未找到匹配的时区") }
+    var dualZonesIndex: String { text("City index", "城市首字母索引") }
+    func dualZonesMatch(_ city: String) -> String {
+        text("Matching city: \(city)", "匹配城市：\(city)")
     }
     var appLanguagePicker: String { text("App language", "应用语言") }
     var calendarAccessSection: String { text("Calendar Access", "日历访问") }
