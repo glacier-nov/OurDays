@@ -7,8 +7,10 @@ def before(anchor, text):
     assert code.count(anchor) == 1, anchor
     code = code.replace(anchor, text + '\n' + anchor)
 before('            systemIndex = nil', '''            tracePicker("open")
+            // Simulate changes before indexing only in the pending-query test.
+            if ProcessInfo.processInfo.arguments.contains("--probe-early") { query = "Edinburgh" }
             defer { tracePicker("end cancelled=\\(Task.isCancelled)") }''')
-before('            systemIndex = system', '            tracePicker("system")')
+before('            systemIndex = system', '            if ProcessInfo.processInfo.arguments.contains("--probe-early") { query = "北京" }\n            tracePicker("system")')
 before('            searchIndex = complete', '            tracePicker("full")')
 before('        .searchFocused($searchFocused)', '''        .onChange(of: query) { _, value in tracePicker("input \\(value)") }
         .onDisappear { tracePicker("exit") }

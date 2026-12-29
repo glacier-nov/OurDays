@@ -25,6 +25,7 @@ final class PickerChecks: XCTestCase {
                                "-AppleLanguages", chinese ? "(zh-Hans)" : "(en)",
                                "-AppleLocale", chinese ? "zh_CN" : "en_US"]
         if reset { app.launchArguments.append("--sharecal-reset-user-defaults") }
+        if name.contains("PendingQuery") { app.launchArguments.append("--probe-early") }
         app.launch()
         let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         if home.alerts.firstMatch.exists {
@@ -246,6 +247,7 @@ final class PickerChecks: XCTestCase {
 
     @MainActor func testFirstQueryAndReturn() {
         openSettings()
+        var missed: [String] = []
         for (i, term) in ["Beijing", "Shanghai", "Hangzhou"].enumerated() {
             pick()
             let field = app.searchFields.firstMatch
@@ -256,7 +258,21 @@ final class PickerChecks: XCTestCase {
             let typed = ProcessInfo.processInfo.systemUptime
             let match = element("dual-zone-Asia/Shanghai")
             XCTAssertTrue(match.waitForExistence(timeout: 75))
-            XCTAssertTrue(match.wait(for: \.isHittable, toEqual: true, timeout: 15))
+            let found = ProcessInfo.processInfo.systemUptime
+            let hit = match.wait(for: \.isHittable, toEqual: true, timeout: 15)
+            let checked = ProcessInfo.processInfo.systemUptime
+            print("WAIT_TRACE", term, start, typed, found, checked, hit)
+            if !hit { missed.append(term) }
+            shot("observed-" + term)
+            let rows = app.buttons.matching(identifier: "dual-zone-Asia/Shanghai").allElementsBoundByIndex
+            print("ROW_TRACE", term, rows.count)
+            for row in rows {
+                print("ROW_DETAIL", term, row.label, row.frame, row.isEnabled, row.isSelected, row.isHittable)
+            }
+            XCTAssertTrue(match.isHittable)
+            XCTAssertTrue(match.isEnabled)
+            XCTAssertEqual(match.isSelected, i > 0)
+            XCTAssertTrue(match.label.contains("上海") || match.label.contains("Shanghai"))
             print("PICKER_QUERY", term, start, typed, ProcessInfo.processInfo.systemUptime)
             if i == 0 {
                 XCTAssertTrue(match.label.contains("北京") || match.label.lowercased().contains("beijing"), match.label)
@@ -265,8 +281,23 @@ final class PickerChecks: XCTestCase {
             match.tap()
             XCTAssertTrue(element("dual-zones-picker").waitForExistence(timeout: 18))
         }
+        pick()
+        let saved = requireZone("Asia/Shanghai")
+        XCTAssertTrue(saved.isSelected && saved.isHittable)
+        shot("saved")
+        XCTAssertTrue(missed.isEmpty, "15 s hittability check missed: \(missed)")
     }
 
+    @MainActor func testPendingQuery() {
+        openSettings()
+        element("dual-zones-picker").tap()
+        let result = requireZone("Asia/Shanghai")
+        XCTAssertTrue(result.label.contains("北京") || result.label.lowercased().contains("beijing"))
+        XCTAssertTrue(result.isEnabled && result.isHittable)
+        shot("pending")
+        result.tap()
+        XCTAssertTrue(element("dual-zones-picker").waitForExistence(timeout: 15))
+    }
 }
 
 final class AgendaLinkTests: XCTestCase {
