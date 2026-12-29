@@ -273,7 +273,7 @@ enum EventMirrorKeyPolicy {
         let derivedKeySet = Set(derivedKeys)
         let entries = nameBook(existingShadows: existingShadows, existingMirrors: existingMirrors)
         var liveKeys = Set(existingShadows.filter { !$0.isTombstone }.map(\.id))
-        liveKeys.formUnion(existingMirrors.filter { $0.deletedAt == nil }.map(\.mirrorKey))
+        liveKeys.formUnion(existingMirrors.filter { $0.deletedAt == nil || $0.isWithdrawn }.map(\.mirrorKey))
         let currentOccurrences = Set(events.map { OccurrenceID(event: $0) })
         let eventIndexesBySeries = Dictionary(grouping: events.indices, by: { SeriesID(event: events[$0]) })
 
@@ -405,10 +405,13 @@ enum EventMirrorKeyPolicy {
 
     /// Live shadows first: they record the event identifier the occurrence has now. An own
     /// mirror without a shadow (the cloud copies on a reinstall's first sync) only has the
-    /// identifier its key was first derived from.
+    /// identifier its key was first derived from. A record withdrawn with its calendar still
+    /// counts: events are only looked up here once that calendar is shared again.
     private static func nameBook(existingShadows: [LocalEventShadow], existingMirrors: [EventMirror]) -> [NameBookEntry] {
         var entryByKey: [String: NameBookEntry] = [:]
-        for shadow in existingShadows where !shadow.isTombstone && !shadow.localEventIdentifier.isEmpty {
+        let withdrawnKeys = Set(existingMirrors.filter(\.isWithdrawn).map(\.mirrorKey))
+        for shadow in existingShadows
+        where (!shadow.isTombstone || withdrawnKeys.contains(shadow.id)) && !shadow.localEventIdentifier.isEmpty {
             entryByKey[shadow.id] = NameBookEntry(
                 key: shadow.id,
                 occurrence: OccurrenceID(

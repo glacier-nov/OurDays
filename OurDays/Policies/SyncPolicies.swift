@@ -278,6 +278,8 @@ enum OwnEventUploadPolicy {
 ///   the live record with its stable key if there is one. With only a deleted record
 ///   (my other device deleted the event and this calendar hasn't caught up), it is held:
 ///   neither uploaded nor kept, so the deletion isn't undone.
+/// - A record withdrawn because its calendar was unchecked (`EventMirror.isWithdrawn`) is
+///   not a deletion: an event that is shared again takes it back.
 /// - With no record anywhere it starts a new one, if it may (`mayStartNewRecords`); a
 ///   Mac's new record names start with `mac:`. Otherwise it is held.
 /// - When two devices started a record for the same event at once, the device that sees
@@ -339,6 +341,7 @@ enum OwnRecordAdoptionPolicy {
             by: { $0.stableKey ?? "" }
         )
         let cloudKeys = Set(cloudOwnMirrors.map(\.mirrorKey))
+        let withdrawnKeys = Set(cloudOwnMirrors.filter(\.isWithdrawn).map(\.mirrorKey))
         let writtenHere = isRunningOnMac
             ? Set(cloudOwnMirrors.filter { ownCalendarIDs.contains($0.sourceCalendarID) }.map(\.mirrorKey))
             : []
@@ -352,7 +355,8 @@ enum OwnRecordAdoptionPolicy {
         func wasDeletedElsewhere(_ stableKey: String) -> Bool {
             let isShared = (indexesByStableKey[stableKey]?.count ?? 0) > 1
             return (cloudByStableKey[stableKey] ?? []).contains { record in
-                record.deletedAt != nil && !(isShared && confirmedTombstoneKeys.contains(record.mirrorKey))
+                record.deletedAt != nil && !record.isWithdrawn
+                    && !(isShared && confirmedTombstoneKeys.contains(record.mirrorKey))
             }
         }
 
@@ -419,6 +423,11 @@ enum OwnRecordAdoptionPolicy {
             } else if confirmedTombstoneKeys.contains(current), records.contains(where: { $0.mirrorKey == current }) {
                 // This device deleted it itself and the event is back: revive its record.
                 proposals.append(.keep)
+            } else if withdrawnKeys.contains(current) {
+                proposals.append(.keep)
+            } else if !isShared, let withdrawn = preferred(records.filter(\.isWithdrawn).map(\.mirrorKey)) {
+                // Its calendar is shared again: back to the record with the comments.
+                proposals.append(.adopt(withdrawn, fromCloud: false))
             } else if wasDeletedElsewhere(stableKey) || !mayStartNewRecords {
                 proposals.append(.hold)
             } else if isRunningOnMac, !current.hasPrefix(macRecordPrefix) {
@@ -627,6 +636,122 @@ enum OwnMirrorReconciliationPolicy {
     static func persistedOwnMirrors(generated: [EventMirror], cloud: [EventMirror]) -> [EventMirror] {
         let generatedKeys = Set(generated.map(\.mirrorKey))
         return generated + cloud.filter { !generatedKeys.contains($0.mirrorKey) }
+    }
+}
+
+extension EventMirror {
+    /// Taken back because its calendar is no longer shared, not because the event was
+    /// deleted (pairing-sync-integrity decision 0026). A hidden event is never uploaded
+    /// otherwise, so the two fields together say it without a new CloudKit field, and
+    /// versions that don't know it see an ordinary deleted record.
+    var isWithdrawn: Bool {
+        deletedAt != nil && visibility == .hidden
+    }
+
+    /// This record with nothing left of what the event said. The name, the stable key and
+    /// the date stay, so the event finds its record and comments when it is shared again.
+    func withdrawn(at date: Date) -> EventMirror {
+        EventMirror(
+            id: id,
+            ownerMemberID: ownerMemberID,
+            mirrorKey: mirrorKey,
+            sourceCalendarID: sourceCalendarID,
+            sourceCalendarTitle: "",
+            occurrenceStartDate: occurrenceStartDate,
+            startDate: startDate,
+            endDate: endDate,
+            isAllDay: isAllDay,
+            timeZoneIdentifier: timeZoneIdentifier,
+            // Versions that don't know withdrawn records list the comments under this title.
+            title: "Busy",
+            location: nil,
+            notes: nil,
+            urlString: nil,
+            calendarColorHex: calendarColorHex,
+            visibilityRawValue: EventVisibility.hidden.rawValue,
+            deletedAt: date,
+            cloudKitRecordName: cloudKitRecordName,
+            stableKey: stableKey
+        )
+    }
+}
+
+/// Unchecking a calendar takes its uploaded events back from the partner
+/// (pairing-sync-integrity decision 0026). The ordinary deletion check only looks at
+/// checked calendars, so these records used to stay live for good. Judged against what my
+/// zone really holds, after this sync's own writes: a withdrawal that didn't get through
+/// is simply found again next time, and so are records left behind by earlier versions.
+///
+/// My other devices share too, each by its own selection. The selection follows me between
+/// them (`CalendarSelectionRelayPolicy`), so for a calendar it can name, unchecking here
+/// speaks for all of them. For any other calendar this device only takes back what it wrote
+/// last itself, and a device that still shares the event puts it back (`restorations`).
+enum CalendarWithdrawalPolicy {
+    struct Plan {
+        /// Records to overwrite with a withdrawn copy.
+        var withdrawals: [EventMirror] = []
+        /// Events shared from here whose record another device of mine withdrew.
+        var restorations: [EventMirror] = []
+        /// Shadows of unshared events that no longer have a live record: this device must
+        /// forget it uploaded them, or it wouldn't upload them again when they are shared.
+        var settledShadowKeys: Set<String> = []
+        /// The cloud's withdrawn copies of those, for the local cache.
+        var settledMirrors: [EventMirror] = []
+    }
+
+    /// - `cloudOwnMirrors`: my whole zone, read after this sync's writes.
+    /// - `generated`: the mirrors this sync made; `currentKeys`: their names and the held ones.
+    /// - `sharedCalendarIDs`: the checked calendars; `calendars`: every calendar here.
+    /// - `selectionIsDeliberate`: a person made the selection. After a reinstall it may be
+    ///   only the automatic ShareCal calendar, which says nothing about records this
+    ///   install has no memory of.
+    static func plan(
+        cloudOwnMirrors: [EventMirror],
+        generated: [EventMirror],
+        currentKeys: Set<String>,
+        shadows: [LocalEventShadow],
+        sharedCalendarIDs: Set<String>,
+        calendars: [CalendarDescriptor],
+        selectionIsDeliberate: Bool,
+        syncStartedAt: Date
+    ) -> Plan {
+        // A calendar gone from this device (its account was removed) wasn't unchecked.
+        let uncheckedCalendarIDs = Set(calendars.map(\.id)).subtracting(sharedCalendarIDs)
+        let relayedCalendarIDs = Set(CalendarSelectionRelayPolicy.uniqueCalendars(calendars).values.map(\.id))
+        let shadowByKey = Dictionary(shadows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var plan = Plan()
+
+        for mirror in cloudOwnMirrors where mirror.deletedAt == nil && !currentKeys.contains(mirror.mirrorKey) {
+            guard !sharedCalendarIDs.contains(mirror.sourceCalendarID) else { continue }
+            let shadow = shadowByKey[mirror.mirrorKey]
+            if uncheckedCalendarIDs.contains(mirror.sourceCalendarID) {
+                guard shadow != nil || selectionIsDeliberate else { continue }
+            } else {
+                // Last written by another device of mine. A tombstone here means this
+                // device took it back before and that device still shares it.
+                guard let shadow, !shadow.isTombstone,
+                      uncheckedCalendarIDs.contains(shadow.calendarIdentifier),
+                      relayedCalendarIDs.contains(shadow.calendarIdentifier) else { continue }
+            }
+            plan.withdrawals.append(mirror.withdrawn(at: syncStartedAt))
+        }
+
+        // Withdrawn while this sync was running: the unchecking may not have reached this
+        // device yet, so the next sync decides.
+        let withdrawnBefore = Set(cloudOwnMirrors.filter { mirror in
+            mirror.isWithdrawn && (mirror.deletedAt ?? .distantFuture) < syncStartedAt
+        }.map(\.mirrorKey))
+        plan.restorations = generated.filter { $0.deletedAt == nil && withdrawnBefore.contains($0.mirrorKey) }
+
+        let liveKeys = Set(cloudOwnMirrors.filter { $0.deletedAt == nil }.map(\.mirrorKey))
+        plan.settledShadowKeys = Set(shadows.filter { shadow in
+            !shadow.isTombstone
+                && uncheckedCalendarIDs.contains(shadow.calendarIdentifier)
+                && !currentKeys.contains(shadow.id)
+                && !liveKeys.contains(shadow.id)
+        }.map(\.id))
+        plan.settledMirrors = cloudOwnMirrors.filter { $0.isWithdrawn && plan.settledShadowKeys.contains($0.mirrorKey) }
+        return plan
     }
 }
 

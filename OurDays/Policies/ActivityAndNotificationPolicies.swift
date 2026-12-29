@@ -132,7 +132,7 @@ enum ActivityFeedPolicy {
         currentMemberID: String,
         lastSeenActivityAt: Date?
     ) -> Int {
-        let displayableAnchors = Set(mirrors.map(\.id)).union(invitations.map(\.id))
+        let displayableAnchors = Set(mirrors.filter { !$0.isWithdrawn }.map(\.id)).union(invitations.map(\.id))
         return comments.filter {
             displayableAnchors.contains($0.eventMirrorID)
                 && isUnread($0, currentMemberID: currentMemberID, lastSeenActivityAt: lastSeenActivityAt)
@@ -144,7 +144,8 @@ enum ActivityFeedPolicy {
         mirrorsByID: [String: EventMirror],
         invitationsByID: [String: EventInvitation]
     ) -> String? {
-        if let mirror = mirrorsByID[anchor] { return mirror.title }
+        // Its calendar is no longer shared: the thread comes back with the event.
+        if let mirror = mirrorsByID[anchor] { return mirror.isWithdrawn ? nil : mirror.title }
         if let invitation = invitationsByID[anchor] { return invitation.title }
         return nil
     }
@@ -209,7 +210,9 @@ enum LocalNotificationPolicy {
             && comment.authorMemberID != currentMemberID
             && comment.createdAt > since {
             guard let mirror = mirrorsByID[comment.eventMirrorID],
-                  mirror.ownerMemberID == currentMemberID else { continue }
+                  mirror.ownerMemberID == currentMemberID,
+                  // Its thread isn't in 动态 either while the calendar is unchecked.
+                  !mirror.isWithdrawn else { continue }
             result.append(
                 PlannedLocalNotification(
                     id: "comment-\(comment.id)",

@@ -164,6 +164,7 @@ Scripts/dev-pairing-smoke.sh --skip-build
 - 断言读取的是 App 捕获的标准输出（`simctl launch --console-pty`），因为模拟器不持久化 info 级 OSLog，`log show` 看不到。在 pty 捕获为空的宿主机上，改用 `CONSOLE_CAPTURE=logstream`（底层使用 `simctl spawn <udid> log stream` 流式捕获）。
 - `simctl spawn <udid> defaults write/read` 读写的是设备级偏好域，App 的 `UserDefaults` 会把它当成兜底合并进来。虽然可以用来播种，但遗留的身份键会遮蔽真实状态（曾被残留的 `currentMemberID = me` 坑过），因此脚本直接从 App 容器的 plist 读取校验值。
 - 两个测试账号在每次运行中复用，其 iCloud 数据卸载不丢，因此脚本先以 `-ShareCalPurgeSmokeTestData`（仅 DEBUG）启动两端：删除各自私有区中的全部评论与邀请记录，并清理上次失败残留在 `ShareCal` 日历里的临时日程（`Own Comment Event <n>`、`Series Comment Event <n>`）。
+- 步骤 9e 在 Owner 上临时建一个 `OurDays Smoke Calendar` 日历（仅 DEBUG，用完即删，`-ShareCalPurgeSmokeTestData` 也会清掉残留的），走一遍「勾选、取消勾选、重新勾选」：断言云端和 Partner 本地的标题、地点、备注都已清空，另一个仍勾选的日历不受影响，重新勾选后同一条记录和两边的评论都回来。
 - 删除日程或评论时先写入 `deletedAt` 墓碑，对方收到的是变更记录。步骤 11b 会以 `-ShareCalHardDeleteOwnTombstones`（仅 DEBUG）启动 Owner，把墓碑日程从云端真正硬删除，再断言 Partner 的增量拉取能感知这些删除且保留 Owner 其余全部日程。
 - 每次启动的控制台日志保存在 `build/dev-smoke/console/*.log` 方便排查。
 - 每条 `[smoke +MmSSs]` 日志都带累计耗时。构建完成后跑通全程约 10 分钟，主要花在 ~20 次 App 启动（每次等待 13–20 秒完成一次 Development CloudKit 前台同步）。

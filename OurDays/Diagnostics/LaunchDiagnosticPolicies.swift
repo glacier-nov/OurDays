@@ -103,6 +103,21 @@ enum ShareCalLaunchDiagnosticPolicy {
     /// make the server report real record deletions, which the partner's incremental
     /// read must apply without losing anything else. DEBUG builds only.
     static let hardDeleteOwnTombstonesArgument = "-ShareCalHardDeleteOwnTombstones"
+    /// Unchecked-calendar smoke (pairing-sync-integrity decision 0026): create the throwaway
+    /// `smokeCalendarTitle` calendar holding one event with this title, a location and
+    /// notes, and check it the way Settings does, WITHOUT syncing. DEBUG builds only.
+    static let seedSmokeCalendarEventArgument = "-ShareCalSeedSmokeCalendarEvent"
+    /// Flip the throwaway calendar's switch the way Settings does, then sync.
+    static let checkSmokeCalendarArgument = "-ShareCalCheckSmokeCalendar"
+    static let uncheckSmokeCalendarArgument = "-ShareCalUncheckSmokeCalendar"
+    /// Remove the throwaway calendar and its events from this simulator, WITHOUT syncing.
+    static let removeSmokeCalendarArgument = "-ShareCalRemoveSmokeCalendar"
+    /// Either side: sync, then log what the cloud and this device hold for the record with
+    /// this mirror key: whether it is deleted, and every field that says what the event is.
+    static let probeEventRecordArgument = "-ShareCalProbeEventRecord"
+    static let smokeCalendarTitle = "OurDays Smoke Calendar"
+    static let smokeCalendarEventLocation = "Smoke Location"
+    static let smokeCalendarEventNotes = "Smoke Notes"
     /// Titles the smoke script gives its throwaway events (`<prefix><random number>`). A
     /// run that fails halfway never reaches its own cleanup, so the purge removes them.
     static let leftoverSmokeEventTitlePrefixes = ["Own Comment Event ", "Series Comment Event "]
@@ -249,6 +264,38 @@ enum ShareCalLaunchDiagnosticPolicy {
 
     static func shouldHardDeleteOwnTombstones(arguments: [String]) -> Bool {
         arguments.contains(hardDeleteOwnTombstonesArgument)
+    }
+
+    static func seedSmokeCalendarEventTitle(arguments: [String]) -> String? {
+        value(after: seedSmokeCalendarEventArgument, arguments: arguments)
+    }
+
+    /// The switch position asked for, or nil when neither argument is given.
+    static func smokeCalendarSelection(arguments: [String]) -> Bool? {
+        if arguments.contains(uncheckSmokeCalendarArgument) { return false }
+        return arguments.contains(checkSmokeCalendarArgument) ? true : nil
+    }
+
+    static func shouldRemoveSmokeCalendar(arguments: [String]) -> Bool {
+        arguments.contains(removeSmokeCalendarArgument)
+    }
+
+    static func probeEventRecordKey(arguments: [String]) -> String? {
+        value(after: probeEventRecordArgument, arguments: arguments)
+    }
+
+    /// One side's copy of a record, for the smoke script to match on.
+    static func eventRecordDescription(_ mirror: EventMirror?) -> String {
+        guard let mirror else { return "missing" }
+        return [
+            mirror.deletedAt == nil ? "live" : "deleted",
+            "visibility=\(mirror.visibilityRawValue)",
+            "title=\(mirror.title)",
+            "calendar=\(mirror.sourceCalendarTitle)",
+            "location=\(mirror.location ?? "")",
+            "notes=\(mirror.notes ?? "")",
+            "url=\(mirror.urlString ?? "")"
+        ].joined(separator: ";")
     }
 
     /// Only the script's numbered throwaway titles: the shared smoke event and anything a

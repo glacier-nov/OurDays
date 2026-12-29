@@ -28,6 +28,18 @@ final class ActivityFeedPolicyTests: XCTestCase {
         XCTAssertEqual(items[1].eventMirrorID, "B")
     }
 
+    func testThreadOfAWithdrawnEventIsNeitherListedNorCounted() {
+        let withdrawn = mirror(id: "A", title: "Dinner").withdrawn(at: Date(timeIntervalSince1970: 400))
+        let comments = [comment(event: "A", author: partner, body: "hi", at: 300)]
+
+        XCTAssertTrue(ActivityFeedPolicy.items(
+            comments: comments, mirrors: [withdrawn], invitations: [], currentMemberID: me, lastSeenActivityAt: nil
+        ).isEmpty)
+        XCTAssertEqual(ActivityFeedPolicy.unreadCount(
+            comments: comments, mirrors: [withdrawn], invitations: [], currentMemberID: me, lastSeenActivityAt: nil
+        ), 0)
+    }
+
     func testUnreadCountsPartnerCommentsNewerThanLastSeen() {
         let comments = [
             comment(event: "A", author: partner, body: "old", at: 100),
@@ -230,6 +242,19 @@ final class LocalNotificationPolicyTests: XCTestCase {
             planned.map(\.id), ["comment-\(late.id)"],
             "the id is the notification request identifier: the same comment must not notify twice"
         )
+    }
+
+    func testCommentOnAWithdrawnEventDoesNotNotify() {
+        let planned = LocalNotificationPolicy.pending(
+            comments: [comment(event: "M1", author: partner, body: "hi", at: 2_000)],
+            mirrors: [mirror(id: "M1", owner: me, title: "Dinner").withdrawn(at: Date(timeIntervalSince1970: 2_100))],
+            invitations: [],
+            accessRequests: [],
+            currentMemberID: me,
+            since: since
+        )
+
+        XCTAssertTrue(planned.isEmpty)
     }
 
     func testSkipsOnlyTheCommentsWhosePushWasSeen() {

@@ -1317,6 +1317,17 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
         XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.isLeftoverSmokeEvent(title: nil))
     }
 
+    func testParsesSmokeCalendarArguments() {
+        let arguments = ["ShareCal", "-ShareCalSeedSmokeCalendarEvent", "Trip", "-ShareCalProbeEventRecord", "a:b:1"]
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.seedSmokeCalendarEventTitle(arguments: arguments), "Trip")
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.probeEventRecordKey(arguments: arguments), "a:b:1")
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: arguments))
+        XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.shouldRemoveSmokeCalendar(arguments: arguments))
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalCheckSmokeCalendar"]), true)
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalUncheckSmokeCalendar"]), false)
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldRemoveSmokeCalendar(arguments: ["-ShareCalRemoveSmokeCalendar"]))
+    }
+
     func testParsesSeriesSmokeArguments() {
         let arguments = [
             "ShareCal", "-ShareCalSeedDailySeriesTitled", "Series", "-ShareCalMoveSeriesTitled", "Series",

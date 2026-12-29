@@ -235,6 +235,12 @@ Implementation notes (hard-won):
   (DEBUG builds only): it deletes every comment and invitation record in that account's
   own private zone and the throwaway events (`Own Comment Event <n>`,
   `Series Comment Event <n>`) a failed run left in the `ShareCal` calendar.
+- Step 9e creates a throwaway `OurDays Smoke Calendar` on the owner (DEBUG only;
+  removed at the end, and by `-ShareCalPurgeSmokeTestData` when a run stops halfway)
+  and checks, unchecks and rechecks it. It asserts that the title, location and notes
+  are gone from the cloud and from the partner's copy, that another checked calendar
+  keeps its events, and that rechecking brings back the same record with both sides'
+  comments.
 - A deleted event or comment is a `deletedAt` write, so it reaches the partner as a
   changed record. Step 11b launches the owner with `-ShareCalHardDeleteOwnTombstones`
   (DEBUG builds only) to delete its tombstoned event records for real, then checks that

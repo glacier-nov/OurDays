@@ -174,7 +174,11 @@ final class SettingsStore {
     /// The calendar selection of all my devices, by account and title. Holds the
     /// calendars this device doesn't have, so its own edits don't drop them.
     var relayedCalendarReferences: Set<CalendarReference> {
-        didSet { saveCalendarReferences() }
+        didSet { saveCalendarReferences(relayedCalendarReferences, forKey: Key.relayedCalendarReferences) }
+    }
+    /// What the cloud held after this device's last relay, its own selection included.
+    private var lastRelayedCalendarReferences: Set<CalendarReference> {
+        didSet { saveCalendarReferences(lastRelayedCalendarReferences, forKey: Key.lastRelayedCalendarReferences) }
     }
     /// True while a copy from another device is being applied: those writes are not
     /// this device's edits and must not get a new edit time.
@@ -296,11 +300,8 @@ final class SettingsStore {
         calendarSelectionUpdatedAt = defaults.object(forKey: Key.calendarSelectionUpdatedAt) as? Date
         defaultVisibilityUpdatedAt = defaults.object(forKey: Key.defaultVisibilityUpdatedAt) as? Date
         appLanguageUpdatedAt = defaults.object(forKey: Key.appLanguageUpdatedAt) as? Date
-        relayedCalendarReferences = Set(
-            (defaults.data(forKey: Key.relayedCalendarReferences)).flatMap {
-                try? JSONDecoder().decode([CalendarReference].self, from: $0)
-            } ?? []
-        )
+        relayedCalendarReferences = Self.calendarReferences(in: defaults, forKey: Key.relayedCalendarReferences)
+        lastRelayedCalendarReferences = Self.calendarReferences(in: defaults, forKey: Key.lastRelayedCalendarReferences)
         lastSyncAt = defaults.object(forKey: Key.lastSyncAt) as? Date
         lastSeenActivityAt = defaults.object(forKey: Key.lastSeenActivityAt) as? Date
         macUploadsOwnEventsAt = defaults.object(forKey: Key.macUploadsOwnEventsAt) as? Date
@@ -340,10 +341,14 @@ final class SettingsStore {
         self[keyPath: stamp] = OwnSettingsRelayClock.stamp()
     }
 
-    private func saveCalendarReferences() {
-        if let data = try? JSONEncoder().encode(relayedCalendarReferences.sorted()) {
-            defaults.set(data, forKey: Key.relayedCalendarReferences)
+    private func saveCalendarReferences(_ references: Set<CalendarReference>, forKey key: String) {
+        if let data = try? JSONEncoder().encode(references.sorted()) {
+            defaults.set(data, forKey: key)
         }
+    }
+
+    private static func calendarReferences(in defaults: UserDefaults, forKey key: String) -> Set<CalendarReference> {
+        Set(defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([CalendarReference].self, from: $0) } ?? [])
     }
 
     // MARK: Settings that follow me to my other devices (pairing-sync-integrity 0013)
@@ -370,7 +375,14 @@ final class SettingsStore {
 
     /// This device's copy of the relayed settings. `calendars` is nil without calendar
     /// access; the selection then travels as last relayed.
-    func relayedSettingsSnapshot(calendars: [CalendarDescriptor]?) -> OwnRelayedSettings {
+    ///
+    /// `cloudCalendars` is the selection the cloud holds now. It names the calendars only my
+    /// other devices have, and an empty selection is sent only to clear it: without that,
+    /// unchecking the last calendar would never reach them, and they would share it again.
+    func relayedSettingsSnapshot(
+        calendars: [CalendarDescriptor]?,
+        cloudCalendars: OwnRelayedSettings.Calendars? = nil
+    ) -> OwnRelayedSettings {
         var snapshot = OwnRelayedSettings()
         if hasPromptedPartnerNoteForCurrentPairing,
            let partnerID = MemberIDPolicy.normalized(partnerShareOwnerID),
@@ -384,12 +396,13 @@ final class SettingsStore {
         }
         let references = calendars.map {
             CalendarSelectionRelayPolicy.references(
-                relayed: relayedCalendarReferences,
+                relayed: cloudCalendars.map { Set($0.references) } ?? relayedCalendarReferences,
                 localSelection: selectedCalendarIDs,
                 calendars: $0
             )
         } ?? relayedCalendarReferences
-        if !references.isEmpty, let updatedAt = effectiveCalendarSelectionUpdatedAt {
+        let clearsCloudSelection = calendars != nil && cloudCalendars?.references.isEmpty == false
+        if !references.isEmpty || clearsCloudSelection, let updatedAt = effectiveCalendarSelectionUpdatedAt {
             snapshot.calendars = OwnRelayedSettings.Calendars(references: references.sorted(), updatedAt: updatedAt)
         }
         if let updatedAt = effectiveDefaultVisibilityUpdatedAt {
@@ -405,6 +418,13 @@ final class SettingsStore {
         snapshot.pairingClearedAt = pairingClearedAt
         snapshot.macUploadsOwnEventsAt = macUploadsOwnEventsAt
         return snapshot
+    }
+
+    /// Call once the cloud holds `relayed`. The device that made a selection never adopts
+    /// it, so this is how it later tells "unchecked on my other device" from "never relayed".
+    func rememberRelayedCalendars(_ relayed: OwnRelayedSettings, calendars: [CalendarDescriptor]?) {
+        guard calendars != nil, let references = relayed.calendars.map({ Set($0.references) }) else { return }
+        if lastRelayedCalendarReferences != references { lastRelayedCalendarReferences = references }
     }
 
     /// Takes each part of `relayed` that is newer than this device's own edit. Safe to
@@ -431,7 +451,12 @@ final class SettingsStore {
                relayedAt: relayedCalendars.updatedAt,
                localAt: effectiveCalendarSelectionUpdatedAt
            ) {
-            if let ids = OwnSettingsRelayAdoptionPolicy.calendarSelection(relayed: relayedCalendars, calendars: calendars),
+            if let ids = OwnSettingsRelayAdoptionPolicy.calendarSelection(
+                relayed: relayedCalendars,
+                calendars: calendars,
+                localSelection: selectedCalendarIDs,
+                previousReferences: relayedCalendarReferences.union(lastRelayedCalendarReferences)
+            ),
                ids != selectedCalendarIDs {
                 selectedCalendarIDs = ids
             }
@@ -627,6 +652,7 @@ final class SettingsStore {
         static let defaultVisibilityUpdatedAt = "defaultVisibilityUpdatedAt"
         static let appLanguageUpdatedAt = "appLanguageUpdatedAt"
         static let relayedCalendarReferences = "relayedCalendarReferences"
+        static let lastRelayedCalendarReferences = "lastRelayedCalendarReferences"
         static let pairingDateIsRecovered = "pairingDateIsRecovered"
         static let pairingClearedAt = "pairingClearedAt"
         static let pairingConfirmedAt = "pairingConfirmedAt"

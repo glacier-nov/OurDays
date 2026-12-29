@@ -14,6 +14,7 @@ enum ShareCalLaunchDiagnostics {
         if ShareCalLaunchDiagnosticPolicy.shouldPurgeSmokeTestData(arguments: arguments) {
             do {
                 let events = try services.calendarAccess.deleteLeftoverShareCalSmokeEvents()
+                try services.calendarAccess.removeSmokeCalendar()
                 let records = try await services.cloudKit.purgeSmokeTestRecordsFromPrivateZone()
                 NSLog("%@ purgeSmokeTestData succeeded records=%d events=%d", diag, records, events)
             } catch {
@@ -26,6 +27,23 @@ enum ShareCalLaunchDiagnostics {
                 NSLog("%@ hardDeleteOwnTombstones succeeded records=%d", diag, records)
             } catch {
                 NSLog("%@ hardDeleteOwnTombstones failed: %@", diag, String(describing: error))
+            }
+        }
+        if let title = ShareCalLaunchDiagnosticPolicy.seedSmokeCalendarEventTitle(arguments: arguments) {
+            do {
+                let calendar = try services.calendarAccess.createSmokeCalendar(eventTitle: title)
+                settings.toggleCalendarSelection(calendar.id, isSelected: true)
+                NSLog("%@ seedSmokeCalendarEvent succeeded title=%@ source=%@", diag, title, calendar.sourceTitle)
+            } catch {
+                NSLog("%@ seedSmokeCalendarEvent failed: %@", diag, String(describing: error))
+            }
+        }
+        if ShareCalLaunchDiagnosticPolicy.shouldRemoveSmokeCalendar(arguments: arguments) {
+            do {
+                let count = try services.calendarAccess.removeSmokeCalendar()
+                NSLog("%@ removeSmokeCalendar succeeded count=%d", diag, count)
+            } catch {
+                NSLog("%@ removeSmokeCalendar failed: %@", diag, String(describing: error))
             }
         }
         #endif
@@ -250,7 +268,59 @@ enum ShareCalLaunchDiagnostics {
                 services: services, settings: settings, modelContext: modelContext
             )
         }
+        #if DEBUG
+        if let isSelected = ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: arguments) {
+            await selectSmokeCalendar(isSelected, services: services, settings: settings, modelContext: modelContext)
+        }
+        if let key = ShareCalLaunchDiagnosticPolicy.probeEventRecordKey(arguments: arguments) {
+            await probeEventRecord(key: key, services: services, settings: settings, modelContext: modelContext)
+        }
+        #endif
     }
+
+    #if DEBUG
+    /// Flips the throwaway calendar's switch exactly like the row in Settings, then syncs.
+    private static func selectSmokeCalendar(
+        _ isSelected: Bool, services: AppServices, settings: SettingsStore, modelContext: ModelContext
+    ) async {
+        guard let calendar = services.calendarAccess.smokeCalendar() else {
+            NSLog("%@ selectSmokeCalendar failed: no smoke calendar on this device", diag)
+            return
+        }
+        settings.toggleCalendarSelection(calendar.id, isSelected: isSelected)
+        await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
+        guard settings.syncPhase != .failed else {
+            NSLog("%@ selectSmokeCalendar failed: %@", diag, settings.lastSyncError ?? "sync failed")
+            return
+        }
+        // Read back: the sync relays the selection, which must not undo the flip.
+        let kept = settings.selectedCalendarIDs.contains(calendar.id) == isSelected
+        NSLog("%@ selectSmokeCalendar succeeded selected=%@ keptAfterSync=%@",
+              diag, isSelected ? "true" : "false", kept ? "true" : "false")
+    }
+
+    /// Syncs, then reads the record back from the cloud (my own zone, else the partner's
+    /// shared one) and from this device's store.
+    private static func probeEventRecord(
+        key: String, services: AppServices, settings: SettingsStore, modelContext: ModelContext
+    ) async {
+        await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
+        do {
+            let own = try await services.cloudKit.fetchOwnEventMirrors(currentMemberID: settings.currentMemberID)
+            let shared = try await services.cloudKit.fetchSharedEventMirrors()
+            let local = try modelContext.fetch(FetchDescriptor<EventMirror>())
+            NSLog(
+                "%@ eventRecord key=%@ cloud=[%@] local=[%@]", diag, key,
+                ShareCalLaunchDiagnosticPolicy.eventRecordDescription((own + shared).first { $0.mirrorKey == key }),
+                ShareCalLaunchDiagnosticPolicy.eventRecordDescription(local.first {
+                    $0.mirrorKey == key && !$0.id.hasPrefix(CalendarDisplayMirrorPolicy.transientIDPrefix)
+                })
+            )
+        } catch {
+            NSLog("%@ eventRecord failed: %@", diag, String(describing: error))
+        }
+    }
+    #endif
 
     private static let diag = ShareCalLaunchDiagnosticPolicy.diagnosticLogPrefix
 

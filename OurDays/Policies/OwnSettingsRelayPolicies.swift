@@ -178,13 +178,30 @@ enum OwnSettingsRelayAdoptionPolicy {
 
     /// A relayed selection that matches nothing here leaves this device's own selection
     /// alone, so the app still has a calendar to show (e.g. the iPhone only shares its
-    /// "On My iPhone" ShareCal calendar).
+    /// "On My iPhone" ShareCal calendar), except for calendars the previous relayed copy had
+    /// and this one doesn't: those were unchecked, and unchecking takes events back from the
+    /// partner (pairing-sync-integrity decision 0026).
+    ///
+    /// Checked calendars here that no reference can name (two of one title in one account)
+    /// stay checked: the relayed copy says nothing about them.
     static func calendarSelection(
         relayed: OwnRelayedSettings.Calendars,
-        calendars: [CalendarDescriptor]
+        calendars: [CalendarDescriptor],
+        localSelection: Set<String> = [],
+        previousReferences: Set<CalendarReference> = []
     ) -> Set<String>? {
-        let ids = CalendarSelectionRelayPolicy.localIDs(for: Set(relayed.references), calendars: calendars)
-        return ids.isEmpty ? nil : ids
+        let references = Set(relayed.references)
+        let ids = CalendarSelectionRelayPolicy.localIDs(for: references, calendars: calendars)
+        guard !ids.isEmpty else {
+            let unchecked = CalendarSelectionRelayPolicy.localIDs(
+                for: previousReferences.subtracting(references),
+                calendars: calendars
+            ).intersection(localSelection)
+            return unchecked.isEmpty ? nil : localSelection.subtracting(unchecked)
+        }
+        let named = Set(CalendarSelectionRelayPolicy.uniqueCalendars(calendars).values.map(\.id))
+        let unnamed = Set(calendars.map(\.id)).subtracting(named)
+        return ids.union(localSelection.intersection(unnamed))
     }
 }
 

@@ -217,6 +217,53 @@ final class CalendarAccessService {
         return removed
     }
 
+    #if DEBUG
+    /// Test-harness only: the throwaway calendar of the unchecked-calendar smoke step.
+    func smokeCalendar() -> CalendarDescriptor? {
+        smokeEKCalendars().first.map(descriptor(from:))
+    }
+
+    /// Test-harness only: a fresh throwaway calendar with one event in it.
+    func createSmokeCalendar(eventTitle: String, now: Date = .now) throws -> CalendarDescriptor {
+        try removeSmokeCalendar()
+        guard let source = writableCalendarSource() else {
+            throw CalendarAccessError.noWritableCalendarSource
+        }
+        let calendar = EKCalendar(for: .event, eventStore: eventStore)
+        calendar.title = ShareCalLaunchDiagnosticPolicy.smokeCalendarTitle
+        calendar.cgColor = UIColor.systemTeal.cgColor
+        calendar.source = source
+        try eventStore.saveCalendar(calendar, commit: true)
+
+        let draft = ShareCalSmokeTestEventPolicy.draft(now: now, title: eventTitle)
+        let event = EKEvent(eventStore: eventStore)
+        event.title = draft.title
+        event.startDate = draft.startDate
+        event.endDate = draft.endDate
+        event.location = ShareCalLaunchDiagnosticPolicy.smokeCalendarEventLocation
+        event.notes = ShareCalLaunchDiagnosticPolicy.smokeCalendarEventNotes
+        event.calendar = calendar
+        try eventStore.save(event, span: .thisEvent, commit: true)
+        return descriptor(from: calendar)
+    }
+
+    /// Test-harness only: only calendars with the throwaway title go. Returns how many.
+    @discardableResult
+    func removeSmokeCalendar() throws -> Int {
+        let calendars = smokeEKCalendars()
+        for calendar in calendars {
+            try eventStore.removeCalendar(calendar, commit: true)
+        }
+        return calendars.count
+    }
+
+    private func smokeEKCalendars() -> [EKCalendar] {
+        eventStore.calendars(for: .event).filter {
+            $0.title == ShareCalLaunchDiagnosticPolicy.smokeCalendarTitle && $0.allowsContentModifications
+        }
+    }
+    #endif
+
     private func shareCalOccurrences(titled title: String, now: Date) throws -> [EKEvent] {
         let calendar = try ensureShareCalEKCalendar()
         let predicate = eventStore.predicateForEvents(

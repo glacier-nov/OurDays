@@ -18,6 +18,7 @@ Your data lives in only two places — **no independent server ever touches it, 
 **About your system calendars & visibility**:
 
 - OurDays reads only the calendars you explicitly select through EventKit (whether iCloud, Google, Outlook, or local calendars). It uploads no calendar credentials and never modifies your existing system calendar events.
+- When you deselect a calendar, the next sync takes back the events it had shared: your partner no longer sees them, and their title, location, notes and URL are cleared from the iCloud record. Selecting it again brings the events and their comments back; after 30 days the withdrawn records and their comments are deleted for good.
 - The only writes to Apple Calendar happen when you tap "+" to create a new event or accept an invitation from your partner.
 - Sharing visibility is a **global 4-level setting** (**Us → What partner can see**): **Full details / Title + location / Busy only / Hidden**, applied across all calendars you choose to share.
 

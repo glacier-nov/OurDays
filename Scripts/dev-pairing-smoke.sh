@@ -595,6 +595,80 @@ launch_app "$OWNER_UDID" "owner-series-cleanup" -ShareCalDeleteSeriesTitled "$SE
 wait_for_console "$CONSOLE_LOG" "ShareCalDiag deleteSeries succeeded title=.* count=[1-9]" $DIAG_TIMEOUT \
   "owner deletes the series" >/dev/null
 
+# ---------- 9e. Unchecking a calendar takes its uploaded events back ----------
+# A second calendar on the owner, checked in Settings, with one event (title, location,
+# notes) and a comment from each side. Unchecking it must clear the event from the cloud
+# and from the partner, leave the still-checked ShareCal calendar alone, and checking it
+# again must bring the same record back with both comments (pairing-sync-integrity decision 0026).
+CAL_TITLE="Unchecked Calendar Event $RANDOM"
+CAL_COMMENT="owner-on-unchecked-$RANDOM"
+CAL_REPLY="partner-on-unchecked-$RANDOM"
+record_probe() { # record_probe <udid> <console-log-name> <description>
+  launch_app "$1" "$2" -ShareCalProbeEventRecord "$CAL_KEY"
+  wait_for_console "$CONSOLE_LOG" "ShareCalDiag eventRecord (key=|failed)" $DIAG_TIMEOUT "$3" | tail -1 | tr -d '\r'
+}
+assert_record_shared() { # assert_record_shared <probe line> <who>
+  local copy
+  for copy in cloud local; do
+    echo "$1" | grep -qF "$copy=[live;visibility=fullDetails;title=$CAL_TITLE;calendar=OurDays Smoke Calendar;location=Smoke Location;notes=Smoke Notes;" \
+      || fail "$2: the $copy copy is not the full event. Probe: $1"
+  done
+}
+assert_record_withdrawn() { # assert_record_withdrawn <probe line> <who>
+  local copy
+  for copy in cloud local; do
+    echo "$1" | grep -qF "$copy=[deleted;visibility=hidden;title=Busy;calendar=;location=;notes=;url=]" \
+      || fail "$2: the $copy copy still says something about the event. Probe: $1"
+  done
+}
+event_comments() { # event_comments <udid> <console-log-name> <title> <description>
+  launch_app "$1" "$2" -ShareCalProbeEventComments -ShareCalEventCommentTitle "$3"
+  wait_for_console "$CONSOLE_LOG" "ShareCalDiag eventComments title=" $DIAG_TIMEOUT "$4" | tail -1 | tr -d '\r'
+}
+
+log "Owner: creating a second calendar, checking it, and commenting on its event..."
+launch_app "$OWNER_UDID" "owner-calendar-seed" \
+  -ShareCalSeedSmokeCalendarEvent "$CAL_TITLE" \
+  -ShareCalAddEventComment "$CAL_COMMENT" -ShareCalEventCommentTitle "$CAL_TITLE"
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag addEventComment succeeded" $DIAG_TIMEOUT "owner comments on the second calendar's event" >/dev/null
+event_comments "$PARTNER_UDID" "partner-calendar-import" "$CAL_TITLE" "partner imports the second calendar's event" >/dev/null
+launch_app "$PARTNER_UDID" "partner-calendar-reply" -ShareCalAddEventComment "$CAL_REPLY" -ShareCalEventCommentTitle "$CAL_TITLE"
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag addEventComment succeeded" $DIAG_TIMEOUT "partner replies on the second calendar's event" >/dev/null
+CAL_KEY=$(event_comments "$PARTNER_UDID" "partner-calendar-before" "$CAL_TITLE" "partner reads the thread before the unchecking" | sed -n 's/.* key=//p')
+[ -n "$CAL_KEY" ] || fail "the second calendar's event has no record on the partner"
+assert_record_shared "$(record_probe "$PARTNER_UDID" "partner-calendar-record1" "partner reads the event record before the unchecking")" "partner before the unchecking"
+log "Partner sees the event with its title, location and notes ✓"
+
+log "Owner: unchecking the second calendar..."
+launch_app "$OWNER_UDID" "owner-calendar-uncheck" -ShareCalUncheckSmokeCalendar
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded selected=false keptAfterSync=true" $DIAG_TIMEOUT "owner unchecks the calendar and syncs" >/dev/null
+assert_record_withdrawn "$(record_probe "$OWNER_UDID" "owner-calendar-record2" "owner reads the event record after the unchecking")" "owner after the unchecking"
+assert_record_withdrawn "$(record_probe "$PARTNER_UDID" "partner-calendar-record2" "partner reads the event record after the unchecking")" "partner after the unchecking"
+CAL_GONE=$(event_comments "$PARTNER_UDID" "partner-calendar-gone" "$CAL_TITLE" "partner looks for the event after the unchecking")
+echo "$CAL_GONE" | grep -q "count=0 (no persisted mirror)" || fail "partner still finds the event by its title. Probe: $CAL_GONE"
+CAL_OTHER=$(event_comments "$PARTNER_UDID" "partner-calendar-other" "ShareCal E2E Smoke Test" "partner looks for the still-checked calendar's event")
+echo "$CAL_OTHER" | grep -q " key=" || fail "unchecking one calendar took another calendar's event away. Probe: $CAL_OTHER"
+log "The event is gone from the partner and its content from the cloud; the other calendar stays ✓"
+
+log "Owner: checking the second calendar again..."
+launch_app "$OWNER_UDID" "owner-calendar-recheck" -ShareCalCheckSmokeCalendar
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded selected=true keptAfterSync=true" $DIAG_TIMEOUT "owner checks the calendar again and syncs" >/dev/null
+assert_record_shared "$(record_probe "$PARTNER_UDID" "partner-calendar-record3" "partner reads the event record after the rechecking")" "partner after the rechecking"
+for side in owner partner; do
+  [ "$side" = owner ] && udid="$OWNER_UDID" || udid="$PARTNER_UDID"
+  CAL_BACK=$(event_comments "$udid" "$side-calendar-back" "$CAL_TITLE" "$side reads the thread after the rechecking")
+  echo "$CAL_BACK" | grep -qF "key=$CAL_KEY" || fail "$side: the event came back under another record. Probe: $CAL_BACK"
+  echo "$CAL_BACK" | grep -q "$CAL_COMMENT" && echo "$CAL_BACK" | grep -q "$CAL_REPLY" \
+    || fail "$side: comments did not come back with the event. Probe: $CAL_BACK"
+done
+log "The same record is back on both sides with both comments ✓"
+
+log "Owner: unchecking and removing the second calendar..."
+launch_app "$OWNER_UDID" "owner-calendar-cleanup1" -ShareCalUncheckSmokeCalendar
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded selected=false" $DIAG_TIMEOUT "owner unchecks the calendar before removing it" >/dev/null
+launch_app "$OWNER_UDID" "owner-calendar-cleanup2" -ShareCalRemoveSmokeCalendar
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag removeSmokeCalendar succeeded count=1" $DIAG_TIMEOUT "owner removes the second calendar" >/dev/null
+
 # ---------- 10. Joint event UI: tapping the green block opens the comment thread ----------
 # Steps 8-9 prove the comment DATA pipeline; this proves the partner can actually REACH it
 # from the calendar UI — the green joint block must be tappable and open the comment thread
@@ -742,4 +816,4 @@ done
 xcrun simctl terminate "$OWNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
 xcrun simctl terminate "$PARTNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
 
-log "✅ PASS: mutual two-person pairing established, events synced both ways, the partner UI renders the owner's event, a withdrawn invitation reads canceled on the partner's side, a joint event's comment thread is shared symmetrically across both partners, a thread the owner starts on its own event reaches the partner and takes the reply, the joint block opens its comment thread on tap, and a delete-and-reinstall recovers the pairing from iCloud and tombstones the ghost event."
+log "✅ PASS: mutual two-person pairing established, events synced both ways, the partner UI renders the owner's event, a withdrawn invitation reads canceled on the partner's side, a joint event's comment thread is shared symmetrically across both partners, a thread the owner starts on its own event reaches the partner and takes the reply, the joint block opens its comment thread on tap, unchecking a calendar takes its event back from the partner and checking it again restores the event with its comments, and a delete-and-reinstall recovers the pairing from iCloud and tombstones the ghost event."
