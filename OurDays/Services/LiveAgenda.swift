@@ -116,6 +116,70 @@ struct AgendaCoverage: Codable, Equatable {
     }
 }
 
+
+// Sender only. Keep the selected rows independent of mutable SwiftData imports.
+// A different device can originate the very same named record under its own
+// calendar ID. Use that ID only for a proven adoption, never to match by title.
+struct AdoptedAgendaSource {
+    private let local: [EventMirror]
+    private let selected: Set<String>
+    private let allowedKeys: Set<String>
+
+    init?(rows: [EventMirror], selected: Set<String>, owner: String, at issued: Date,
+          kept: [String: String], known: Set<String>) {
+        let eligible = Set(kept.values).intersection(known)
+        guard !eligible.isEmpty else { return nil }
+        let relevant = rows.filter {
+            $0.deletedAt == nil && !$0.isAllDay && $0.startDate < issued.addingTimeInterval(AgendaCoverage.horizon)
+                && $0.endDate > issued.addingTimeInterval(-26 * 3600)
+        }
+        guard relevant.contains(where: { eligible.contains($0.mirrorKey) }),
+              relevant.allSatisfy({ $0.ownerMemberID == owner && selected.contains($0.sourceCalendarID) })
+        else { return nil }
+        self.selected = selected
+        self.allowedKeys = eligible
+        self.local = CloudKitSharedDatabaseImportPolicy.identifiedMirrors(relevant, sharedOwnerID: owner)
+    }
+
+    func reconcile(_ marker: AgendaCoverage, actual: [EventMirror], selected: Set<String>,
+                   calendars: Set<String>, now: Date) throws -> AgendaCoverage {
+        guard self.selected == selected, selected.isSubset(of: calendars),
+              !marker.withdrawn, marker.issued <= now, now < marker.expires,
+              marker.previousDigest != nil, marker.matches(local)
+        else { throw AgendaCoverage.Failure.incomplete }
+        var unmatched = [String: EventMirror]()
+        for row in local {
+            guard unmatched.updateValue(row, forKey: row.mirrorKey) == nil
+            else { throw AgendaCoverage.Failure.incomplete }
+        }
+        var changed = false
+        for record in actual where record.deletedAt == nil && !record.isAllDay
+            && record.endDate > marker.range.lowerBound && record.startDate < marker.range.upperBound {
+            let key = record.mirrorKey
+            guard let row = unmatched.removeValue(forKey: key),
+                  record.ownerMemberID == marker.owner, record.cloudKitRecordName == key,
+                  row.cloudKitRecordName == key,
+                  OwnRecordUploadFilterPolicy.hasSameContent(row, as: record)
+            else { throw AgendaCoverage.Failure.incomplete }
+            if record.sourceCalendarID != row.sourceCalendarID {
+                let foreign = record.sourceCalendarID
+                guard allowedKeys.contains(key), let stable = row.stableKey, !stable.isEmpty,
+                      !foreign.isEmpty, !calendars.contains(foreign)
+                else { throw AgendaCoverage.Failure.incomplete }
+                changed = true
+            }
+        }
+        guard unmatched.isEmpty, changed else { throw AgendaCoverage.Failure.incomplete }
+        // Keep the wire format and both receiver checks, including calendar IDs.
+        let digest = try AgendaCoverage.fingerprint(actual, owner: marker.owner, since: marker.issued,
+                                                     busyOnly: marker.busyOnly)
+        let previous = try AgendaCoverage.fingerprint(actual, owner: marker.owner, since: marker.issued,
+                                                       busyOnly: marker.busyOnly, previous: true)
+        return AgendaCoverage(owner: marker.owner, recipient: marker.recipient, share: marker.share,
+                              issued: marker.issued, busyOnly: marker.busyOnly, digest: digest, previousDigest: previous)
+    }
+}
+
 extension CloudKitCoupleSpaceService {
     private func markerID(_ zone: CKRecordZone.ID) -> CKRecord.ID {
         .init(recordName: "widget-coverage-v1", zoneID: zone)
@@ -401,7 +465,7 @@ final class LiveAgenda {
 
     func finish(_ id: UUID, settings: SettingsStore, cloud: CloudKitCoupleSpaceService,
                 access: CalendarAccessService, started: Date, expectedDigest: Data?, previousDigest: Data?,
-                zone: CKRecordZone.ID, imported: [EventMirror], modelContext: ModelContext) async throws {
+                adopted: AdoptedAgendaSource?, zone: CKRecordZone.ID, imported: [EventMirror], modelContext: ModelContext) async throws {
         guard let c = observed, let partner = c.partner, partner == zone.ownerName,
               let fence = cloud.widgetWrites.idleGeneration else { throw Failure.incomplete }
         func current() -> Bool {
@@ -416,7 +480,7 @@ final class LiveAgenda {
         let readable = access.authorizationState().canReadEvents && !c.selected.isEmpty &&
             c.selected.isSubset(of: Set(access.calendars().map(\.id)))
         let digest = readable && c.visibility != .hidden ? expectedDigest : nil
-        let marker = AgendaCoverage(owner: c.viewer, recipient: partner, share: ownShare, issued: started,
+        var marker = AgendaCoverage(owner: c.viewer, recipient: partner, share: ownShare, issued: started,
                                     busyOnly: busy, digest: digest,
                                     withdrawn: c.selected.isEmpty || c.visibility == .hidden,
                                     previousDigest: digest == nil ? nil : previousDigest)
@@ -434,6 +498,11 @@ final class LiveAgenda {
         let batch = try await cloud.fetchWidgetZones(scope: scope, sharedZoneIDs: [zone])
         guard current() else { throw Failure.incomplete }
         let own = try batch.checkedMirrors(batch.personal, owner: c.viewer)
+        if !marker.matches(own) {
+            guard let adopted, access.authorizationState().canReadEvents else { throw Failure.incomplete }
+            marker = try adopted.reconcile(marker, actual: own, selected: c.selected,
+                                           calendars: Set(access.calendars().map(\.id)), now: Date())
+        }
         guard marker.matches(own) else { throw Failure.incomplete }
         let shared = try? batch.checkedMirrors(batch.shared, owner: partner)
         let invitations = try? batch.checkedInvitations(local: modelContext.fetch(FetchDescriptor<EventInvitation>()))
