@@ -541,3 +541,63 @@ final class OwnZoneSettingsTests: XCTestCase {
         }
     }
 }
+
+final class DualZoneSyncStringsTests: XCTestCase {
+    private let newYork = TimeZone(identifier: "America/New_York")!
+    private let london = TimeZone(identifier: "Europe/London")!
+
+    private func notes(_ language: AppLanguage) -> [String?] {
+        let strings = ShareCalStrings(language: language)
+        let rows: [(PartnerZoneStatus, TimeZone?)] = [
+            (.synced(reportedAt: .now), nil),
+            (.overridden(reported: newYork), london),
+            (.overridden(reported: nil), london),
+            (.notSynced(.neverReported), london),
+            (.notSynced(.neverReported), nil),
+            (.notSynced(.expired(newYork)), nil),
+            (.notSynced(.expired(newYork)), london)
+        ]
+        return rows.map { status, manual in
+            strings.dualZonesSyncNote(status, manual: manual) {
+                CalendarDisplayPreferences.representativeCity(for: $0, locale: language.locale)
+            }
+        }
+    }
+
+    func testEveryStatusHasItsOwnNoteNamingTheRightCity() {
+        for (language, newYork, london) in [(AppLanguage.english, "New York", "London"), (.chinese, "纽约", "伦敦")] {
+            let notes = notes(language)
+            XCTAssertNil(notes[0])
+            XCTAssertEqual(Set(notes.compactMap { $0 }).count, 6)
+            for (index, cities) in [1: (newYork, london), 2: (london, newYork), 3: (london, newYork), 5: (newYork, london), 6: (london, newYork)] {
+                XCTAssertTrue(notes[index]?.contains(cities.0) == true, "\(index)")
+                XCTAssertFalse(notes[index]?.contains(cities.1) == true, "\(index)")
+            }
+        }
+    }
+
+    func testSyncedTimeReadsInTheAppsLanguage() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let english = ShareCalStrings(language: .english), chinese = ShareCalStrings(language: .chinese)
+        for seconds in [59.0, 0, -600] {
+            XCTAssertEqual(english.dualZonesSynced(reportedAt: now - seconds, now: now), "Synced · just now")
+            XCTAssertEqual(chinese.dualZonesSynced(reportedAt: now - seconds, now: now), "已自动同步 · 刚刚")
+        }
+        let hours = english.dualZonesSynced(reportedAt: now - 3 * hour, now: now)
+        XCTAssertTrue(hours.hasPrefix("Synced · 3 h") && hours.hasSuffix("ago"), hours)
+        let chineseHours = chinese.dualZonesSynced(reportedAt: now - 3 * hour, now: now)
+        XCTAssertTrue(chineseHours.contains("3") && chineseHours.hasSuffix("小时前"), chineseHours)
+    }
+
+    func testReminderTextsExistInBothLanguages() {
+        let english = ShareCalStrings(language: .english), chinese = ShareCalStrings(language: .chinese)
+        XCTAssertEqual(english.notifTimeZoneSyncPushTitle("Yu"), "Yu asked you to sync your time zone")
+        XCTAssertEqual(chinese.notifTimeZoneSyncPushTitle("小鱼干"), "小鱼干 提醒你同步时区")
+        XCTAssertNotEqual(english.notifTimeZoneSyncPushBody, chinese.notifTimeZoneSyncPushBody)
+        let url = PairingInviteMessagePolicy.anyRegionAppStoreURL.absoluteString
+        XCTAssertEqual(url, "https://apps.apple.com/app/id6772868166")
+        for strings in [english, chinese] {
+            XCTAssertTrue(strings.dualZonesShareMessage(appStoreURL: url).hasSuffix(url))
+        }
+    }
+}

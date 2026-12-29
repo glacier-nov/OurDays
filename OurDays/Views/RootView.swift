@@ -48,6 +48,8 @@ struct RootView: View {
     @Environment(AppServices.self) private var services
     @Environment(\.requestReview) private var requestReview
     @State private var isRunningForegroundSync = false
+    /// My zone or its setting changed and no sync has picked that up yet.
+    @State private var needsOwnZoneSync = false
     @State private var selectedTab: ShareCalTab = .calendar
     @State private var calendarFocusRequest: CalendarFocusRequest?
     @State private var settingsFocus: SettingsFocusTarget?
@@ -104,6 +106,12 @@ struct RootView: View {
     var body: some View {
         rootContent
             .directDistributionUpdatePrompt(strings: settings.strings)
+            .onChange(of: settings.ownZoneSyncRequestCount) { _, _ in
+                Task { await requestOwnZoneSync() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name.NSSystemTimeZoneDidChange)) { _ in
+                Task { await requestOwnZoneSync() }
+            }
             .task { await requestReviewAtHappyMomentIfNeeded() }
             .onChange(of: comments.count) { _, _ in
                 Task { await requestReviewAtHappyMomentIfNeeded() }
@@ -215,6 +223,7 @@ struct RootView: View {
             guard newPhase == .active else { return }
             syncAppIconBadge()
             Task {
+                await syncPendingOwnZoneIfNeeded()
                 await syncAfterSceneBecameActiveIfNeeded()
                 if let cloudKit = services.cloudKitIfAvailable, !hasUnresolvedExistingICloudRecoveryDecision {
                     await ShareAccessRequestSender.adoptApprovedShareIfAny(cloudKit: cloudKit, settings: settings)
@@ -247,8 +256,10 @@ struct RootView: View {
         .onChange(of: settings.syncPhase) { _, newPhase in
             guard newPhase != .syncing else { return }
             Task {
-                // A link accepted during a screen-triggered sync waits for it to end.
+                // A link accepted, or a zone changed, during a screen-triggered sync
+                // waits for it to end.
                 await syncAfterAcceptedShareIfNeeded()
+                await syncPendingOwnZoneIfNeeded()
                 if pairingStatus == .waitingForYouToShare {
                     await reevaluateRootSheetFlow()
                 }
@@ -731,6 +742,26 @@ struct RootView: View {
         await runForegroundSync(consumingAcceptedShareSignal: true)
     }
 
+    /// Only a change raises the flag; `syncPendingOwnZoneIfNeeded` only lowers it. Kept
+    /// apart so that its several callers can't start each other over and over.
+    @MainActor
+    private func requestOwnZoneSync() async {
+        guard scenePhase == .active, !hasUnresolvedExistingICloudRecoveryDecision else { return }
+        needsOwnZoneSync = true
+        await syncPendingOwnZoneIfNeeded()
+    }
+
+    /// Runs one sync for a changed zone, now or when the running one ends. Bypasses the
+    /// automatic throttle: my partner should not keep seeing a zone I just hid.
+    @MainActor
+    private func syncPendingOwnZoneIfNeeded() async {
+        guard needsOwnZoneSync, scenePhase == .active, !hasUnresolvedExistingICloudRecoveryDecision,
+              !isRunningForegroundSync, settings.syncPhase != .syncing else { return }
+        needsOwnZoneSync = false
+        let didRun = await runForegroundSync(consumingAcceptedShareSignal: false)
+        if !didRun { needsOwnZoneSync = true }
+    }
+
     @MainActor
     private func syncAfterSceneBecameActiveIfNeeded(now: Date = .now) async {
         // Never auto-sync while the existing-iCloud-data recovery decision is unresolved,
@@ -785,6 +816,9 @@ struct RootView: View {
             // A share accepted while this sync ran was skipped by the guards above;
             // pick it up now. The task runs after `isRunningForegroundSync` is reset.
             Task { await syncAfterAcceptedShareIfNeeded() }
+        }
+        if needsOwnZoneSync {
+            Task { await syncPendingOwnZoneIfNeeded() }
         }
         return true
     }

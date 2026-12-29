@@ -253,10 +253,68 @@ struct ShareCalStrings {
     var dualZonesToggle: String { text("Show both time zones", "显示双时区") }
     var dualZonesOff: String { text("Off", "已关闭") }
     var dualZonesHelp: String {
-        text("Use your device’s time zone and choose your partner’s. Only the display changes.",
-             "你的时区跟随系统，对方的时区由你选择。仅改变显示，不修改日程。")
+        text("Shows the day view in both time zones. Your partner's time zone syncs automatically. Only the display changes.",
+             "开启后，日视图按两地时间对照显示。对方的时区默认自动同步。仅改变显示，不修改日程。")
     }
-    var dualZonesDevice: String { text("Device time zone", "跟随系统") }
+    var dualZonesWaiting: String { text("Waiting for partner", "等待对方同步") }
+    var dualZonesNoneChosen: String { text("No zone chosen", "未选择时区") }
+    var dualZonesFollowDevice: String { text("Follow device time zone", "跟随系统时区") }
+    var dualZonesSeenByPartner: String { text("Zone your partner sees", "对方看到的时区") }
+    var dualZonesThisDevice: String { text("This device", "本机时区") }
+    var dualZonesFollowingNote: String {
+        text("Your partner automatically sees this device's current time zone.", "对方会自动看到这台设备当前的时区。")
+    }
+    var dualZonesPinnedNote: String {
+        text("Your partner only sees the zone you fixed, wherever this device goes. Your own calendar still follows this device.",
+             "对方只会看到你固定的时区，不随设备变化。你自己的日历仍按本机时间显示。")
+    }
+    var dualZonesSync: String { text("Zone sync", "时区同步") }
+    var dualZonesOverridden: String { text("Overridden", "已手动覆盖") }
+    var dualZonesRestore: String { text("Resume sync", "恢复同步") }
+    var dualZonesNotSynced: String { text("Not synced", "对方未同步") }
+    var dualZonesRemind: String { text("Remind", "提醒同步") }
+    var dualZonesReminded: String { text("Reminded", "已提醒") }
+
+    func dualZonesSynced(reportedAt: Date, now: Date) -> String {
+        // A time slightly ahead is the other device's clock, not the future.
+        guard now.timeIntervalSince(reportedAt) >= 60 else { return text("Synced · just now", "已自动同步 · 刚刚") }
+        let ago = Date.AnchoredRelativeFormatStyle(
+            anchor: reportedAt, presentation: .numeric, unitsStyle: .abbreviated, locale: language.locale
+        ).format(now)
+        return text("Synced · \(ago)", "已自动同步 · \(ago)")
+    }
+
+    /// What the partner's zone on screen is based on; nil when it is simply theirs.
+    func dualZonesSyncNote(_ status: PartnerZoneStatus, manual: TimeZone?, city: (TimeZone) -> String) -> String? {
+        switch (status, manual.map(city)) {
+        case (.synced, _):
+            return nil
+        case (.overridden(let reported?), _):
+            return text("Your partner is actually in \(city(reported)). This override applies to this device only.",
+                        "对方当前实际为\(city(reported))，这里只在本机覆盖显示。")
+        case (.overridden(nil), let chosen):
+            return text("Your partner hasn't synced for over 7 days. \(chosen ?? "") (your choice) is shown.",
+                        "对方已超过 7 天没有同步时区，这里显示的是你手动设置的\(chosen ?? "")。")
+        case (.notSynced(.neverReported), let chosen?):
+            return text("Your partner hasn't synced a time zone yet, so \(chosen) (your choice) is shown. It corrects itself once they update and open OurDays.",
+                        "对方还没有同步时区，已应用你手动设置的\(chosen)。对方更新到新版并打开 OurDays 后会自动校准。")
+        case (.notSynced(.neverReported), nil):
+            return text("Your partner hasn't synced a time zone yet. Choose one for now; it corrects itself once they update and open OurDays.",
+                        "对方还没有同步时区。可以先手动选择；对方更新到新版并打开 OurDays 后会自动校准。")
+        case (.notSynced(.expired), let chosen?):
+            return text("Your partner hasn't synced for over 7 days, so \(chosen) (your choice) is shown. It corrects itself once they open OurDays.",
+                        "对方已超过 7 天没有同步时区，已应用你手动设置的\(chosen)。对方打开 OurDays 后会自动校准。")
+        case (.notSynced(.expired(let last)), nil):
+            return text("Your partner hasn't synced for over 7 days, so the last zone (\(city(last))) is shown. It corrects itself once they open OurDays.",
+                        "对方已超过 7 天没有同步时区，暂按上次的\(city(last))显示。对方打开 OurDays 后会自动校准。")
+        }
+    }
+
+    /// Sent by hand to a partner whose app is too old to get the reminder push.
+    func dualZonesShareMessage(appStoreURL: String) -> String {
+        text("I turned on dual time zones in OurDays. Update OurDays and open it once, and we'll see each other's local time automatically: \(appStoreURL)",
+             "我在 OurDays 里打开了双时区。你把 OurDays 更新到最新版再打开一次，我们就能自动看到彼此的当地时间了：\(appStoreURL)")
+    }
     var dualZonesRegion: String { text("Time zone", "地区时区") }
     var dualZonesChoose: String { text("Choose", "请选择") }
     var dualZonesChooseHint: String {
