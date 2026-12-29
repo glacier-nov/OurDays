@@ -82,10 +82,10 @@ private struct DualZoneSettingsView: View {
 
     private var followsDevice: Binding<Bool> {
         Binding {
-            settings.ownZonePin == nil
+            settings.ownZoneFollowsDevice
         } set: { value in
-            guard revision == settings.calendarDisplayRevision, value != (settings.ownZonePin == nil) else { return }
-            settings.setOwnZonePin(value ? nil : settings.initialOwnZonePin(device: viewer))
+            guard revision == settings.calendarDisplayRevision, value != settings.ownZoneFollowsDevice else { return }
+            settings.setOwnZoneMode(value ? .following : .off)
         }
     }
 
@@ -164,23 +164,26 @@ private struct DualZoneSettingsView: View {
     }
 
     private var ownSection: some View {
-        // A zone fixed for an earlier partner is kept but means nothing until the next one.
-        let pin = hasStartedPairing ? settings.ownZonePin : nil
+        let section = OwnZoneSection(
+            hasStartedPairing: hasStartedPairing, mode: settings.ownZoneMode,
+            reportedIdentifier: settings.ownZoneReportState.reportedIdentifier
+        )
         return Section {
-            if hasStartedPairing {
+            if section != .unpaired {
                 Toggle(strings.dualZonesFollowDevice, isOn: followsDevice)
                     .accessibilityIdentifier("dual-zones-follow-system")
             }
-            if let pin {
-                let pinned = TimeZone(identifier: pin)
+            if case .still(let shown) = section {
+                let shownZone = shown.flatMap { TimeZone(identifier: $0) }
                 NavigationLink {
-                    RegionZonePicker(selected: pinned, member: .viewer) { zone in
+                    RegionZonePicker(selected: shownZone, member: .viewer) { zone in
                         guard revision == settings.calendarDisplayRevision,
                               zone.identifier != settings.ownZonePin else { return }
-                        settings.setOwnZonePin(zone.identifier)
+                        settings.setOwnZoneMode(.pinned(zone.identifier))
                     }
                 } label: {
-                    LabeledContent(strings.dualZonesSeenByPartner, value: pinned.map(regionName) ?? pin)
+                    LabeledContent(strings.dualZonesSeenByPartner,
+                                   value: shownZone.map(regionName) ?? shown ?? strings.dualZonesOwnNotShared)
                 }
                 .accessibilityIdentifier("dual-zones-own-pin")
                 LabeledContent(strings.dualZonesThisDevice, value: regionName(viewer))
@@ -194,8 +197,8 @@ private struct DualZoneSettingsView: View {
             Text(strings.meTitle).foregroundStyle(OurDaysIdentity.me.color)
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                if hasStartedPairing {
-                    Text(pin == nil ? strings.dualZonesFollowingNote : strings.dualZonesPinnedNote)
+                if let note = strings.dualZonesOwnNote(section) {
+                    Text(note)
                 }
                 if enabled.wrappedValue {
                     Text(strings.dualZonesCityHint)
@@ -248,7 +251,7 @@ private struct DualZoneSettingsView: View {
             }
             .accessibilityIdentifier("dual-zones-restore")
         case .notSynced(.neverReported):
-            // Their app is most likely too old to have subscribed to the reminder push.
+            // They may not have turned following on, or their app is too old for the reminder push.
             ShareLink(item: strings.dualZonesShareMessage(
                 appStoreURL: PairingInviteMessagePolicy.anyRegionAppStoreURL.absoluteString
             )) {

@@ -155,12 +155,17 @@ final class SettingsStore {
 
     // MARK: The zone my partner sees (calendar-ux-fixes decision 0008)
 
-    /// The zone I fixed for my partner; nil while it follows this device. Relayed to my
-    /// other devices. A person's change goes through `setOwnZonePin`; assigning this only
-    /// stores it.
+    /// Whether my partner sees this device's zone; off until I turn it on. Relayed to my
+    /// other devices with the fixed zone. A person's change goes through `setOwnZoneMode`;
+    /// assigning these only stores them.
+    private(set) var ownZoneFollowsDevice: Bool {
+        didSet { defaults.set(ownZoneFollowsDevice, forKey: Key.ownZoneFollowsDevice) }
+    }
+    /// The zone I fixed for my partner; always nil while following.
     private(set) var ownZonePin: String? {
         didSet { saveOptionalString(ownZonePin, forKey: Key.ownZonePin) }
     }
+    /// When I last changed either of them.
     private(set) var ownZonePinUpdatedAt: Date? {
         didSet { saveOptionalDate(ownZonePinUpdatedAt, forKey: Key.ownZonePinUpdatedAt) }
     }
@@ -181,28 +186,31 @@ final class SettingsStore {
         didSet { saveOptionalDate(zoneSyncReminderSentAt, forKey: Key.zoneSyncReminderSentAt) }
     }
 
-    /// My own change: fix the zone, or nil to follow this device again (which then reports
-    /// its zone on the next sync).
-    func setOwnZonePin(_ identifier: String?, at date: Date = .now) {
-        ownZonePin = identifier
+    var ownZoneMode: OwnZoneReportPolicy.Mode {
+        .init(followsDevice: ownZoneFollowsDevice, pinnedIdentifier: ownZonePin)
+    }
+
+    private func storeOwnZoneMode(_ mode: OwnZoneReportPolicy.Mode) {
+        ownZoneFollowsDevice = mode.followsDevice
+        ownZonePin = mode.pinnedIdentifier
+    }
+
+    /// My own change. Following reports this device's zone on the next sync; off leaves
+    /// what my partner sees as it is.
+    func setOwnZoneMode(_ mode: OwnZoneReportPolicy.Mode, at date: Date = .now) {
+        storeOwnZoneMode(mode)
         // Edit times are whole seconds and a tie keeps the cloud copy, so a second change
         // within one second must still count as the later one.
         let stamp = OwnSettingsRelayClock.stamp(date)
         ownZonePinUpdatedAt = ownZonePinUpdatedAt.map { max(stamp, $0.addingTimeInterval(1)) } ?? stamp
-        ownZoneReportState.reportRequested = identifier == nil
+        ownZoneReportState.reportRequested = mode == .following
         ownZoneSyncRequestCount += 1
-    }
-
-    /// What fixing starts from: the zone my partner already sees, so turning following off
-    /// after landing doesn't itself give the new place away.
-    func initialOwnZonePin(device: TimeZone) -> String {
-        ownZoneReportState.reportedIdentifier ?? device.identifier
     }
 
     /// Another account: nothing of this one's zone may be reported or relayed there, and
     /// no edit time is made up that could beat that account's own setting.
     private func resetOwnZone() {
-        ownZonePin = nil
+        storeOwnZoneMode(.off)
         ownZonePinUpdatedAt = nil
         ownZoneReportState = .initial
         zoneSyncReminderSentAt = nil
@@ -349,7 +357,12 @@ final class SettingsStore {
         selectedCalendarIDs = Set(defaults.stringArray(forKey: Key.selectedCalendarIDs) ?? [])
         defaultVisibility = EventVisibility(rawValue: defaults.string(forKey: Key.defaultVisibility) ?? "") ?? .fullDetails
         appLanguage = AppLanguagePreference.read(from: defaults)
-        ownZonePin = defaults.string(forKey: Key.ownZonePin)
+        let storedOwnZoneMode = OwnZoneReportPolicy.Mode(
+            followsDevice: defaults.bool(forKey: Key.ownZoneFollowsDevice),
+            pinnedIdentifier: defaults.string(forKey: Key.ownZonePin)
+        )
+        ownZoneFollowsDevice = storedOwnZoneMode.followsDevice
+        ownZonePin = storedOwnZoneMode.pinnedIdentifier
         ownZonePinUpdatedAt = defaults.object(forKey: Key.ownZonePinUpdatedAt) as? Date
         ownZoneReportState = OwnZoneReportPolicy.LocalState(
             lastSeenDevice: defaults.string(forKey: Key.lastSeenDeviceZoneIdentifier),
@@ -471,7 +484,7 @@ final class SettingsStore {
         snapshot.pairingClearedAt = pairingClearedAt
         snapshot.macUploadsOwnEventsAt = macUploadsOwnEventsAt
         snapshot.ownZone = ownZonePinUpdatedAt.map {
-            OwnRelayedSettings.OwnZone(pinnedIdentifier: ownZonePin, updatedAt: $0)
+            OwnRelayedSettings.OwnZone(mode: ownZoneMode, updatedAt: $0)
         }
         return snapshot
     }
@@ -522,7 +535,7 @@ final class SettingsStore {
         }
         if let zone = relayed.ownZone,
            OwnSettingsRelayAdoptionPolicy.shouldAdopt(relayedAt: zone.updatedAt, localAt: ownZonePinUpdatedAt) {
-            ownZonePin = zone.pinnedIdentifier
+            storeOwnZoneMode(zone.mode)
             ownZonePinUpdatedAt = zone.updatedAt
             // An older request to report this device's zone is overruled by that change.
             ownZoneReportState.reportRequested = false
@@ -665,6 +678,7 @@ final class SettingsStore {
     private enum Key {
         static let currentMemberID = "currentMemberID"
         static let calendarDisplay = "calendarDisplay"
+        static let ownZoneFollowsDevice = "ownZoneFollowsDevice"
         static let ownZonePin = "ownZonePin"
         static let ownZonePinUpdatedAt = "ownZonePinUpdatedAt"
         static let lastSeenDeviceZoneIdentifier = "lastSeenDeviceZoneIdentifier"

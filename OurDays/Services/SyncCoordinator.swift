@@ -1075,7 +1075,7 @@ struct SyncCoordinator {
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone && !ProcessInfo.processInfo.isiOSAppOnMac
         return OwnZoneReportPolicy.Input(
             device: TimeZone.autoupdatingCurrent.identifier,
-            pinned: settings.ownZonePin,
+            mode: settings.ownZoneMode,
             relayConfirmed: relayConfirmed,
             lastSeenDevice: settings.ownZoneReportState.lastSeenDevice,
             explicit: settings.ownZoneReportState.reportRequested,

@@ -11,8 +11,8 @@
 数据只存放在以下两处，**没有任何自建服务器经手，开发者也看不到任何用户的数据**：
 
 - **你自己的 Apple iCloud 私有数据库**：
-  - `CoupleSpace` zone：存放所选系统日历的镜像（`EventMirror`）、你的昵称头像和时区（`MemberProfile`；关闭「跟随系统时区」后是你固定的时区）、双方互动记录（`EventInvitation`、`EventComment`、`PartnerNudge`）与根记录 `couple-space-root`。通过一条 `CKShare` 只读共享给你配对的那一位伴侣；对方只能在共享区里写回对你的评论、邀请回应、历史申请批复与轻量推送提醒（`PartnerNudge`）。
-  - `OwnDevices` zone：存放不共享的 `OwnSettings`，仅在同一 Apple ID 的自有设备（如你的 iPhone 与 Mac）之间接力对方备注名、所选日历、全局默认可见性、语言、配对日、是否固定时区等个人设置；**对方完全读不到这个 zone**。
+  - `CoupleSpace` zone：存放所选系统日历的镜像（`EventMirror`）、你的昵称头像（`MemberProfile`；时区默认不写入，打开「跟随系统时区」或手动固定一个时区后才有）、双方互动记录（`EventInvitation`、`EventComment`、`PartnerNudge`）与根记录 `couple-space-root`。通过一条 `CKShare` 只读共享给你配对的那一位伴侣；对方只能在共享区里写回对你的评论、邀请回应、历史申请批复与轻量推送提醒（`PartnerNudge`）。
+  - `OwnDevices` zone：存放不共享的 `OwnSettings`，仅在同一 Apple ID 的自有设备（如你的 iPhone 与 Mac）之间接力对方备注名、所选日历、全局默认可见性、语言、配对日、时区是跟随、固定还是不同步等个人设置；**对方完全读不到这个 zone**。
 - **设备本地缓存**：SwiftData 仅作纯本地缓存（`cloudKitDatabase: .none`），设置与配对状态保存在 `UserDefaults`。
 
 **关于系统日历与共享可见性**：

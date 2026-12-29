@@ -20,17 +20,35 @@ enum OwnZoneReportPolicy {
     /// How often one phone may claim the zone just by being used.
     static let foregroundClaimInterval: TimeInterval = 24 * 60 * 60
 
+    /// What my partner gets to see. Nothing is reported until I ask for it.
+    enum Mode: Equatable {
+        /// What my partner sees no longer changes; a zone never reported stays unreported.
+        case off
+        case following
+        /// The zone I fixed for my partner.
+        case pinned(String)
+
+        /// Following wins over a fixed zone left next to it.
+        init(followsDevice: Bool, pinnedIdentifier: String?) {
+            self = followsDevice ? .following : pinnedIdentifier.map(Mode.pinned) ?? .off
+        }
+
+        var followsDevice: Bool { self == .following }
+        var pinnedIdentifier: String? {
+            if case .pinned(let identifier) = self { identifier } else { nil }
+        }
+    }
+
     /// Taken before the save starts; the save awaits the network, and settling must use
     /// what was judged rather than what is true by then.
     struct Input: Equatable {
         let device: String
-        /// The zone I fixed for my partner; nil while following the device.
-        let pinned: String?
-        /// This sync read my OwnSettings, so a pin made on another device is known here.
+        let mode: Mode
+        /// This sync read my OwnSettings, so a change made on another device is known here.
         let relayConfirmed: Bool
         /// The device zone when this device last settled; nil on a new install.
         let lastSeenDevice: String?
-        /// Following was turned back on here and hasn't been reported yet.
+        /// Following was turned on here and hasn't been reported yet.
         let explicit: Bool
         /// An iPhone in use says where I am. A Mac left open at home doesn't.
         let isPhoneInForeground: Bool
@@ -51,11 +69,18 @@ enum OwnZoneReportPolicy {
     }
 
     static func decide(_ input: Input, cloud: ZoneReport?) -> Decision {
-        if let pinned = input.pinned {
+        switch input.mode {
+        case .off:
+            // Off freezes what my partner sees instead of taking it back. Confirming it keeps
+            // them from noticing; neither needs the relay, as no new place is given away.
+            return cloud.map { confirm($0, now: input.now) } ?? .keep
+        case .pinned(let pinned):
             guard let cloud, cloud.identifier == pinned else { return .write(pinned, .pinned) }
             return confirm(cloud, now: input.now)
+        case .following:
+            break
         }
-        // Following, but maybe pinned on another device: reporting could give a trip away.
+        // Following, but maybe turned off on another device: reporting could give a trip away.
         guard input.relayConfirmed else { return .deferred }
         guard let cloud else { return .write(input.device, .firstReport) }
         if cloud.identifier == input.device { return confirm(cloud, now: input.now) }
@@ -104,7 +129,7 @@ enum OwnZoneReportPolicy {
         )
     }
 
-    /// `inputsStillCurrent` is false when I changed the pin while the save was running.
+    /// `inputsStillCurrent` is false when I changed the mode while the save was running.
     /// That change asked for another sync, which must find its request untouched.
     static func settle(
         local: LocalState,
@@ -120,5 +145,24 @@ enum OwnZoneReportPolicy {
         state.reportRequested = false
         if case .write(_, .foregroundClaim) = decision { state.foregroundClaimAt = input.now }
         return state
+    }
+}
+
+/// What my own part of the dual time zone settings shows besides the city name.
+enum OwnZoneSection: Equatable {
+    /// Nobody to share a zone with yet: only this device's zone, and nothing about syncing.
+    case unpaired
+    case following
+    /// Not following: the zone my partner sees, fixed or last reported; nil when none.
+    case still(shown: String?)
+
+    init(hasStartedPairing: Bool, mode: OwnZoneReportPolicy.Mode, reportedIdentifier: String?) {
+        if !hasStartedPairing {
+            self = .unpaired
+        } else if mode == .following {
+            self = .following
+        } else {
+            self = .still(shown: mode.pinnedIdentifier ?? reportedIdentifier)
+        }
     }
 }

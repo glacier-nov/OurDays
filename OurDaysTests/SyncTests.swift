@@ -815,8 +815,8 @@ final class OwnSettingsRelayMergePolicyTests: XCTestCase {
     }
 
     func testNewerOwnZoneWinsAndFollowingAgainIsAnEdit() {
-        let pinned = OwnRelayedSettings.OwnZone(pinnedIdentifier: "Europe/London", updatedAt: t1)
-        let following = OwnRelayedSettings.OwnZone(pinnedIdentifier: nil, updatedAt: t2)
+        let pinned = OwnRelayedSettings.OwnZone(mode: .pinned("Europe/London"), updatedAt: t1)
+        let following = OwnRelayedSettings.OwnZone(mode: .following, updatedAt: t2)
         var local = OwnRelayedSettings()
         local.ownZone = following
         var cloud = OwnRelayedSettings()

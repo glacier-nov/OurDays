@@ -47,11 +47,34 @@ struct OwnRelayedSettings: Codable, Equatable {
         var confirmedAt: Date? = nil
     }
 
-    /// The zone I fixed for my partner to see (calendar-ux-fixes decision 0008). A nil
-    /// `pinnedIdentifier` is an edit too: following the device was turned back on.
+    /// What my partner sees of my zone (calendar-ux-fixes decision 0008). Turning it off is
+    /// an edit too. Following never carries a fixed zone, whatever was read.
     struct OwnZone: Codable, Equatable {
+        let followsDevice: Bool
         let pinnedIdentifier: String?
         let updatedAt: Date
+
+        var mode: OwnZoneReportPolicy.Mode {
+            .init(followsDevice: followsDevice, pinnedIdentifier: pinnedIdentifier)
+        }
+
+        init(mode: OwnZoneReportPolicy.Mode, updatedAt: Date) {
+            followsDevice = mode.followsDevice
+            pinnedIdentifier = mode.pinnedIdentifier
+            self.updatedAt = updatedAt
+        }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            // Only development builds wrote it without `followsDevice`: rather report too little.
+            self.init(
+                mode: .init(
+                    followsDevice: try values.decodeIfPresent(Bool.self, forKey: .followsDevice) ?? false,
+                    pinnedIdentifier: try values.decodeIfPresent(String.self, forKey: .pinnedIdentifier)
+                ),
+                updatedAt: try values.decode(Date.self, forKey: .updatedAt)
+            )
+        }
     }
 
     var partnerNote: PartnerNote?

@@ -262,11 +262,25 @@ struct ShareCalStrings {
     var dualZonesSeenByPartner: String { text("Zone your partner sees", "对方看到的时区") }
     var dualZonesThisDevice: String { text("This device", "本机时区") }
     var dualZonesFollowingNote: String {
-        text("Your partner automatically sees this device's current time zone.", "对方会自动看到这台设备当前的时区。")
+        text("Your partner automatically sees this device's current time zone. Turn this off to fix one time zone and keep your travels private.",
+             "对方会自动看到这台设备当前的时区。关闭后可以固定一个时区，保护行程隐私。")
     }
-    var dualZonesPinnedNote: String {
-        text("Your partner only sees the zone you fixed, wherever this device goes. Your own calendar still follows this device.",
-             "对方只会看到你固定的时区，不随设备变化。你自己的日历仍按本机时间显示。")
+    var dualZonesStillNote: String {
+        text("Your partner only sees this time zone, wherever this device goes. Your own calendar still uses this device's time.",
+             "对方只会看到这个时区，不随设备变化。你自己的日历仍按本机时间显示。")
+    }
+    var dualZonesOwnNotShared: String { text("Not shared", "未同步") }
+    var dualZonesNotSharedNote: String {
+        text("Your time zone isn't shared with your partner. Turn this on to follow this device and sync it, or pick one time zone by hand.",
+             "现在没有把你的时区告诉对方。打开后自动跟随系统并同步给对方，也可以手动固定一个时区。")
+    }
+    func dualZonesOwnNote(_ section: OwnZoneSection) -> String? {
+        switch section {
+        case .unpaired: nil
+        case .following: dualZonesFollowingNote
+        case .still(shown: nil): dualZonesNotSharedNote
+        case .still: dualZonesStillNote
+        }
     }
     var dualZonesSync: String { text("Zone sync", "时区同步") }
     var dualZonesOverridden: String { text("Overridden", "已手动覆盖") }
@@ -296,11 +310,11 @@ struct ShareCalStrings {
             return text("Your partner hasn't synced for over 7 days. \(chosen ?? "") (your choice) is shown.",
                         "对方已超过 7 天没有同步时区，这里显示的是你手动设置的\(chosen ?? "")。")
         case (.notSynced(.neverReported), let chosen?):
-            return text("Your partner hasn't synced a time zone yet, so \(chosen) (your choice) is shown. It corrects itself once they update and open OurDays.",
-                        "对方还没有同步时区，已应用你手动设置的\(chosen)。对方更新到新版并打开 OurDays 后会自动校准。")
+            return text("Your partner hasn't synced a time zone yet, so \(chosen), which you chose, is used. It corrects itself once they turn on \(dualZonesFollowDevice).",
+                        "对方还没有同步时区，已应用你手动设置的\(chosen)。对方打开「\(dualZonesFollowDevice)」后会自动校准。")
         case (.notSynced(.neverReported), nil):
-            return text("Your partner hasn't synced a time zone yet. Choose one for now; it corrects itself once they update and open OurDays.",
-                        "对方还没有同步时区。可以先手动选择；对方更新到新版并打开 OurDays 后会自动校准。")
+            return text("Your partner hasn't synced a time zone yet. You can choose one for now; it corrects itself once they turn on \(dualZonesFollowDevice).",
+                        "对方还没有同步时区。可以先手动选择；对方打开「\(dualZonesFollowDevice)」后会自动校准。")
         case (.notSynced(.expired), let chosen?):
             return text("Your partner hasn't synced for over 7 days, so \(chosen) (your choice) is shown. It corrects itself once they open OurDays.",
                         "对方已超过 7 天没有同步时区，已应用你手动设置的\(chosen)。对方打开 OurDays 后会自动校准。")
@@ -310,10 +324,11 @@ struct ShareCalStrings {
         }
     }
 
-    /// Sent by hand to a partner whose app is too old to get the reminder push.
+    /// Sent by hand to a partner who never synced: their app may be too old to get the
+    /// reminder push, or they haven't turned following on.
     func dualZonesShareMessage(appStoreURL: String) -> String {
-        text("I turned on dual time zones in OurDays. Update OurDays and open it once, and we'll see each other's local time automatically: \(appStoreURL)",
-             "我在 OurDays 里打开了双时区。你把 OurDays 更新到最新版再打开一次，我们就能自动看到彼此的当地时间了：\(appStoreURL)")
+        text("I'd like to see your local time in OurDays. Update OurDays, then turn on \(dualZonesFollowDevice) under \(usTab) → \(calendarDisplaySection) → \(dualZonesTitle): \(appStoreURL)",
+             "我想在 OurDays 里看到你的当地时间。把 OurDays 更新到最新版，在「\(usTab) → \(calendarDisplaySection) → \(dualZonesTitle)」里打开「\(dualZonesFollowDevice)」就行：\(appStoreURL)")
     }
     var dualZonesRegion: String { text("Time zone", "地区时区") }
     var dualZonesChoose: String { text("Choose", "请选择") }
@@ -330,7 +345,7 @@ struct ShareCalStrings {
         text("Local time (\(city))", "本地时间（\(city)）")
     }
     var dualZonesSameCity: String { text("Same city and zone. The calendar layout stays the same.", "同城同区，日历保持原来的布局。") }
-    var dualZonesSharedScale: String { text("Both clocks agree all day. One time scale is shown.", "今天没有时差，日历只显示一套刻度。") }
+    var dualZonesSharedScale: String { text("No time difference today. The day view looks as usual.", "今天没有时差，日视图和平时一样。") }
 
     func dualZonesDifference(minutes: Int) -> String {
         guard minutes != 0 else { return text("Same time", "无时差") }
