@@ -489,6 +489,16 @@ enum CloudKitShareRacePolicy {
     }
 }
 
+enum CloudKitErrorCodePolicy {
+    /// Whether CloudKit answered with `code`, for the whole request or for one record of it.
+    static func contains(_ code: CKError.Code, in error: Error) -> Bool {
+        guard let ckError = error as? CKError else { return false }
+        if ckError.code == code { return true }
+        guard ckError.code == .partialFailure else { return false }
+        return ckError.partialErrorsByItemID?.values.contains { ($0 as? CKError)?.code == code } ?? false
+    }
+}
+
 /// Finds the error worth showing inside a CloudKit failure. A `partialFailure` only
 /// wraps per-item errors, and in an atomic operation most of those are
 /// `batchRequestFailed` ("Atomic failure"), which says nothing about why. The real

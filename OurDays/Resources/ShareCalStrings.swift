@@ -95,6 +95,10 @@ struct ShareCalStrings {
     func notifInviteDeclinedPushTitle(_ partnerName: String) -> String {
         text("\(partnerName) declined your invitation", "\(partnerName) 拒绝了你的邀请")
     }
+    func notifTimeZoneSyncPushTitle(_ partnerName: String) -> String {
+        text("\(partnerName) asked you to sync your time zone", "\(partnerName) 提醒你同步时区")
+    }
+    var notifTimeZoneSyncPushBody: String { text("Open OurDays to sync.", "打开 OurDays 就会自动同步。") }
     var notifInviteAcceptedTitle: String { text("Invitation accepted", "邀请已接受") }
     var notifInviteDeclinedTitle: String { text("Invitation declined", "邀请被拒绝") }
     var notifAccessRequestTitle: String { text("History access request", "历史访问请求") }

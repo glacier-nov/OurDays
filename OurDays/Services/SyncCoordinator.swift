@@ -1035,7 +1035,7 @@ struct SyncCoordinator {
             displayName: displayName,
             avatar: settings.currentAvatar,
             localUpdatedAt: settings.currentProfileUpdatedAt
-        ) {
+        ).newerCloudProfile {
             // Changed on my other device: take it instead of writing this device's
             // older copy back (which would also re-push both devices).
             settings.adoptOwnProfile(newer)

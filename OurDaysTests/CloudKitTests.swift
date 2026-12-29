@@ -859,6 +859,60 @@ final class MemberProfileRecordMapperTests: XCTestCase {
         ))
     }
 
+    func testZoneReportIsWrittenOnlyWhenItChangesAndLeavesTheEditTime() throws {
+        let edited = Date(timeIntervalSince1970: 1_800)
+        let profile = CloudKitMemberProfile(ownerMemberID: "_me", displayName: "Manu", updatedAt: edited)
+        let record = MemberProfileRecordMapper.record(from: profile, zoneID: CKRecordZone.ID(zoneName: "CoupleSpace"))
+        XCTAssertNil(MemberProfileRecordMapper.zoneReport(from: record))
+        XCTAssertNil(try MemberProfileRecordMapper.memberProfile(from: record).zoneReport)
+
+        let before = Dictionary(uniqueKeysWithValues: record.allKeys().map { ($0, "\(record[$0]!)") })
+        let report = ZoneReport(identifier: "Asia/Tokyo", reportedAt: Date(timeIntervalSince1970: 9_000))
+        XCTAssertTrue(MemberProfileRecordMapper.applyZoneReport(report, to: record))
+        XCTAssertEqual(MemberProfileRecordMapper.zoneReport(from: record), report)
+        XCTAssertEqual(try MemberProfileRecordMapper.memberProfile(from: record).zoneReport, report)
+        XCTAssertEqual(Set(record.allKeys()).subtracting(before.keys), Set(MemberProfileRecordMapper.Key.zoneKeys))
+        for (key, value) in before { XCTAssertEqual("\(record[key]!)", value, key) }
+
+        XCTAssertFalse(MemberProfileRecordMapper.applyZoneReport(report, to: record))
+        XCTAssertTrue(MemberProfileRecordMapper.applyZoneReport(
+            ZoneReport(identifier: report.identifier, reportedAt: Date(timeIntervalSince1970: 10_000)), to: record
+        ))
+    }
+
+    func testSavingTheNicknameNeitherClearsNorTouchesTheZone() {
+        let report = ZoneReport(identifier: "Asia/Tokyo", reportedAt: Date(timeIntervalSince1970: 9_000))
+        let old = CloudKitMemberProfile(ownerMemberID: "_me", displayName: "Manu", updatedAt: Date(timeIntervalSince1970: 1))
+        let record = MemberProfileRecordMapper.record(from: old, zoneID: CKRecordZone.ID(zoneName: "CoupleSpace"))
+        MemberProfileRecordMapper.applyZoneReport(report, to: record)
+        let new = CloudKitMemberProfile(
+            ownerMemberID: "_me", displayName: "Lee", updatedAt: Date(timeIntervalSince1970: 2),
+            zoneReport: ZoneReport(identifier: "Europe/Paris", reportedAt: Date(timeIntervalSince1970: 20_000))
+        )
+        XCTAssertTrue(MemberProfileRecordMapper.apply(new, to: record))
+        XCTAssertEqual(MemberProfileRecordMapper.zoneReport(from: record), report)
+        XCTAssertFalse(MemberProfileRecordMapper.apply(new, to: record))
+    }
+
+    func testPicksThePartnersLatestConfirmedZone() {
+        func profile(_ owner: String, updatedAt: TimeInterval, zone: String?, at reportedAt: TimeInterval = 0) -> CloudKitMemberProfile {
+            CloudKitMemberProfile(
+                ownerMemberID: owner, displayName: owner, updatedAt: Date(timeIntervalSince1970: updatedAt),
+                zoneReport: zone.map { ZoneReport(identifier: $0, reportedAt: Date(timeIntervalSince1970: reportedAt)) }
+            )
+        }
+        let profiles = [
+            profile("_partner", updatedAt: 1, zone: "Asia/Tokyo", at: 200),
+            profile("_partner", updatedAt: 2, zone: "Europe/Paris", at: 100),
+            profile("_partner", updatedAt: 3, zone: nil),
+            profile("_me", updatedAt: 4, zone: "Asia/Shanghai", at: 300)
+        ]
+        XCTAssertEqual(MemberProfileDisplayPolicy.partnerZoneReport(from: profiles, partnerID: "_partner")?.identifier, "Asia/Tokyo")
+        XCTAssertNil(MemberProfileDisplayPolicy.partnerZoneReport(from: profiles, partnerID: "_someone"))
+        XCTAssertNil(MemberProfileDisplayPolicy.partnerZoneReport(from: profiles, partnerID: nil))
+        XCTAssertNil(MemberProfileDisplayPolicy.partnerZoneReport(from: [profiles[2]], partnerID: "_partner"))
+    }
+
     func testSelectsNewestPartnerDisplayNameByOwnerID() {
         let mine = CloudKitMemberProfile(
             ownerMemberID: "_me",
@@ -1501,7 +1555,9 @@ final class CloudKitBatchUpsertPolicyTests: XCTestCase {
             InvitationRecordMapper.recordType: Set(InvitationRecordMapper.record(from: invitation, zoneID: zoneID).allKeys()),
             CommentRecordMapper.recordType: Set(CommentRecordMapper.record(from: comment, zoneID: zoneID).allKeys()),
             MemberProfileRecordMapper.recordType: Set(profiles.flatMap {
-                MemberProfileRecordMapper.record(from: $0, zoneID: zoneID).allKeys()
+                let record = MemberProfileRecordMapper.record(from: $0, zoneID: zoneID)
+                MemberProfileRecordMapper.applyZoneReport(ZoneReport(identifier: "Asia/Singapore", reportedAt: date), to: record)
+                return record.allKeys()
             })
         ]
 
@@ -1705,6 +1761,18 @@ final class MemberProfileAvatarRecordTests: XCTestCase {
         XCTAssertTrue(MemberProfileAvatarSchemaFallbackPolicy.shouldRetryWithoutAvatar(error: partial, profile: withAvatar))
         XCTAssertFalse(MemberProfileAvatarSchemaFallbackPolicy.shouldRetryWithoutAvatar(error: invalid, profile: withoutAvatar))
         XCTAssertFalse(MemberProfileAvatarSchemaFallbackPolicy.shouldRetryWithoutAvatar(error: CKError(.networkUnavailable), profile: withAvatar))
+    }
+}
+
+final class CloudKitErrorCodePolicyTests: XCTestCase {
+    func testFindsACodeForTheRequestOrForOneRecord() {
+        let partial = CKError(.partialFailure, userInfo: [
+            CKPartialErrorsByItemIDKey: [CKRecord.ID(recordName: "nudge"): CKError(.serverRecordChanged)]
+        ])
+        XCTAssertTrue(CloudKitErrorCodePolicy.contains(.serverRecordChanged, in: CKError(.serverRecordChanged)))
+        XCTAssertTrue(CloudKitErrorCodePolicy.contains(.serverRecordChanged, in: partial))
+        XCTAssertFalse(CloudKitErrorCodePolicy.contains(.invalidArguments, in: partial))
+        XCTAssertFalse(CloudKitErrorCodePolicy.contains(.serverRecordChanged, in: CKError(.networkUnavailable)))
     }
 }
 
