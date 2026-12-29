@@ -905,7 +905,7 @@ struct SettingsTabView: View {
             // The partner reads my nickname from this record. It can follow the link:
             // a failure here must not close a sheet that already works, and the next
             // sync saves the profile again.
-            try? await cloudKit.saveMemberProfileForSync(
+            _ = try? await cloudKit.saveMemberProfileForSync(
                 ownerMemberID: settings.currentMemberID,
                 displayName: displayName,
                 avatar: settings.currentAvatar,
