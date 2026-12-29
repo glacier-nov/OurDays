@@ -10,6 +10,9 @@ struct CloudKitMemberProfile: Equatable {
     let displayName: String
     let updatedAt: Date
     var avatar: MemberAvatar? = nil
+    /// Read only: `MemberProfileRecordMapper.apply` leaves the zone keys alone, they are
+    /// written by `applyZoneReport` under their own rules.
+    var zoneReport: ZoneReport? = nil
 }
 
 enum MemberProfileRecordMapper {
@@ -23,6 +26,9 @@ enum MemberProfileRecordMapper {
         static let avatarText = "avatarText"
         static let avatarBackground = "avatarBackground"
         static let avatarKeys = [avatarImage, avatarText, avatarBackground]
+        static let timeZoneIdentifier = "timeZoneIdentifier"
+        static let timeZoneReportedAt = "timeZoneReportedAt"
+        static let zoneKeys = [timeZoneIdentifier, timeZoneReportedAt]
     }
 
     static func recordName(ownerMemberID: String) -> String {
@@ -124,8 +130,41 @@ enum MemberProfileRecordMapper {
             ownerMemberID: normalizedRequired(ownerMemberID),
             displayName: normalizedDisplayName(displayName),
             updatedAt: updatedAt,
-            avatar: avatar(from: record)
+            avatar: avatar(from: record),
+            zoneReport: zoneReport(from: record)
         )
+    }
+
+    /// Nil for a member whose app doesn't report a zone yet.
+    static func zoneReport(from record: CKRecord) -> ZoneReport? {
+        guard let identifier = MemberIDPolicy.normalized(record[Key.timeZoneIdentifier] as? String),
+              let reportedAt = record[Key.timeZoneReportedAt] as? Date else { return nil }
+        return ZoneReport(identifier: identifier, reportedAt: reportedAt)
+    }
+
+    /// Writes the two zone keys and nothing else. `updatedAt` stays: it decides which
+    /// device's nickname and avatar win (`OwnMemberProfileMergePolicy`). Returns whether
+    /// anything changed.
+    @discardableResult
+    static func applyZoneReport(_ report: ZoneReport, to record: CKRecord) -> Bool {
+        var didChange = false
+        if (record[Key.timeZoneIdentifier] as? String) != report.identifier {
+            record[Key.timeZoneIdentifier] = report.identifier as CKRecordValue
+            didChange = true
+        }
+        if (record[Key.timeZoneReportedAt] as? Date) != report.reportedAt {
+            record[Key.timeZoneReportedAt] = report.reportedAt as CKRecordValue
+            didChange = true
+        }
+        return didChange
+    }
+
+    /// Empties the zone keys that hold something and nothing else. Returns whether any did.
+    @discardableResult
+    static func clearZoneReport(on record: CKRecord) -> Bool {
+        let filled = Key.zoneKeys.filter { record[$0] != nil }
+        for key in filled { record[key] = nil }
+        return !filled.isEmpty
     }
 
     private static func normalizedRequired(_ value: String) -> String {
@@ -171,6 +210,19 @@ enum MemberProfileDisplayPolicy {
             .max { $0.updatedAt < $1.updatedAt }
             .flatMap { MemberAvatarPolicy.normalized($0.avatar) }
     }
+
+    /// The partner's most recently confirmed zone; nil until their app reports one. A member
+    /// has a single profile record, so no older report can hide a stopped one (dated 1970).
+    static func partnerZoneReport(
+        from profiles: [CloudKitMemberProfile],
+        partnerID: String?
+    ) -> ZoneReport? {
+        guard let partnerID = MemberIDPolicy.normalized(partnerID) else { return nil }
+        return profiles
+            .filter { MemberIDPolicy.normalized($0.ownerMemberID) == partnerID }
+            .compactMap(\.zoneReport)
+            .max { $0.reportedAt < $1.reportedAt }
+    }
 }
 
 enum MemberProfileAvatarSchemaFallbackPolicy {
@@ -178,14 +230,7 @@ enum MemberProfileAvatarSchemaFallbackPolicy {
     /// with `invalidArguments` (possibly wrapped in a `partialFailure`).
     static func shouldRetryWithoutAvatar(error: Error, profile: CloudKitMemberProfile) -> Bool {
         guard MemberAvatarPolicy.normalized(profile.avatar) != nil else { return false }
-        guard let ckError = error as? CKError else { return false }
-        if ckError.code == .invalidArguments { return true }
-        if ckError.code == .partialFailure {
-            return ckError.partialErrorsByItemID?.values.contains {
-                ($0 as? CKError)?.code == .invalidArguments
-            } ?? false
-        }
-        return false
+        return CloudKitErrorCodePolicy.contains(.invalidArguments, in: error)
     }
 }
 
@@ -296,7 +341,7 @@ enum CloudKitForegroundQueryPolicy {
                 MemberProfileRecordMapper.Key.ownerMemberID,
                 MemberProfileRecordMapper.Key.displayName,
                 MemberProfileRecordMapper.Key.updatedAt
-            ] + MemberProfileRecordMapper.Key.avatarKeys
+            ] + MemberProfileRecordMapper.Key.avatarKeys + MemberProfileRecordMapper.Key.zoneKeys
         default:
             nil
         }

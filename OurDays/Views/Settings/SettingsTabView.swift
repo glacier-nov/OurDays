@@ -32,6 +32,8 @@ struct SettingsTabView: View {
     @State private var authorizationState: CalendarAuthorizationState = .unknown
     @State private var calendars: [CalendarDescriptor] = []
     @State private var preparedShare: PreparedCloudShare?
+    /// Apple's panel saved the share, maybe with other people on it.
+    @State private var sharingPanelSavedChanges = false
     @State private var inviteDraft: PairingInviteDraft?
     /// Set when the invite sheet hands off to Apple's panel; shown once the sheet is gone.
     @State private var pendingAppleSharingShare: PreparedCloudShare?
@@ -272,9 +274,32 @@ struct SettingsTabView: View {
         presentAppleSharingPanel(for: share)
     }
 
+    /// A sync finds out who is on the share now and takes back a zone meant for someone
+    /// who isn't (`OwnZoneReportPolicy`).
+    private func syncAfterSharingPanelChanges() {
+        guard sharingPanelSavedChanges else { return }
+        sharingPanelSavedChanges = false
+        settings.requestOwnZoneSync()
+    }
+
+    /// Only the zone: the full purge deletes comments I didn't write, and run late it could
+    /// hit a new partner's.
+    private func clearOwnZoneReportAfterSharingStopped() {
+        guard settings.hasSyncedMemberID, let cloudKit = services.cloudKitIfAvailable else { return }
+        let ownerMemberID = settings.currentMemberID
+        let pairingChangeCount = settings.localPairingChangeCount
+        Task {
+            guard settings.currentMemberID == ownerMemberID,
+                  settings.localPairingChangeCount == pairingChangeCount,
+                  settings.ownZoneMode == nil else { return }
+            try? await cloudKit.clearOwnZoneReport(ownerMemberID: ownerMemberID)
+        }
+    }
+
     /// Apple's panel, with a word first when the share is invite-only: there the user
     /// has to add the partner by phone number or email, which our own sheet never asked.
     private func presentAppleSharingPanel(for share: PreparedCloudShare) {
+        sharingPanelSavedChanges = false
         if CloudKitSharePermissionPolicy.isInviteOnly(share.share),
            CloudKitShareParticipantIdentityPolicy.acceptedParticipantIDs(from: share.share).isEmpty {
             inviteOnlyNoticeShare = share
@@ -535,13 +560,20 @@ struct SettingsTabView: View {
         .onChange(of: focus) { _, _ in
             consumeSettingsFocus(with: proxy)
         }
-        .sheet(item: $preparedShare) { share in
+        .sheet(item: $preparedShare, onDismiss: syncAfterSharingPanelChanges) { share in
             CloudSharingController(
                 preparedShare: share,
                 onError: { message in
                     errorMessage = strings.cloudKitShareFailed(message)
                 },
                 onSavedShare: { saved in
+                    // Who is on the share is left to that sync: changing it here would move
+                    // the pairing status while the panel is still up.
+                    if preparedShare != nil {
+                        sharingPanelSavedChanges = true
+                    } else {
+                        settings.requestOwnZoneSync()
+                    }
                     // An invite-only share goes out from Apple's panel, so this is the
                     // only sign that my letter back was sent.
                     guard CloudKitSharePermissionPolicy.isInviteOnly(saved),
@@ -550,7 +582,10 @@ struct SettingsTabView: View {
                     settings.sentInviteBackToOwnerID = settings.partnerShareOwnerID
                 },
                 onStoppedSharing: {
+                    sharingPanelSavedChanges = false
+                    ShareCalOutgoingSharePrewarm.shared.discard()
                     clearLocalPairingAfterSharingStopped()
+                    clearOwnZoneReportAfterSharingStopped()
                 }
             )
         }
@@ -851,23 +886,39 @@ struct SettingsTabView: View {
             draftID = nil
         }
         let timeoutTask = Task {
-            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            // Cancelled once the share is handed over; it must not report a timeout then.
+            do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
             await MainActor.run {
-                guard activeSharePreparationID == preparationID else { return }
+                guard !Task.isCancelled, activeSharePreparationID == preparationID else { return }
                 errorMessage = CloudKitSharingError.operationTimedOut("share preparation").localizedDescription
                 isPreparingShare = false
                 activeSharePreparationID = nil
                 if let draftID, inviteDraft?.id == draftID { inviteDraft = nil }
             }
         }
-        defer { timeoutTask.cancel() }
+        // A retry after a timeout has an ID of its own, which this call must leave alone.
+        func finishPreparation() {
+            timeoutTask.cancel()
+            guard activeSharePreparationID == preparationID else { return }
+            isPreparingShare = false
+            activeSharePreparationID = nil
+        }
+        defer { finishPreparation() }
 
         pairingShareFailure = nil
         pairingReportState = .idle
         do {
             if !settings.hasSyncedMemberID {
                 settings.currentMemberID = try await cloudKit.fetchCurrentUserRecordID()
+                guard activeSharePreparationID == preparationID else { return }
             }
+            // Whoever opens the link next must not read a zone meant for the last partner.
+            // Alongside making the share, so that the usual first link takes no longer.
+            let ownerMemberID = settings.currentMemberID
+            func clearOwnZoneReport() -> Task<Void, Never> {
+                Task { try? await cloudKit.clearOwnZoneReport(ownerMemberID: ownerMemberID) }
+            }
+            let earlyClearing = settings.ownZoneMode == nil ? clearOwnZoneReport() : nil
             let share = try await ShareCalOutgoingSharePrewarm.shared.take(key: settings.currentMemberID) {
                 try await cloudKit.prepareShare(ownerMemberID: settings.currentMemberID)
             }
@@ -875,6 +926,14 @@ struct SettingsTabView: View {
             settings.outgoingShareParticipantIDs = CloudKitShareParticipantIdentityPolicy.acceptedParticipantIDs(
                 from: share.share
             )
+            // Asked again: only now is it known who is on the share. The partner may have
+            // left it, or turn out to be there after all.
+            if settings.ownZoneMode == nil {
+                await ShareCalBoundedWait.finish(earlyClearing ?? clearOwnZoneReport(), within: .seconds(3))
+                guard activeSharePreparationID == preparationID else { return }
+            } else {
+                earlyClearing?.cancel()
+            }
             if let draftID {
                 if inviteDraft?.id == draftID {
                     if PairingInviteLinkPolicy.canSendLink(
@@ -902,10 +961,12 @@ struct SettingsTabView: View {
                 markPairingStarted()
                 presentAppleSharingPanel(for: share)
             }
+            // The share is out: nothing after this may time out the sheet or block a retry.
+            finishPreparation()
             // The partner reads my nickname from this record. It can follow the link:
             // a failure here must not close a sheet that already works, and the next
             // sync saves the profile again.
-            try? await cloudKit.saveMemberProfileForSync(
+            _ = try? await cloudKit.saveMemberProfileForSync(
                 ownerMemberID: settings.currentMemberID,
                 displayName: displayName,
                 avatar: settings.currentAvatar,
@@ -918,8 +979,6 @@ struct SettingsTabView: View {
             errorMessage = message
             pairingShareFailure = (message, error)
         }
-        isPreparingShare = false
-        activeSharePreparationID = nil
     }
 
     private enum PairingReportState {

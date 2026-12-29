@@ -363,6 +363,21 @@ final class LocalNotificationPolicyTests: XCTestCase {
 
     }
 
+    func testTimeZoneReminderIsOnePerUTCDay() throws {
+        let formatter = ISO8601DateFormatter()
+        let lateOnThe28th = try XCTUnwrap(formatter.date(from: "2026-12-28T23:59:59Z"))
+        let earlyOnThe29th = try XCTUnwrap(formatter.date(from: "2026-12-29T00:00:00Z"))
+        let nudge = PartnerNudgePolicy.timeZoneSyncNudge(now: lateOnThe28th)
+        XCTAssertEqual(
+            PartnerNudgePolicy.recordName(kind: nudge.kind, subjectID: nudge.subjectID),
+            "nudge:time-zone-sync:2026-12-28"
+        )
+        XCTAssertEqual(nudge, PartnerNudgePolicy.timeZoneSyncNudge(now: lateOnThe28th.addingTimeInterval(-3_600)))
+        XCTAssertNotEqual(nudge, PartnerNudgePolicy.timeZoneSyncNudge(now: earlyOnThe29th))
+        XCTAssertTrue(PartnerNudgePolicy.isSameReminderDay(lateOnThe28th, lateOnThe28th.addingTimeInterval(-3_600)))
+        XCTAssertFalse(PartnerNudgePolicy.isSameReminderDay(lateOnThe28th, earlyOnThe29th))
+    }
+
     func testNotifiesNewInvitationsToMe() {
         let invitations = [
             invitation(creator: partner, invitee: me, title: "Trip", status: .pending, createdAt: 2_000, updatedAt: 2_000),

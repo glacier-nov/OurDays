@@ -88,6 +88,7 @@
 		11B91A89FBF07E983A4EB166 /* CloudKitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */; };
 		11B24719CE453569DF127ED6 /* CommentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B3677793920C4187367FED /* CommentTests.swift */; };
 		3D56B3ABD0504407D492E6FF /* ZoneSearchIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */; };
+		D578055CD00FE2A9C0BAB84B /* PartnerZoneSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48441173EE93A825D1F38C37 /* PartnerZoneSyncTests.swift */; };
 		11B1BB95DF50A1C4ED0D6BDE /* DayTimelineAndNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */; };
 		11B2884042463B3A440D8931 /* InvitationAndAccessRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */; };
 		11BFA6FDC0F6D9A6CB35DC3E /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */; };
@@ -105,8 +106,10 @@
 		11BDC81D4E60B21BB1002ECC /* SyncCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B276FF0E19D22E500E7DAC /* SyncCoordinator.swift */; };
 		11B8E3DF7D3EDB1C327072C7 /* AgendaPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B234E0B58F23EDF1395C86 /* AgendaPolicies.swift */; };
 		8738B81A82D8C0D201C8E7EE /* OwnSettingsRelayPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = D633CE453722FC327988B7D2 /* OwnSettingsRelayPolicies.swift */; };
+		C9BCA3AD58C5D7EB46DC7B8D /* OwnZoneReportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0EF542077B391F493A2961 /* OwnZoneReportPolicy.swift */; };
 		11BF5D5B0460BCC31799D5F1 /* AgendaPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B234E0B58F23EDF1395C86 /* AgendaPolicies.swift */; };
 		1F8018F1C6A754A6D4C8409A /* OwnSettingsRelayPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = D633CE453722FC327988B7D2 /* OwnSettingsRelayPolicies.swift */; };
+		9D82812423863829DF361FE0 /* OwnZoneReportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0EF542077B391F493A2961 /* OwnZoneReportPolicy.swift */; };
 		11BC3CC426E32618D0FCAD7E /* LaunchDiagnosticPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BF767E188FCE27310D2D8F /* LaunchDiagnosticPolicies.swift */; };
 		11B755414965A4AF0B5A08B1 /* LaunchDiagnosticPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BF767E188FCE27310D2D8F /* LaunchDiagnosticPolicies.swift */; };
 		11BBC1B26A10734A765C071A /* LaunchDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B540D5E5331C01BDC7310C /* LaunchDiagnostics.swift */; };
@@ -189,6 +192,7 @@
 		11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitTests.swift; sourceTree = "<group>"; };
 		11B3677793920C4187367FED /* CommentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentTests.swift; sourceTree = "<group>"; };
 		ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneSearchIndexTests.swift; sourceTree = "<group>"; };
+		48441173EE93A825D1F38C37 /* PartnerZoneSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartnerZoneSyncTests.swift; sourceTree = "<group>"; };
 		11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelineAndNavigationTests.swift; sourceTree = "<group>"; };
 		11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InvitationAndAccessRequestTests.swift; sourceTree = "<group>"; };
 		11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingTests.swift; sourceTree = "<group>"; };
@@ -202,6 +206,7 @@
 		11B276FF0E19D22E500E7DAC /* SyncCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncCoordinator.swift; sourceTree = "<group>"; };
 		11B234E0B58F23EDF1395C86 /* AgendaPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgendaPolicies.swift; sourceTree = "<group>"; };
 		D633CE453722FC327988B7D2 /* OwnSettingsRelayPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnSettingsRelayPolicies.swift; sourceTree = "<group>"; };
+		6C0EF542077B391F493A2961 /* OwnZoneReportPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnZoneReportPolicy.swift; sourceTree = "<group>"; };
 		11BF767E188FCE27310D2D8F /* LaunchDiagnosticPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchDiagnosticPolicies.swift; sourceTree = "<group>"; };
 		11B540D5E5331C01BDC7310C /* LaunchDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchDiagnostics.swift; sourceTree = "<group>"; };
 		11BFB729526A91E9F55245D2 /* CloudKitDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitDiagnostics.swift; sourceTree = "<group>"; };
@@ -264,6 +269,7 @@
 				11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */,
 				11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */,
 				ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */,
+				48441173EE93A825D1F38C37 /* PartnerZoneSyncTests.swift */,
 				11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */,
 				11B3677793920C4187367FED /* CommentTests.swift */,
 				11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */,
@@ -400,6 +406,7 @@
 			children = (
 				11B234E0B58F23EDF1395C86 /* AgendaPolicies.swift */,
 				D633CE453722FC327988B7D2 /* OwnSettingsRelayPolicies.swift */,
+				6C0EF542077B391F493A2961 /* OwnZoneReportPolicy.swift */,
 				11B79D609684453E26B2F62C /* CloudKitPolicies.swift */,
 				11BAA229790393A28A8DB3A4 /* SyncPolicies.swift */,
 				11D0D15700000000000000A1 /* DirectDistributionPolicies.swift */,
@@ -570,6 +577,7 @@
 				11BC3CC426E32618D0FCAD7E /* LaunchDiagnosticPolicies.swift in Sources */,
 				11B8E3DF7D3EDB1C327072C7 /* AgendaPolicies.swift in Sources */,
 				8738B81A82D8C0D201C8E7EE /* OwnSettingsRelayPolicies.swift in Sources */,
+				C9BCA3AD58C5D7EB46DC7B8D /* OwnZoneReportPolicy.swift in Sources */,
 				11B2A1361D837BF44D9FC5BA /* SyncCoordinator.swift in Sources */,
 				11B1C3DEC9A5F096BE6DD665 /* SettingsStore.swift in Sources */,
 				11BB740084CB539F183DB621 /* CloudSharingController.swift in Sources */,
@@ -631,6 +639,7 @@
 				11B755414965A4AF0B5A08B1 /* LaunchDiagnosticPolicies.swift in Sources */,
 				11BF5D5B0460BCC31799D5F1 /* AgendaPolicies.swift in Sources */,
 				1F8018F1C6A754A6D4C8409A /* OwnSettingsRelayPolicies.swift in Sources */,
+				9D82812423863829DF361FE0 /* OwnZoneReportPolicy.swift in Sources */,
 				11BDC81D4E60B21BB1002ECC /* SyncCoordinator.swift in Sources */,
 				11BC90359E3B587847206909 /* SettingsStore.swift in Sources */,
 				11B8EC6648A651EB1072445D /* ShareCalSceneDelegate.swift in Sources */,
@@ -640,6 +649,7 @@
 				11B91A89FBF07E983A4EB166 /* CloudKitTests.swift in Sources */,
 				11B24719CE453569DF127ED6 /* CommentTests.swift in Sources */,
 				3D56B3ABD0504407D492E6FF /* ZoneSearchIndexTests.swift in Sources */,
+				D578055CD00FE2A9C0BAB84B /* PartnerZoneSyncTests.swift in Sources */,
 				11B1BB95DF50A1C4ED0D6BDE /* DayTimelineAndNavigationTests.swift in Sources */,
 				11B2884042463B3A440D8931 /* InvitationAndAccessRequestTests.swift in Sources */,
 				11BFA6FDC0F6D9A6CB35DC3E /* PairingTests.swift in Sources */,

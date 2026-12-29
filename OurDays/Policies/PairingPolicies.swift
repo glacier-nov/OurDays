@@ -580,6 +580,8 @@ enum PairingGuidePolicy {
 
 enum PairingInviteMessagePolicy {
     static let appStoreURL = URL(string: "https://apps.apple.com/cn/app/id6772868166")!
+    /// Opens the store of the reader's own region.
+    static let anyRegionAppStoreURL = URL(string: "https://apps.apple.com/app/id6772868166")!
 
     /// The text sent with the share link. A bare icloud.com link tells the other person
     /// nothing, and tapping it without the app, or inside WeChat, opens a web page that

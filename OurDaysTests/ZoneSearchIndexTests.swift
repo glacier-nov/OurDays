@@ -13,7 +13,9 @@ final class ZoneSearchIndexTests: XCTestCase {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "ZoneCities", withExtension: "tsv"))
         let data = try String(contentsOf: url, encoding: .utf8)
         XCTAssertFalse(data.isEmpty)
-        let zones = CalendarDisplayPreferences().selectableZones(TimeZone.knownTimeZoneIdentifiers)
+        let zones = CalendarDisplayPreferences().selectableZones(
+            TimeZone.knownTimeZoneIdentifiers, selected: nil, for: .partner
+        )
         let system = ZoneSearchIndex(zones: zones, language: .chinese)
         let ready = Date()
         let picker = system.addingCities(data)
@@ -167,7 +169,9 @@ final class ZoneSearchIndexTests: XCTestCase {
         settings[.partner, legacy] = "Home"
         settings[.viewer, legacy] = "Work"
         settings.selectPartnerZone(legacy)
-        let zones = settings.selectableZones(["Asia/Katmandu", "Asia/Kathmandu", london])
+        let zones = settings.selectableZones(
+            ["Asia/Katmandu", "Asia/Kathmandu", london], selected: settings.partnerZone, for: .partner
+        )
         let picker = ZoneSearchIndex(zones: zones, language: .english,
                                      cities: "Asia/Kathmandu\tNP\t3\tPatan\t\t-")
         let hit = try XCTUnwrap(picker.results(for: "Patan", at: .now).first)

@@ -28,16 +28,16 @@ Every record below parents to `couple-space-root` and is covered by one `CKShare
 | --- | --- | --- |
 | `CoupleSpace` | Root record `couple-space-root`; stores `ownerMemberID`, `schemaVersion`, `createdAt`, and hosts the `CKShare` | Owner writes to own private zone |
 | `EventMirror` | Mirror of a system calendar event (`recordName = mirrorKey`), carrying global visibility, `deletedAt` tombstone, and cross-device `stableKey` | Owner's devices write to own private zone; partner reads only |
-| `MemberProfile` | Nickname and avatar (photo `BYTES` / text / background color), converged by newest edit timestamp | Owner writes to own private zone |
+| `MemberProfile` | Nickname and avatar (photo `BYTES` / text / background color), converged by newest edit timestamp; plus, once "Follow device time zone" is on or a zone is fixed by hand, the time zone the partner should see and when it was confirmed (`timeZoneIdentifier`, `timeZoneReportedAt`; not written by default), written when the zone changes and otherwise confirmed at most once every 24 hours; turning it off keeps the zone, sets the time to 1970-01-01 as the "turned off" mark, and writes nothing after that; it is meant for the partner at that time only, so a new partner is never sent it automatically and a zone already written is cleared | Owner writes to own private zone |
 | `EventInvitation` | Event invitations and status (`pending` / `accepted` / `declined` / `cancelled`); **pre-pairing history access requests** also travel as this type with a `history-access-request:` `recordName` prefix | Sender writes to own private zone; responder writes status back to sender's shared zone |
 | `EventComment` | Event comments; `eventMirrorID` points to `mirrorKey` (or invitation ID for joint events), with edit, delete, and read state | Comments on own events go to own zone; comments on partner's events go to partner's shared zone |
-| `PartnerNudge` | Ephemeral push-inbox record (`nudge:<kind>:<invitationRecordName>`, holding `kind` and `text` title) written to trigger an immediate visible push from the partner's private database; auto-purged by the receiver after 7 days and deleted on unpair | Sender writes to the **partner's shared zone** right after saving an invitation or reply |
+| `PartnerNudge` | Ephemeral push-inbox record (`nudge:<kind>:<invitationRecordName>`, or `nudge:time-zone-sync:<UTC day>` for a time zone reminder; holds `kind` and `text`) written to trigger an immediate visible push from the partner's private database; auto-purged by the receiver after 7 days and deleted on unpair | Sender writes to the **partner's shared zone** right after saving an invitation or reply, or on tapping Remind |
 | `CalendarAccessRequest` | Declared in schema and used as the local SwiftData model; transported over CloudKit via prefixed `EventInvitation` records | Same as `EventInvitation` |
 | `cloudkit.share` | CloudKit system share attached to `couple-space-root`; link-based for standard regions, automatically invite-only for China mainland accounts (`allowsAccessRequests` enabled on iOS 26 / macOS 26) | Created and deleted by zone owner |
 
 ### Unshared Private `OwnDevices` Zone (1 Custom Type)
 
-- **`OwnSettings`**: lives in a separate, unshared private zone `OwnDevices` with a JSON `payload` (`OwnRelayedSettings`) and `updatedAt`. Relays user-owned settings between devices signed into the same Apple ID (merging part-by-part by newest timestamp): partner note & avatar override, selected calendars (matched by `EKSource.title` + calendar title), global default visibility, app language, last-seen Activity timestamp, pairing date & confirmation, unpair timestamp, and Mac event-upload marker. Your partner cannot read this zone.
+- **`OwnSettings`**: lives in a separate, unshared private zone `OwnDevices` with a JSON `payload` (`OwnRelayedSettings`) and `updatedAt`. Relays user-owned settings between devices signed into the same Apple ID (merging part-by-part by newest timestamp): partner note & avatar override, selected calendars (matched by `EKSource.title` + calendar title), global default visibility, app language, last-seen Activity timestamp, pairing date & confirmation, unpair timestamp, Mac event-upload marker, and whether the time zone shown to the partner is followed, fixed or not shared, and for whom that was set. Your partner cannot read this zone.
 
 ### Local-Only SwiftData Model (Never Synced)
 
@@ -74,7 +74,7 @@ Key details:
 - **UI & Platforms**: SwiftUI (`@Observable`), zero third-party dependencies, supporting **iOS 18.0+** (iPhone, including foldables & wide screens) and **macOS 15.0+** (Mac Catalyst, shipped via Mac App Store and Apple-notarized DMG).
 - **Local storage**: SwiftData (local cache only, `cloudKitDatabase: .none`) + `UserDefaults` (`SettingsStore`).
 - **Cloud sync & Calendar**: Native CloudKit APIs (`CKModifyRecordsOperation`, `CKFetchRecordZoneChangesOperation`, `CKShare`, database & query subscriptions — **no `CKSyncEngine`, no SwiftData CloudKit sync**) + EventKit.
-- **Tests**: **503 XCTest unit tests** (compiling non-UI sources directly, no CloudKit mocks needed) + **7 XCUITests** (3 CI-runnable UI tests + 3 paired-simulator smoke UI tests + 1 script-driven simulator iCloud re-login test).
+- **Tests**: **587 XCTest unit tests** (compiling non-UI sources directly, no CloudKit mocks needed) + **7 XCUITests** (3 CI-runnable UI tests + 3 paired-simulator smoke UI tests + 1 script-driven simulator iCloud re-login test).
 
 ### Directory Structure
 
@@ -101,6 +101,7 @@ OurDays/
 │   │   ├── SyncPolicies.swift             Throttle, mirror delta, reinstall reconciliation, 30-day purge, BG refresh
 │   │   ├── CloudKitPolicies.swift         Write routing, share hierarchy, region fallback, access requests, PartnerNudge, unpair cleanup
 │   │   ├── OwnSettingsRelayPolicies.swift OwnDevices settings merge, calendar matching, pairing day & second-device resume
+│   │   ├── OwnZoneReportPolicy.swift      When to report my time zone, which device writes it, settling after a save
 │   │   ├── DirectDistributionPolicies.swift Mac DMG feed validation, build comparison & prompt throttling
 │   │   ├── InvitationAndAccessRequestPolicies.swift Invitation expiry/withdraw/retry, history requests, shared window
 │   │   ├── CommentPolicies.swift          Thread anchors, detail comment eligibility, unread dots
@@ -144,7 +145,7 @@ OurDays/
 │       ├── Assets.xcassets                App icons & accent color
 │       ├── ShareCalStrings.swift          Hand-written EN/ZH strings, ICP & version helpers
 │       └── InfoPlist.xcstrings            Localized Calendar permission prompts
-├── OurDaysTests/                          503 XCTest unit tests (9 domain files, no @testable import)
+├── OurDaysTests/                          587 XCTest unit tests (11 domain files, no @testable import)
 │   ├── PairingTests.swift                 CloudKitTests.swift / SyncTests.swift
 │   ├── CalendarMirrorTests.swift          InvitationAndAccessRequestTests.swift / CommentTests.swift
 │   └── DayTimelineAndNavigationTests.swift ActivityAndNotificationTests.swift / SettingsAndStringsTests.swift
@@ -167,6 +168,6 @@ OurDays/
 ### CI Workflow (`.github/workflows/ios-ci.yml`)
 
 - **Docs-only changes skipped**: commits touching only `**.md`, `docs/**`, or `LICENSE` are ignored via `paths-ignore` and never start a macOS runner.
-- **Pull requests to `main`**: runs on one `macos-15` machine, one after the other — all 503 unit tests in `OurDaysTests` directly as a **Mac Catalyst** bundle (avoiding the multi-minute iOS simulator boot overhead), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build to catch iOS-only API regressions in SwiftUI views.
+- **Pull requests to `main`**: runs on one `macos-15` machine, one after the other — all 587 unit tests in `OurDaysTests` directly as a **Mac Catalyst** bundle (avoiding the multi-minute iOS simulator boot overhead), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build to catch iOS-only API regressions in SwiftUI views.
 - **Pushes to `main` & manual dispatch**: creates and boots an iOS Simulator, runs all unit tests plus the 3 CI-runnable UI tests in the `OurDays` scheme (retrying failures up to 3 iterations), then the universal Release Mac Catalyst build on the same machine. The two-simulator iCloud smoke test requires signed-in Apple Accounts and runs locally.
 - **Automatic rerun when no Mac was free (`rerun-unstarted-ci.yml`)**: GitHub cancels a job that gets no macOS machine within 15 minutes; this Linux job then reruns it, at most twice.

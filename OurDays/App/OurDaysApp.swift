@@ -36,7 +36,8 @@ final class ShareCalAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
     ) {
         if notification.request.trigger is UNPushNotificationTrigger {
             // The visible pushes are the partner's new comment (notifications decision 0004) and
-            // their invitation nudges (notifications decision 0005). Show
+            // their nudges (invitations and answers, notifications decision 0005; time zone
+            // reminders, calendar-ux-fixes decision 0008). Show
             // it, and kick off a sync so the comment itself is on screen too (the
             // scenePhase sync won't fire — the app is already active). The sync does
             // not post that comment again (LocalNotificationPolicy).
@@ -164,6 +165,9 @@ enum ShareCalNotificationSetup {
                 .invitationReceived: strings.notifInvitePushTitle(partnerName),
                 .invitationAccepted: strings.notifInviteAcceptedPushTitle(partnerName),
                 .invitationDeclined: strings.notifInviteDeclinedPushTitle(partnerName),
+                .timeZoneSync: strings.notifTimeZoneSyncPushTitle(partnerName),
+            ], bodies: [
+                .timeZoneSync: strings.notifTimeZoneSyncPushBody,
             ])
             await cloudKit.purgeExpiredPartnerNudges()
         } catch {

@@ -103,6 +103,10 @@ enum ShareCalLaunchDiagnosticPolicy {
     /// make the server report real record deletions, which the partner's incremental
     /// read must apply without losing anything else. DEBUG builds only.
     static let hardDeleteOwnTombstonesArgument = "-ShareCalHardDeleteOwnTombstones"
+    /// Syncs, then logs the zone fields of MY MemberProfile next to who is on my share and
+    /// who my partner is, to check that the zone is there only for that one person. DEBUG
+    /// builds only.
+    static let probeOwnZoneArgument = "-ShareCalProbeOwnZone"
     /// Unchecked-calendar smoke (pairing-sync-integrity decision 0026): create the throwaway
     /// `smokeCalendarTitle` calendar holding one event with this title, a location and
     /// notes, and check it the way Settings does, WITHOUT syncing. DEBUG builds only.
@@ -134,6 +138,10 @@ enum ShareCalLaunchDiagnosticPolicy {
 
     static func shouldRunStopSharingProbe(arguments: [String]) -> Bool {
         arguments.contains(stopSharingProbeArgument)
+    }
+
+    static func shouldProbeOwnZone(arguments: [String]) -> Bool {
+        arguments.contains(probeOwnZoneArgument)
     }
 
     static func shouldRunSharedReadProbe(arguments: [String]) -> Bool {

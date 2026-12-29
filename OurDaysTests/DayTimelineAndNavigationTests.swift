@@ -854,7 +854,22 @@ final class ZonedDayScaleTests: XCTestCase {
         }
         let winter = try scale(partner: "Atlantic/Reykjavik")
         XCTAssertFalse(winter.hasRightRail)
-        XCTAssertFalse(winter.zones.usesOriginalDay(on: day, device: zone))
+        XCTAssertTrue(winter.zones.usesOriginalDay(on: day, device: zone))
+        // An hour apart in summer, and for part of the day the clocks change.
+        for apart in ["2026-07-13T12:00:00Z", "2026-03-29T12:00:00Z", "2026-10-25T12:00:00Z"] {
+            XCTAssertFalse(winter.zones.usesOriginalDay(on: try instant(apart), device: zone))
+        }
+        // The grid is drawn in device hours, so another viewer zone never uses it.
+        XCTAssertFalse(winter.zones.usesOriginalDay(on: day, device: winter.zones.partner))
+    }
+
+    func testDifferentlyNamedZonesWithoutADifferenceKeepTheOriginalDayAllYear() throws {
+        let device = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let zones = try scale(viewer: "Asia/Shanghai", partner: "Asia/Hong_Kong").zones
+        for date in ["2026-01-13T12:00:00Z", "2026-07-13T12:00:00Z"] {
+            XCTAssertTrue(zones.usesOriginalDay(on: try instant(date), device: device))
+        }
+        XCTAssertTrue(zones.showsCities)
     }
 
     func testMergedScaleAndCitiesAreIndependent() throws {

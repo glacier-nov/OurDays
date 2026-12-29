@@ -814,6 +814,44 @@ final class OwnSettingsRelayMergePolicyTests: XCTestCase {
         XCTAssertTrue(OwnSettingsRelayMergePolicy.needsUpload(merged: merged, cloud: cloud))
     }
 
+    func testNewerOwnZoneWinsAndFollowingAgainIsAnEdit() {
+        let pinned = OwnRelayedSettings.OwnZone(mode: .pinned("Europe/London"), partnerID: "_a", updatedAt: t1)
+        let following = OwnRelayedSettings.OwnZone(mode: .following, partnerID: "_a", updatedAt: t2)
+        var local = OwnRelayedSettings()
+        local.ownZone = following
+        var cloud = OwnRelayedSettings()
+        cloud.ownZone = pinned
+
+        let merged = OwnSettingsRelayMergePolicy.merge(local: local, cloud: cloud)
+        XCTAssertEqual(merged.ownZone, following)
+        XCTAssertTrue(OwnSettingsRelayMergePolicy.needsUpload(merged: merged, cloud: cloud))
+        XCTAssertEqual(OwnSettingsRelayMergePolicy.merge(local: cloud, cloud: local).ownZone, following)
+        XCTAssertFalse(OwnSettingsRelayMergePolicy.needsUpload(merged: local, cloud: local))
+
+        // An older version of the app rewrote the record without the part it doesn't know.
+        let restored = OwnSettingsRelayMergePolicy.merge(local: local, cloud: .empty)
+        XCTAssertEqual(restored.ownZone, following)
+        XCTAssertTrue(OwnSettingsRelayMergePolicy.needsUpload(merged: restored, cloud: .empty))
+    }
+
+    func testARelayedOwnZoneIsTakenWhenNewerOrDifferentInTheSameSecond() {
+        func zone(_ mode: OwnZoneReportPolicy.Mode, for partner: String = "_a", at date: Date) -> OwnRelayedSettings.OwnZone {
+            .init(mode: mode, partnerID: partner, updatedAt: date)
+        }
+        let local = zone(.following, at: t1)
+        let rows: [(String, OwnRelayedSettings.OwnZone, OwnRelayedSettings.OwnZone?, Bool)] = [
+            ("nothing here", local, nil, true),
+            ("newer", zone(.off, at: t2), local, true),
+            ("older", local, zone(.off, at: t2), false),
+            ("the same", local, local, false),
+            ("same second, another mode", zone(.off, at: t1), local, true),
+            ("same second, another person", zone(.following, for: "_b", at: t1), local, true)
+        ]
+        for (name, relayed, local, adopts) in rows {
+            XCTAssertEqual(OwnSettingsRelayAdoptionPolicy.adoptsOwnZone(relayed: relayed, local: local), adopts, name)
+        }
+    }
+
     func testTieKeepsCloudAndNeedsNoWrite() {
         var local = OwnRelayedSettings()
         local.language = .init(rawValue: AppLanguage.english.rawValue, updatedAt: t1)

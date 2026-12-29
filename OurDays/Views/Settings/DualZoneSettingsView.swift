@@ -29,10 +29,16 @@ struct DualZoneSettingsLink: View {
                     }
                 }
             } else {
-                LabeledContent(strings.dualZonesTitle, value: strings.dualZonesOff)
+                LabeledContent(strings.dualZonesTitle, value: inactiveSummary)
             }
         }
         .accessibilityIdentifier("settings-dual-zones")
+    }
+
+    private var inactiveSummary: String {
+        guard settings.calendarDisplay.isEnabled else { return settings.strings.dualZonesOff }
+        return settings.partnerShareOwnerID != nil
+            ? settings.strings.dualZonesWaiting : settings.strings.dualZonesNoneChosen
     }
 
     private func summary(city: String, difference: String) -> some View {
@@ -47,19 +53,39 @@ struct DualZoneSettingsLink: View {
 private struct DualZoneSettingsView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(\.timeZone) private var viewer
-    @State private var awaitingSelection = false
+    @Environment(AppServices.self) private var services
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var isReminding = false
+    @State private var reminderError: String?
     let revision: Int
 
     private var strings: ShareCalStrings { settings.strings }
 
-    // The initial switch is a draft local to this page until a zone is picked.
     private var enabled: Binding<Bool> {
         Binding {
-            awaitingSelection || settings.calendarDisplayZones(viewer: viewer) != nil
+            settings.calendarDisplay.isEnabled
         } set: { value in
             guard revision == settings.calendarDisplayRevision else { return }
-            awaitingSelection = value && settings.calendarDisplay.partnerZone == nil
-            settings.calendarDisplay.isEnabled = value && !awaitingSelection
+            settings.calendarDisplay.isEnabled = value
+        }
+    }
+
+    /// From here on my profile is uploaded, so what it says about my zone matters even
+    /// before the partner accepts.
+    private var hasStartedPairing: Bool {
+        PairingSettingsPolicy.status(
+            hasStartedPairing: settings.hasStartedPairing,
+            outgoingParticipantIDs: settings.outgoingShareParticipantIDs,
+            incomingOwnerID: settings.displayedIncomingOwnerID
+        ) != .notPaired
+    }
+
+    private var followsDevice: Binding<Bool> {
+        Binding {
+            settings.ownZoneMode == .following
+        } set: { value in
+            guard revision == settings.calendarDisplayRevision, value != (settings.ownZoneMode == .following) else { return }
+            settings.setOwnZoneMode(value ? .following : .off)
         }
     }
 
@@ -73,23 +99,21 @@ private struct DualZoneSettingsView: View {
             }
             .listRowBackground(OurDaysTheme.surface)
 
+            if hasStartedPairing || enabled.wrappedValue {
+                ownSection
+            }
+
             if enabled.wrappedValue {
                 Section {
-                    LabeledContent(strings.dualZonesDevice, value: regionName(viewer))
-                    cityField(.viewer, zone: viewer)
-                } header: {
-                    Text(strings.meTitle).foregroundStyle(OurDaysIdentity.me.color)
-                } footer: {
-                    Text(strings.dualZonesCityHint)
-                }
-                .listRowBackground(OurDaysTheme.surface)
-
-                Section {
+                    if settings.partnerShareOwnerID != nil {
+                        TimelineView(.everyMinute) { context in
+                            syncRow(settings.calendarDisplay.partnerZoneStatus(now: context.date), now: context.date)
+                        }
+                    }
                     NavigationLink {
-                        RegionZonePicker { zone in
+                        RegionZonePicker(selected: settings.calendarDisplay.partnerZone, member: .partner) { zone in
                             guard revision == settings.calendarDisplayRevision else { return }
                             settings.calendarDisplay.selectPartnerZone(zone)
-                            awaitingSelection = false
                         }
                     } label: {
                         LabeledContent(strings.dualZonesRegion, value: settings.calendarDisplay.partnerZone.map(regionName) ?? strings.dualZonesChoose)
@@ -101,7 +125,11 @@ private struct DualZoneSettingsView: View {
                 } header: {
                     Text(settings.partnerDisplayName).foregroundStyle(OurDaysIdentity.partner.color)
                 } footer: {
-                    if settings.calendarDisplay.partnerZone == nil {
+                    if settings.partnerShareOwnerID != nil {
+                        TimelineView(.everyMinute) { context in
+                            syncNote(settings.calendarDisplay.partnerZoneStatus(now: context.date))
+                        }
+                    } else if settings.calendarDisplay.partnerZone == nil {
                         Text(strings.dualZonesChooseHint)
                     }
                 }
@@ -133,6 +161,158 @@ private struct DualZoneSettingsView: View {
         .navigationTitle(strings.dualZonesTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+    }
+
+    private var ownSection: some View {
+        let section = OwnZoneSection(
+            pairingStarted: hasStartedPairing, hasReader: settings.hasOwnZoneReader, mode: settings.ownZoneMode,
+            reportedIdentifier: settings.ownZoneReportState.reportedIdentifier
+        )
+        return Section {
+            if section.offersSync {
+                Toggle(strings.dualZonesFollowDevice, isOn: followsDevice)
+                    .accessibilityIdentifier("dual-zones-follow-system")
+            }
+            if section.offersFixedZone {
+                let shown = section.shownIdentifier
+                let shownZone = shown.flatMap { TimeZone(identifier: $0) }
+                NavigationLink {
+                    RegionZonePicker(selected: section.fixedIdentifier.flatMap { TimeZone(identifier: $0) }, member: .viewer) { zone in
+                        guard revision == settings.calendarDisplayRevision,
+                              settings.ownZoneMode != .pinned(zone.identifier) else { return }
+                        settings.setOwnZoneMode(.pinned(zone.identifier))
+                    }
+                } label: {
+                    LabeledContent(strings.dualZonesSeenByPartner,
+                                   value: shownZone.map(regionName) ?? shown ?? strings.dualZonesOwnNotShared)
+                }
+                .accessibilityIdentifier("dual-zones-own-pin")
+                LabeledContent(strings.dualZonesThisDevice, value: regionName(viewer))
+                if section.offersTurnOff {
+                    Button(role: .destructive) {
+                        guard revision == settings.calendarDisplayRevision else { return }
+                        settings.setOwnZoneMode(.off)
+                    } label: {
+                        Text(strings.dualZonesTurnOff).foregroundStyle(OurDaysTheme.destructive)
+                    }
+                    .accessibilityIdentifier("dual-zones-turn-off")
+                }
+            } else {
+                LabeledContent(strings.dualZonesRegion, value: regionName(viewer))
+            }
+            if enabled.wrappedValue {
+                cityField(.viewer, zone: viewer)
+            }
+        } header: {
+            Text(strings.meTitle).foregroundStyle(OurDaysIdentity.me.color)
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if let note = strings.dualZonesOwnNote(section) {
+                    Text(note)
+                }
+                if enabled.wrappedValue {
+                    Text(strings.dualZonesCityHint)
+                }
+            }
+        }
+        .listRowBackground(OurDaysTheme.surface)
+    }
+
+    private func syncRow(_ status: PartnerZoneStatus, now: Date) -> some View {
+        let layout = typeSize > .xLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            Text(strings.dualZonesSync)
+            if typeSize <= .xLarge { Spacer(minLength: 8) }
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    if case .synced = status {
+                        Circle().fill(.green).frame(width: 8, height: 8).accessibilityHidden(true)
+                    }
+                    Text(statusText(status, now: now)).foregroundStyle(OurDaysTheme.secondaryInk)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("dual-zones-sync-status")
+                statusAction(status, now: now)
+                    .buttonStyle(.borderless)
+                    .tint(OurDaysIdentity.me.color)
+            }
+        }
+    }
+
+    private func statusText(_ status: PartnerZoneStatus, now: Date) -> String {
+        switch status {
+        case .synced(let reportedAt): strings.dualZonesSynced(reportedAt: reportedAt, now: now)
+        case .overridden: strings.dualZonesOverridden
+        case .notSynced(.stopped): strings.dualZonesPartnerStopped
+        case .notSynced: strings.dualZonesNotSynced
+        }
+    }
+
+    @ViewBuilder
+    private func statusAction(_ status: PartnerZoneStatus, now: Date) -> some View {
+        if case .overridden = status {
+            Button(strings.dualZonesRestore) {
+                guard revision == settings.calendarDisplayRevision else { return }
+                settings.calendarDisplay.restorePartnerSync()
+            }
+            .accessibilityIdentifier("dual-zones-restore")
+        }
+        switch status.reminder(mutualSharing: settings.hasOwnZoneReader) {
+        case nil:
+            EmptyView()
+        case .shareSheet:
+            ShareLink(item: strings.dualZonesShareMessage(
+                appStoreURL: PairingInviteMessagePolicy.anyRegionAppStoreURL.absoluteString
+            )) {
+                Text(strings.dualZonesRemind)
+            }
+            .accessibilityIdentifier("dual-zones-remind")
+        case .push:
+            let reminded = settings.zoneSyncReminderSentAt.map { PartnerNudgePolicy.isSameReminderDay($0, now) } ?? false
+            Button {
+                remindPartner()
+            } label: {
+                if isReminding {
+                    ProgressView()
+                } else {
+                    Text(reminded ? strings.dualZonesReminded : strings.dualZonesRemind)
+                }
+            }
+            .disabled(isReminding || reminded || services.cloudKitIfAvailable == nil)
+            .accessibilityIdentifier("dual-zones-remind")
+        }
+    }
+
+    private func syncNote(_ status: PartnerZoneStatus) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let note = strings.dualZonesSyncNote(status, manual: settings.calendarDisplay.manualPartnerZone, city: city) {
+                Text(note)
+            }
+            if let reminderError, case .notSynced = status {
+                Text(reminderError).foregroundStyle(OurDaysTheme.destructive)
+            }
+        }
+    }
+
+    private func remindPartner() {
+        guard revision == settings.calendarDisplayRevision, !isReminding,
+              let cloudKit = services.cloudKitIfAvailable,
+              let partnerID = settings.partnerShareOwnerID else { return }
+        isReminding = true
+        reminderError = nil
+        Task {
+            let now = Date.now
+            let result = await cloudKit.sendTimeZoneSyncReminder(partnerMemberID: partnerID, now: now)
+            isReminding = false
+            // Unpaired or paired with someone else while it was sent.
+            guard revision == settings.calendarDisplayRevision else { return }
+            switch result {
+            case .sent, .alreadySentToday: settings.zoneSyncReminderSentAt = now
+            case .failed(let error): reminderError = CloudKitSharingFailureMessage.userFacingMessage(for: error)
+            }
+        }
     }
 
     private func city(_ zone: TimeZone) -> String {
@@ -214,6 +394,9 @@ private struct RegionZonePicker: View {
     @State private var indexedSection = 0
     @State private var query = ""
     @FocusState private var searchFocused: Bool
+    let selected: TimeZone?
+    /// Whose zone is chosen; decides which saved city names keep their spelling listed.
+    let member: CalendarDisplayPreferences.Member
     let select: (TimeZone) -> Void
 
     private var strings: ShareCalStrings { settings.strings }
@@ -259,16 +442,17 @@ private struct RegionZonePicker: View {
             searchIndex = nil
             let language = settings.appLanguage
             let preferences = settings.calendarDisplay
-            let system = await pickerWork {
+            let system = await pickerWork { [selected, member] in
                 var identifiers = TimeZone.knownTimeZoneIdentifiers
-                if let saved = preferences.partnerZone?.identifier, !identifiers.contains(saved) {
+                if let saved = selected?.identifier, !identifiers.contains(saved) {
                     identifiers.append(saved)
                 }
-                return ZoneSearchIndex(zones: preferences.selectableZones(identifiers), language: language)
+                let zones = preferences.selectableZones(identifiers, selected: selected, for: member)
+                return ZoneSearchIndex(zones: zones, language: language)
             }
             guard !Task.isCancelled else { return }
             // The index disappears during search. Keep its cursor with the browsing page.
-            let selectedID = preferences.partnerZone?.identifier
+            let selectedID = selected?.identifier
             indexedSection = system.sections.firstIndex { section in
                 section.rows.contains { $0.id == selectedID }
             } ?? 0
@@ -316,7 +500,7 @@ private struct RegionZonePicker: View {
                 }
             }
             .task {
-                guard let saved = settings.calendarDisplay.partnerZone else { return }
+                guard let saved = selected else { return }
                 await Task.yield()
                 if !Task.isCancelled { proxy.scrollTo(saved.identifier, anchor: .center) }
             }
@@ -324,7 +508,7 @@ private struct RegionZonePicker: View {
     }
 
     private func row(_ item: ZoneSearchIndex.Row, at date: Date) -> some View {
-        let selected = settings.calendarDisplay.partnerZone?.identifier == item.id
+        let isSelected = selected?.identifier == item.id
         let layout = typeSize > .xLarge
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
             : AnyLayout(HStackLayout(spacing: 8))
@@ -344,7 +528,7 @@ private struct RegionZonePicker: View {
                 HStack(spacing: 6) {
                     Text(CalendarDisplayPreferences.utcOffset(for: item.zone, at: date))
                         .font(.subheadline).monospacedDigit()
-                    if selected {
+                    if isSelected {
                         Image(systemName: "checkmark").foregroundStyle(OurDaysIdentity.me.color)
                             .accessibilityHidden(true)
                     }
@@ -355,7 +539,7 @@ private struct RegionZonePicker: View {
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("dual-zone-" + item.id)
     }
 }

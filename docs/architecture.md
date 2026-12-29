@@ -28,16 +28,16 @@ CloudKit Schema 定义在 [`CloudKit/ShareCalSchema.ckdb`](../CloudKit/ShareCalS
 | --- | --- | --- |
 | `CoupleSpace` | 根记录 `couple-space-root`，存 `ownerMemberID`、`schemaVersion`、`createdAt`，`CKShare` 挂在其上 | 自己写自己的私有 zone |
 | `EventMirror` | 系统日历镜像，`recordName = mirrorKey`，含全局可见性、`deletedAt` 墓碑与跨设备去重键 `stableKey` | 自己各设备写自己的私有 zone；对方只读 |
-| `MemberProfile` | 昵称与头像（图片 `BYTES` / 文字 / 底色），按最新修改时间收敛 | 自己写自己的私有 zone |
+| `MemberProfile` | 昵称与头像（图片 `BYTES` / 文字 / 底色），按最新修改时间收敛；打开「跟随系统时区」或手动固定后，另存想让对方看到的时区与确认时间（`timeZoneIdentifier`、`timeZoneReportedAt`，默认不写），时区变化时写入，不变时最多每 24 小时确认一次；关闭后保留时区，把确认时间写成 1970-01-01 表示已关闭，之后不再写；只写给当时的配对对象，换人后不会自动发给新的人，已写入的时区会被清掉 | 自己写自己的私有 zone |
 | `EventInvitation` | 日程邀请与状态（待处理 / 已接受 / 已拒绝 / 已取消）；**配对前历史日历申请**也复用此类型传输，以 `history-access-request:` `recordName` 前缀区分 | 发起方写自己的私有 zone；回应方把状态写回发起方的共享 zone |
 | `EventComment` | 日程评论，`eventMirrorID` 指向 `mirrorKey`（共同日程指向邀请 ID），支持编辑、删除与已读状态 | 评自己的日程写自己的 zone；评对方的日程写对方的共享 zone |
-| `PartnerNudge` | 临时提醒信箱记录（`nudge:<kind>:<邀请记录名>`，仅存 `kind` 与 `text` 标题），用于触发对方私有库的即时可见推送；接收方在启动时自动清理超过 7 天的记录，解除配对时一并清光 | 发送方在保存邀请或回应后，写入**对方的共享 zone** |
+| `PartnerNudge` | 临时提醒信箱记录（`nudge:<kind>:<邀请记录名>`，提醒同步时区用 `nudge:time-zone-sync:<UTC 日期>`；仅存 `kind` 与 `text`），用于触发对方私有库的即时可见推送；接收方在启动时自动清理超过 7 天的记录，解除配对时一并清光 | 发送方在保存邀请或回应后，或点「提醒同步」时，写入**对方的共享 zone** |
 | `CalendarAccessRequest` | Schema 已声明并用作本地 SwiftData 模型；云端实际由带前缀的 `EventInvitation` 记录传输（避免额外部署独立同步链路） | 同 `EventInvitation` |
 | `cloudkit.share` | CloudKit 系统共享记录，挂载于 `couple-space-root`；常规账户用链接共享，中国大陆地区账户自动切换仅受邀者共享（iOS 26 / macOS 26 开启 `allowsAccessRequests`） | 自己创建与删除 |
 
 ### 仅自己设备可见的私有区 `OwnDevices`（1 个自定义类型）
 
-- **`OwnSettings`**：放在不共享的独立私有 zone `OwnDevices` 中，存放 JSON `payload`（`OwnRelayedSettings`）与 `updatedAt`。用于在同一 Apple ID 的 iPhone、Mac 等自有设备间按字段最新时间戳接力：对方备注名与头像覆盖、所选日历（按 `EKSource.title` + 日历标题匹配）、全局默认可见性、App 语言、动态 Tab 最后查看时间、配对日与确认时间戳、解除配对时间戳以及 Mac 自主上传标记。对方完全无法读取。
+- **`OwnSettings`**：放在不共享的独立私有 zone `OwnDevices` 中，存放 JSON `payload`（`OwnRelayedSettings`）与 `updatedAt`。用于在同一 Apple ID 的 iPhone、Mac 等自有设备间按字段最新时间戳接力：对方备注名与头像覆盖、所选日历（按 `EKSource.title` + 日历标题匹配）、全局默认可见性、App 语言、动态 Tab 最后查看时间、配对日与确认时间戳、解除配对时间戳、Mac 自主上传标记以及给对方看的时区是跟随、固定还是不同步，以及是给谁设置的。对方完全无法读取。
 
 ### 仅本地 SwiftData（不上云）
 
@@ -74,7 +74,7 @@ CloudKit Schema 定义在 [`CloudKit/ShareCalSchema.ckdb`](../CloudKit/ShareCalS
 - **UI 与平台**：SwiftUI（`@Observable`），零第三方依赖，支持 **iOS 18.0+**（iPhone，含折叠屏与宽屏适配）与 **macOS 15.0+**（Mac Catalyst，提供 Mac App Store 与 Apple 公证 DMG 两种渠道）。
 - **本地存储**：SwiftData（纯本地缓存，`cloudKitDatabase: .none`）+ `UserDefaults`（`SettingsStore`）。
 - **云同步与日历**：原生 CloudKit API（`CKModifyRecordsOperation`、`CKFetchRecordZoneChangesOperation`、`CKShare`、数据库与查询订阅，**不使用 `CKSyncEngine` 或 SwiftData CloudKit 自动同步**）+ EventKit。
-- **测试规模**：**503 个 XCTest 单元测试**（直接编译非 UI 源码，无需 mock CloudKit）+ **7 个 XCUITest**（3 个 CI 可运行基础 UI 测试 + 3 个双模拟器配对冒烟 UI 测试 + 1 个仅由脚本驱动的模拟器 iCloud 重登录测试）。
+- **测试规模**：**587 个 XCTest 单元测试**（直接编译非 UI 源码，无需 mock CloudKit）+ **7 个 XCUITest**（3 个 CI 可运行基础 UI 测试 + 3 个双模拟器配对冒烟 UI 测试 + 1 个仅由脚本驱动的模拟器 iCloud 重登录测试）。
 
 ### 目录结构
 
@@ -101,6 +101,7 @@ OurDays/
 │   │   ├── SyncPolicies.swift             前台节流、增量上传、重装墓碑对账、30 天清理与后台刷新
 │   │   ├── CloudKitPolicies.swift         写入去向、共享层级、地区回退、加入请求、PartnerNudge 与解绑清理
 │   │   ├── OwnSettingsRelayPolicies.swift OwnDevices 跨设备设置合并、日历匹配、配对日与第二设备续用策略
+│   │   ├── OwnZoneReportPolicy.swift      何时上报自己的时区、多台设备谁来写、保存后如何结算
 │   │   ├── DirectDistributionPolicies.swift Mac DMG 更新源校验、版本比较与弹窗频控策略
 │   │   ├── InvitationAndAccessRequestPolicies.swift 邀请时效/撤销/重传、历史申请、配对日与共享窗口
 │   │   ├── CommentPolicies.swift          评论线程锚点、详情页评论资格与红点逻辑
@@ -144,7 +145,7 @@ OurDays/
 │       ├── Assets.xcassets                应用图标与主题色
 │       ├── ShareCalStrings.swift          手写中英双语文案与备案/版本信息
 │       └── InfoPlist.xcstrings            系统日历权限中英本地化说明
-├── OurDaysTests/                          503 个 XCTest 单测（9 个领域文件，无 @testable import）
+├── OurDaysTests/                          587 个 XCTest 单测（11 个领域文件，无 @testable import）
 │   ├── PairingTests.swift                 CloudKitTests.swift / SyncTests.swift
 │   ├── CalendarMirrorTests.swift          InvitationAndAccessRequestTests.swift / CommentTests.swift
 │   └── DayTimelineAndNavigationTests.swift ActivityAndNotificationTests.swift / SettingsAndStringsTests.swift
@@ -167,6 +168,6 @@ OurDays/
 ### CI 工作流（`.github/workflows/ios-ci.yml`）
 
 - **纯文档变更跳过**：仅修改 `**.md`、`docs/**` 或 `LICENSE` 时通过 `paths-ignore` 跳过 macOS runner。
-- **Pull Request（面向 `main`）**：在一台 `macos-15` 上先后执行——以 **Mac Catalyst** 运行 `OurDaysTests` 全部 503 个单元测试（免去创建/启动 iOS 模拟器的数分钟耗时），再无签名构建通用架构（`arm64 x86_64`）Release 版 Mac Catalyst App，防止 iOS 专属 API 破坏 Mac 构建。
+- **Pull Request（面向 `main`）**：在一台 `macos-15` 上先后执行——以 **Mac Catalyst** 运行 `OurDaysTests` 全部 587 个单元测试（免去创建/启动 iOS 模拟器的数分钟耗时），再无签名构建通用架构（`arm64 x86_64`）Release 版 Mac Catalyst App，防止 iOS 专属 API 破坏 Mac 构建。
 - **推送到 `main` 与手动触发**：创建并启动 iOS Simulator，运行 `OurDays` scheme 的全部单元测试与 3 个 CI 可运行 UI 测试（失败时自动重试，最多 3 次），随后在同一台机器上构建通用架构 Release 版 Mac Catalyst App。需要登录 iCloud 账号的双模拟器冒烟测试仅在本地运行。
 - **没等到 Mac 时自动重跑（`rerun-unstarted-ci.yml`）**：GitHub 会取消 15 分钟内没分到 macOS 机器的任务，这个 Linux 任务随后自动重跑，最多两次。
