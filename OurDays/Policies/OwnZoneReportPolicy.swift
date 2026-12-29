@@ -98,6 +98,10 @@ enum OwnZoneReportPolicy {
         var foregroundClaimAt: Date?
         /// What my partner sees now, as far as this device knows.
         var reportedIdentifier: String?
+
+        static let initial = LocalState(
+            lastSeenDevice: nil, reportRequested: false, foregroundClaimAt: nil, reportedIdentifier: nil
+        )
     }
 
     /// `inputsStillCurrent` is false when I changed the pin while the save was running.

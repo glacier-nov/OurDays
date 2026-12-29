@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import OSLog
 import SwiftData
+import UIKit
 import UserNotifications
 
 private let syncLogger = Logger(
@@ -667,7 +668,8 @@ struct SyncCoordinator {
                     if shouldUpdateShareRootMetadata {
                         try await saveCurrentMemberProfileIfPossible(
                             cloudKit: cloudKit,
-                            settings: settings
+                            settings: settings,
+                            relayConfirmed: relayedSettings != nil
                         )
                         timing.mark("cloudMemberProfileChecked")
                     }
@@ -769,6 +771,13 @@ struct SyncCoordinator {
                 )
                 if settings.partnerSyncedAvatar != partnerSyncedAvatar {
                     settings.partnerSyncedAvatar = partnerSyncedAvatar
+                }
+                if let report = MemberProfileDisplayPolicy.partnerZoneReport(
+                    from: memberProfiles,
+                    partnerID: partnerShareOwnerID
+                ) {
+                    var display = settings.calendarDisplay
+                    if display.adoptPartnerReport(report, now: .now) { settings.calendarDisplay = display }
                 }
                 let sharedMirrors = try await sharedMirrorsTask
                 let importableSharedMirrors = CloudKitSharedDatabaseImportPolicy.importableMirrors(
@@ -1025,21 +1034,55 @@ struct SyncCoordinator {
 
     private func saveCurrentMemberProfileIfPossible(
         cloudKit: CloudKitCoupleSpaceService,
-        settings: SettingsStore
+        settings: SettingsStore,
+        relayConfirmed: Bool
     ) async throws {
         guard let displayName = PairingSettingsPolicy.normalizedDisplayName(settings.currentDisplayName) else {
             return
         }
-        if let newer = try await cloudKit.saveMemberProfileForSync(
-            ownerMemberID: settings.currentMemberID,
+        // The save awaits the network, and I can change the zone setting meanwhile: judge
+        // and settle by what is true now.
+        let zoneInput = ownZoneReportInput(settings: settings, relayConfirmed: relayConfirmed)
+        let zoneRequestCount = settings.ownZoneSyncRequestCount
+        let ownerMemberID = settings.currentMemberID
+        let result = try await cloudKit.saveMemberProfileForSync(
+            ownerMemberID: ownerMemberID,
             displayName: displayName,
             avatar: settings.currentAvatar,
-            localUpdatedAt: settings.currentProfileUpdatedAt
-        ).newerCloudProfile {
+            localUpdatedAt: settings.currentProfileUpdatedAt,
+            zoneReport: { OwnZoneReportPolicy.decide(zoneInput, cloud: $0) }
+        )
+        // Another account signed in meanwhile starts with a clean state of its own.
+        if settings.currentMemberID == ownerMemberID {
+            let zoneState = OwnZoneReportPolicy.settle(
+                local: settings.ownZoneReportState,
+                input: zoneInput,
+                outcome: result.zone,
+                inputsStillCurrent: settings.ownZoneSyncRequestCount == zoneRequestCount
+            )
+            if settings.ownZoneReportState != zoneState { settings.ownZoneReportState = zoneState }
+        }
+        if let newer = result.newerCloudProfile {
             // Changed on my other device: take it instead of writing this device's
             // older copy back (which would also re-push both devices).
             settings.adoptOwnProfile(newer)
         }
+    }
+
+    private func ownZoneReportInput(settings: SettingsStore, relayConfirmed: Bool) -> OwnZoneReportPolicy.Input {
+        // The system zone is cached per process; a background launch may outlive a flight.
+        NSTimeZone.resetSystemTimeZone()
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone && !ProcessInfo.processInfo.isiOSAppOnMac
+        return OwnZoneReportPolicy.Input(
+            device: TimeZone.autoupdatingCurrent.identifier,
+            pinned: settings.ownZonePin,
+            relayConfirmed: relayConfirmed,
+            lastSeenDevice: settings.ownZoneReportState.lastSeenDevice,
+            explicit: settings.ownZoneReportState.reportRequested,
+            isPhoneInForeground: isPhone && UIApplication.shared.applicationState == .active,
+            lastForegroundClaimAt: settings.ownZoneReportState.foregroundClaimAt,
+            now: .now
+        )
     }
 
     /// A Mac keeps its own mirrors plus the cloud copies of the rest of my records

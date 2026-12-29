@@ -337,9 +337,7 @@ final class OwnZoneReportPolicyTests: XCTestCase {
         var zone: String
         var isPhone: Bool
         var pinned: String?
-        var state = OwnZoneReportPolicy.LocalState(
-            lastSeenDevice: nil, reportRequested: false, foregroundClaimAt: nil, reportedIdentifier: nil
-        )
+        var state = OwnZoneReportPolicy.LocalState.initial
 
         /// Returns whether it wrote.
         mutating func sync(_ record: inout ZoneReport?, at now: Date) -> Bool {
@@ -438,5 +436,108 @@ final class OwnZoneReportPolicyTests: XCTestCase {
             OwnZoneReportPolicy.decide(input(lastSeenDevice: after.lastSeenDevice, explicit: after.reportRequested), cloud: held),
             .write(home, .resumedFollowing)
         )
+    }
+}
+
+final class OwnZoneSettingsTests: XCTestCase {
+    private var suites: [String] = []
+
+    override func tearDown() {
+        for suite in suites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        super.tearDown()
+    }
+
+    private func makeDefaults() -> UserDefaults {
+        let suite = "OwnZoneSettingsTests-\(UUID().uuidString)"
+        suites.append(suite)
+        return UserDefaults(suiteName: suite)!
+    }
+
+    private let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+    private let time = Date(timeIntervalSince1970: 1_800_000_000.75)
+
+    func testFixingAndFollowingAgainAreStampedCountedAndKept() {
+        let defaults = makeDefaults()
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertNil(store.relayedSettingsSnapshot(calendars: nil).ownZone)
+
+        store.setOwnZonePin("Europe/London", at: time)
+        XCTAssertEqual(store.ownZonePinUpdatedAt, Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertFalse(store.ownZoneReportState.reportRequested)
+        XCTAssertEqual(store.ownZoneSyncRequestCount, 1)
+
+        // Same second: still the later edit, or the cloud copy would win the tie.
+        store.setOwnZonePin(nil, at: time)
+        XCTAssertEqual(store.ownZonePinUpdatedAt, Date(timeIntervalSince1970: 1_800_000_001))
+        XCTAssertTrue(store.ownZoneReportState.reportRequested)
+        XCTAssertEqual(store.ownZoneSyncRequestCount, 2)
+
+        let restored = SettingsStore(defaults: defaults)
+        XCTAssertNil(restored.ownZonePin)
+        XCTAssertEqual(restored.ownZonePinUpdatedAt, store.ownZonePinUpdatedAt)
+        XCTAssertEqual(restored.ownZoneReportState, store.ownZoneReportState)
+        XCTAssertEqual(restored.ownZoneSyncRequestCount, 0)
+
+        store.setOwnZonePin("Europe/London", at: time + 60)
+        XCTAssertFalse(store.ownZoneReportState.reportRequested)
+        XCTAssertEqual(SettingsStore(defaults: defaults).ownZonePin, "Europe/London")
+    }
+
+    func testTheSettingFollowsMeAndOverrulesAnOlderRequest() throws {
+        let phone = SettingsStore(defaults: makeDefaults())
+        let mac = SettingsStore(defaults: makeDefaults())
+        mac.setOwnZonePin(nil, at: time)
+        phone.setOwnZonePin("Europe/London", at: time + 60)
+
+        let encoded = try JSONEncoder().encode(phone.relayedSettingsSnapshot(calendars: nil))
+        let relayed = try JSONDecoder().decode(OwnRelayedSettings.self, from: encoded)
+        XCTAssertEqual(relayed, phone.relayedSettingsSnapshot(calendars: nil))
+        mac.adoptRelayedSettings(relayed, calendars: nil)
+        XCTAssertEqual(mac.ownZonePin, "Europe/London")
+        XCTAssertEqual(mac.ownZonePinUpdatedAt, phone.ownZonePinUpdatedAt)
+        XCTAssertFalse(mac.ownZoneReportState.reportRequested)
+        XCTAssertEqual(mac.ownZoneSyncRequestCount, 1, "a copy from another device is not my edit here")
+
+        // The older copy, and a record saved before this existed, change nothing.
+        mac.setOwnZonePin(nil, at: time + 120)
+        mac.adoptRelayedSettings(relayed, calendars: nil)
+        mac.adoptRelayedSettings(try JSONDecoder().decode(OwnRelayedSettings.self, from: Data("{}".utf8)), calendars: nil)
+        XCTAssertNil(mac.ownZonePin)
+        XCTAssertTrue(mac.ownZoneReportState.reportRequested)
+    }
+
+    func testFixingStartsFromWhatThePartnerAlreadySees() {
+        let store = SettingsStore(defaults: makeDefaults())
+        XCTAssertEqual(store.initialOwnZonePin(device: tokyo), "Asia/Tokyo")
+        store.ownZoneReportState.reportedIdentifier = "America/New_York"
+        XCTAssertEqual(store.initialOwnZonePin(device: tokyo), "America/New_York")
+    }
+
+    func testAnotherAccountStartsCleanAndUnpairingKeepsTheFixedZone() {
+        let defaults = makeDefaults()
+        let store = SettingsStore(defaults: defaults)
+        store.currentMemberID = "_me"
+        store.partnerShareOwnerID = "_partner"
+        store.setOwnZonePin("Europe/London", at: time)
+        store.ownZoneReportState = .init(
+            lastSeenDevice: "Asia/Tokyo", reportRequested: true, foregroundClaimAt: time, reportedIdentifier: "Europe/London"
+        )
+        store.zoneSyncReminderSentAt = time
+        store.partnerShareOwnerID = "_other"
+        XCTAssertNil(store.zoneSyncReminderSentAt)
+        store.zoneSyncReminderSentAt = time
+        store.clearPairingState()
+        XCTAssertNil(store.zoneSyncReminderSentAt)
+        XCTAssertEqual(store.ownZonePin, "Europe/London")
+
+        store.zoneSyncReminderSentAt = time
+        store.currentMemberID = "_another"
+        for settings in [store, SettingsStore(defaults: defaults)] {
+            XCTAssertNil(settings.ownZonePin)
+            XCTAssertNil(settings.ownZonePinUpdatedAt)
+            XCTAssertEqual(settings.ownZoneReportState, .initial)
+            XCTAssertNil(settings.zoneSyncReminderSentAt)
+            XCTAssertNil(settings.relayedSettingsSnapshot(calendars: nil).ownZone)
+        }
     }
 }
