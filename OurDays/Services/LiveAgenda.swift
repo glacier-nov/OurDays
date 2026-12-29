@@ -123,11 +123,39 @@ struct AgendaCoverage: Codable, Equatable {
 struct AdoptedAgendaSource {
     private let local: [EventMirror]
     private let selected: Set<String>
-    private let allowedKeys: Set<String>
+    // Copy identifiers before SwiftData upserts. A confirmed shadow binds a
+    // record name but cannot attest to the calendar ID on another device.
+    private var foreignIDs = [String: String]()
+    private var pending = Set<String>()
+    private let localCalendars: Set<String>
+
+    private mutating func bind(_ copies: [EventMirror], keys: Set<String>) {
+        let byKey = Dictionary(grouping: copies.filter { keys.contains($0.mirrorKey) }, by: \.mirrorKey)
+        for row in local where keys.contains(row.mirrorKey) {
+            let key = row.mirrorKey
+            guard let hits = byKey[key], hits.count == 1, let first = hits.first,
+                  first.ownerMemberID == row.ownerMemberID, first.cloudKitRecordName == key,
+                  row.cloudKitRecordName == key, OwnRecordUploadFilterPolicy.hasSameContent(row, as: first),
+                  let stable = row.stableKey, !stable.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { continue }
+            let foreign = first.sourceCalendarID
+            guard !foreign.isEmpty, foreign == foreign.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !localCalendars.contains(foreign) else { continue }
+            foreignIDs[key] = foreign
+        }
+    }
+
+    // Never replace the adoption read or retry a conflicting first observation.
+    mutating func bindConfirmed(_ copies: [EventMirror]) {
+        let keys = pending
+        pending.removeAll()
+        bind(copies, keys: keys)
+    }
 
     init?(rows: [EventMirror], selected: Set<String>, owner: String, at issued: Date,
-          kept: [String: String], known: Set<String>) {
-        let eligible = Set(kept.values).intersection(known)
+          kept: [String: String], adopted: Set<String>, confirmed: Set<String>,
+          firstRead: [EventMirror], localCalendars: Set<String>) {
+        let eligible = Set(kept.values).intersection(adopted.union(confirmed))
         guard !eligible.isEmpty else { return nil }
         let relevant = rows.filter {
             $0.deletedAt == nil && !$0.isAllDay && $0.startDate < issued.addingTimeInterval(AgendaCoverage.horizon)
@@ -137,12 +165,17 @@ struct AdoptedAgendaSource {
               relevant.allSatisfy({ $0.ownerMemberID == owner && selected.contains($0.sourceCalendarID) })
         else { return nil }
         self.selected = selected
-        self.allowedKeys = eligible
+        guard selected.isSubset(of: localCalendars) else { return nil }
+        self.localCalendars = localCalendars
         self.local = CloudKitSharedDatabaseImportPolicy.identifiedMirrors(relevant, sharedOwnerID: owner)
+        let bound = eligible.intersection(relevant.map(\.mirrorKey))
+        bind(firstRead, keys: bound)
+        pending = bound.intersection(confirmed).subtracting(adopted).subtracting(firstRead.map(\.mirrorKey))
     }
 
-    func reconcile(_ marker: AgendaCoverage, actual: [EventMirror], selected: Set<String>,
-                   calendars: Set<String>, now: Date) throws -> AgendaCoverage {
+    func missingStableKeys(_ marker: AgendaCoverage, actual: [EventMirror], selected: Set<String>,
+                           calendars: Set<String>, now: Date) throws -> Set<String> {
+        var missing = Set<String>()
         guard self.selected == selected, selected.isSubset(of: calendars),
               !marker.withdrawn, marker.issued <= now, now < marker.expires,
               marker.previousDigest != nil, marker.matches(local)
@@ -163,13 +196,26 @@ struct AdoptedAgendaSource {
             else { throw AgendaCoverage.Failure.incomplete }
             if record.sourceCalendarID != row.sourceCalendarID {
                 let foreign = record.sourceCalendarID
-                guard allowedKeys.contains(key), let stable = row.stableKey, !stable.isEmpty,
-                      !foreign.isEmpty, !calendars.contains(foreign)
+                guard let stable = row.stableKey, !stable.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      !foreign.isEmpty, foreign == foreign.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !localCalendars.contains(foreign), !calendars.contains(foreign)
                 else { throw AgendaCoverage.Failure.incomplete }
+                if pending.contains(key) {
+                    missing.insert(stable)
+                } else if foreignIDs[key] != foreign {
+                    throw AgendaCoverage.Failure.incomplete
+                }
                 changed = true
             }
         }
         guard unmatched.isEmpty, changed else { throw AgendaCoverage.Failure.incomplete }
+        return missing
+    }
+
+    func reconcile(_ marker: AgendaCoverage, actual: [EventMirror], selected: Set<String>,
+                   calendars: Set<String>, now: Date) throws -> AgendaCoverage {
+        let missing = try missingStableKeys(marker, actual: actual, selected: selected, calendars: calendars, now: now)
+        guard missing.isEmpty else { throw AgendaCoverage.Failure.incomplete }
         // Keep the wire format and both receiver checks, including calendar IDs.
         let digest = try AgendaCoverage.fingerprint(actual, owner: marker.owner, since: marker.issued,
                                                      busyOnly: marker.busyOnly)
@@ -499,7 +545,16 @@ final class LiveAgenda {
         guard current() else { throw Failure.incomplete }
         let own = try batch.checkedMirrors(batch.personal, owner: c.viewer)
         if !marker.matches(own) {
-            guard let adopted, access.authorizationState().canReadEvents else { throw Failure.incomplete }
+            guard var adopted, access.authorizationState().canReadEvents else { throw Failure.incomplete }
+            // Only a confirmed, retained name with a foreign calendar ID and
+            // otherwise identical content can need a second private-zone read.
+            let keys = try adopted.missingStableKeys(marker, actual: own, selected: c.selected,
+                calendars: Set(access.calendars().map(\.id)), now: Date())
+            if !keys.isEmpty {
+                let second = try await cloud.fetchOwnEventMirrors(stableKeys: keys, currentMemberID: c.viewer)
+                guard current(), access.authorizationState().canReadEvents else { throw Failure.incomplete }
+                adopted.bindConfirmed(second)
+            }
             marker = try adopted.reconcile(marker, actual: own, selected: c.selected,
                                            calendars: Set(access.calendars().map(\.id)), now: Date())
         }

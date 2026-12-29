@@ -440,7 +440,8 @@ struct SyncCoordinator {
                 : nil
             let adoptedAgenda = previousDigest == nil ? nil : AdoptedAgendaSource(
                 rows: mirrors, selected: settings.selectedCalendarIDs, owner: settings.currentMemberID,
-                at: syncedAt, kept: keptKeys, known: adoption.adoptedKeys.union(confirmedLiveKeys))
+                at: syncedAt, kept: keptKeys, adopted: adoption.adoptedKeys, confirmed: confirmedLiveKeys,
+                firstRead: cloudCopies ?? [], localCalendars: ownCalendarIDs)
             // Shadows are recorded without an upload stamp; the stamp is set
             // only after CloudKit writes succeed, so events synced before
             // pairing still upload once a partner exists.
