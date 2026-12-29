@@ -22,7 +22,7 @@ enum OwnZoneReportPolicy {
 
     /// What my partner gets to see. Nothing is reported until I ask for it.
     enum Mode: Equatable {
-        /// What my partner sees no longer changes; a zone never reported stays unreported.
+        /// My partner sees that I turned it off, next to the last zone I shared.
         case off
         case following
         /// The zone I fixed for my partner.
@@ -64,23 +64,27 @@ enum OwnZoneReportPolicy {
         case write(String, WriteReason)
         /// Same zone, new confirmation time.
         case refresh
+        /// Same zone, marked as no longer shared.
+        case stop
         case keep
         case deferred
     }
 
+    /// Every mode writes only when this sync read my OwnSettings. Otherwise I may have
+    /// changed the mode on another device: the two would keep undoing each other, or a
+    /// trip I no longer share would be given away.
     static func decide(_ input: Input, cloud: ZoneReport?) -> Decision {
         switch input.mode {
         case .off:
-            // Off freezes what my partner sees instead of taking it back. Confirming it keeps
-            // them from noticing; neither needs the relay, as no new place is given away.
-            return cloud.map { confirm($0, now: input.now) } ?? .keep
+            guard let cloud, !cloud.isStopped else { return .keep }
+            return input.relayConfirmed ? .stop : .deferred
         case .pinned(let pinned):
+            guard input.relayConfirmed else { return .deferred }
             guard let cloud, cloud.identifier == pinned else { return .write(pinned, .pinned) }
             return confirm(cloud, now: input.now)
         case .following:
             break
         }
-        // Following, but maybe turned off on another device: reporting could give a trip away.
         guard input.relayConfirmed else { return .deferred }
         guard let cloud else { return .write(input.device, .firstReport) }
         if cloud.identifier == input.device { return confirm(cloud, now: input.now) }
@@ -91,7 +95,7 @@ enum OwnZoneReportPolicy {
         }
         if input.isPhoneInForeground, mayClaim(input) { return .write(input.device, .foregroundClaim) }
         // The device that reported it is gone; whichever is alive takes over.
-        if input.now.timeIntervalSince(cloud.reportedAt) >= ZoneReport.staleAfter {
+        if cloud.isStopped || input.now.timeIntervalSince(cloud.reportedAt) >= ZoneReport.staleAfter {
             return .write(input.device, .takeover)
         }
         return .keep
@@ -99,7 +103,8 @@ enum OwnZoneReportPolicy {
 
     /// `abs`: a time far ahead came from a wrong clock and is repaired the same way.
     private static func confirm(_ cloud: ZoneReport, now: Date) -> Decision {
-        abs(now.timeIntervalSince(cloud.reportedAt)) >= heartbeatInterval ? .refresh : .keep
+        if cloud.isStopped { return .refresh }
+        return abs(now.timeIntervalSince(cloud.reportedAt)) >= heartbeatInterval ? .refresh : .keep
     }
 
     private static func mayClaim(_ input: Input) -> Bool {
@@ -112,6 +117,7 @@ enum OwnZoneReportPolicy {
         switch decision {
         case .write(let identifier, _): ZoneReport(identifier: identifier, reportedAt: now)
         case .refresh: cloud.map { ZoneReport(identifier: $0.identifier, reportedAt: now) }
+        case .stop: cloud.map { .stopped($0.identifier) }
         case .keep, .deferred: nil
         }
     }
@@ -153,16 +159,39 @@ enum OwnZoneSection: Equatable {
     /// Nobody to share a zone with yet: only this device's zone, and nothing about syncing.
     case unpaired
     case following
-    /// Not following: the zone my partner sees, fixed or last reported; nil when none.
-    case still(shown: String?)
+    /// The zone I fixed; my partner can't tell it from following.
+    case pinned(String)
+    /// My partner sees that I turned it off, next to the last zone I shared.
+    case stopped(last: String)
+    case notShared
 
     init(hasStartedPairing: Bool, mode: OwnZoneReportPolicy.Mode, reportedIdentifier: String?) {
-        if !hasStartedPairing {
-            self = .unpaired
-        } else if mode == .following {
-            self = .following
-        } else {
-            self = .still(shown: mode.pinnedIdentifier ?? reportedIdentifier)
+        guard hasStartedPairing else { self = .unpaired; return }
+        switch mode {
+        case .following: self = .following
+        case .pinned(let identifier): self = .pinned(identifier)
+        case .off: self = reportedIdentifier.map(OwnZoneSection.stopped(last:)) ?? .notShared
+        }
+    }
+
+    /// Whether I can fix a zone by hand here.
+    var offersFixedZone: Bool {
+        switch self {
+        case .unpaired, .following: false
+        case .pinned, .stopped, .notShared: true
+        }
+    }
+
+    /// The zone the picker marks as chosen. The last zone of a stopped report isn't fixed.
+    var fixedIdentifier: String? {
+        if case .pinned(let identifier) = self { identifier } else { nil }
+    }
+
+    /// The zone my partner sees when it isn't this device's.
+    var shownIdentifier: String? {
+        switch self {
+        case .pinned(let identifier), .stopped(let identifier): identifier
+        case .unpaired, .following, .notShared: nil
         }
     }
 }

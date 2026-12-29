@@ -878,6 +878,8 @@ final class MemberProfileRecordMapperTests: XCTestCase {
         XCTAssertTrue(MemberProfileRecordMapper.applyZoneReport(
             ZoneReport(identifier: report.identifier, reportedAt: Date(timeIntervalSince1970: 10_000)), to: record
         ))
+        XCTAssertTrue(MemberProfileRecordMapper.applyZoneReport(.stopped(report.identifier), to: record))
+        XCTAssertEqual(MemberProfileRecordMapper.zoneReport(from: record), .stopped(report.identifier))
     }
 
     func testSavingTheNicknameNeitherClearsNorTouchesTheZone() {

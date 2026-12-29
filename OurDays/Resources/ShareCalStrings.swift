@@ -98,7 +98,8 @@ struct ShareCalStrings {
     func notifTimeZoneSyncPushTitle(_ partnerName: String) -> String {
         text("\(partnerName) asked you to sync your time zone", "\(partnerName) 提醒你同步时区")
     }
-    var notifTimeZoneSyncPushBody: String { text("Open OurDays to sync.", "打开 OurDays 就会自动同步。") }
+    var notifTimeZoneSyncPushBody: String { text("Open OurDays and check that \(dualZonesFollowDevice) is on under \(dualZonesTitle).",
+                                              "打开 OurDays，确认\(dualZonesTitle)里的「\(dualZonesFollowDevice)」已打开。") }
     var notifInviteAcceptedTitle: String { text("Invitation accepted", "邀请已接受") }
     var notifInviteDeclinedTitle: String { text("Invitation declined", "邀请被拒绝") }
     var notifAccessRequestTitle: String { text("History access request", "历史访问请求") }
@@ -262,12 +263,16 @@ struct ShareCalStrings {
     var dualZonesSeenByPartner: String { text("Zone your partner sees", "对方看到的时区") }
     var dualZonesThisDevice: String { text("This device", "本机时区") }
     var dualZonesFollowingNote: String {
-        text("Your partner automatically sees this device's current time zone. Turn this off to fix one time zone and keep your travels private.",
-             "对方会自动看到这台设备当前的时区。关闭后可以固定一个时区，保护行程隐私。")
+        text("Your partner automatically sees this device's current time zone. If you turn this off, they can see that it's off; you can also fix one zone instead.",
+             "对方会自动看到这台设备当前的时区。关闭后对方会看到你已关闭同步；也可以固定一个时区。")
     }
-    var dualZonesStillNote: String {
+    var dualZonesPinnedNote: String {
         text("Your partner only sees this time zone, wherever this device goes. Your own calendar still uses this device's time.",
              "对方只会看到这个时区，不随设备变化。你自己的日历仍按本机时间显示。")
+    }
+    var dualZonesStoppedNote: String {
+        text("Time zone sync is off. Your partner can see that it's off and keeps this last zone for now. To keep showing one zone, pick it above.",
+             "你已关闭时区同步。对方会看到你关闭了，暂时按最后一次的这个时区显示。想让对方一直看到某个时区，可以在上面选一个固定。")
     }
     var dualZonesOwnNotShared: String { text("Not shared", "未同步") }
     var dualZonesNotSharedNote: String {
@@ -278,14 +283,16 @@ struct ShareCalStrings {
         switch section {
         case .unpaired: nil
         case .following: dualZonesFollowingNote
-        case .still(shown: nil): dualZonesNotSharedNote
-        case .still: dualZonesStillNote
+        case .pinned: dualZonesPinnedNote
+        case .stopped: dualZonesStoppedNote
+        case .notShared: dualZonesNotSharedNote
         }
     }
     var dualZonesSync: String { text("Zone sync", "时区同步") }
     var dualZonesOverridden: String { text("Overridden", "已手动覆盖") }
     var dualZonesRestore: String { text("Resume sync", "恢复同步") }
     var dualZonesNotSynced: String { text("Not synced", "对方未同步") }
+    var dualZonesPartnerStopped: String { text("Sync turned off", "对方已关闭同步") }
     var dualZonesRemind: String { text("Remind", "提醒同步") }
     var dualZonesReminded: String { text("Reminded", "已提醒") }
 
@@ -303,10 +310,13 @@ struct ShareCalStrings {
         switch (status, manual.map(city)) {
         case (.synced, _):
             return nil
-        case (.overridden(let reported?), _):
+        case (.overridden(let reported?, _), _):
             return text("Your partner is actually in \(city(reported)). This override applies to this device only.",
                         "对方当前实际为\(city(reported))，这里只在本机覆盖显示。")
-        case (.overridden(nil), let chosen):
+        case (.overridden(nil, partnerStopped: true), let chosen):
+            return text("Your partner turned off time zone sync. \(chosen ?? "") (your choice) is shown.",
+                        "对方关闭了时区同步，这里显示的是你手动设置的\(chosen ?? "")。")
+        case (.overridden(nil, partnerStopped: false), let chosen):
             return text("Your partner hasn't synced for over 7 days. \(chosen ?? "") (your choice) is shown.",
                         "对方已超过 7 天没有同步时区，这里显示的是你手动设置的\(chosen ?? "")。")
         case (.notSynced(.neverReported), let chosen?):
@@ -315,6 +325,12 @@ struct ShareCalStrings {
         case (.notSynced(.neverReported), nil):
             return text("Your partner hasn't synced a time zone yet. You can choose one for now; it corrects itself once they turn on \(dualZonesFollowDevice).",
                         "对方还没有同步时区。可以先手动选择；对方打开「\(dualZonesFollowDevice)」后会自动校准。")
+        case (.notSynced(.stopped), let chosen?):
+            return text("Your partner turned off time zone sync, so \(chosen), which you chose, is used. It corrects itself once they turn it back on.",
+                        "对方关闭了时区同步，已应用你手动设置的\(chosen)。对方重新打开后会自动校准。")
+        case (.notSynced(.stopped(let last)), nil):
+            return text("Your partner turned off time zone sync, so the last zone (\(city(last))) is shown. It corrects itself once they turn it back on.",
+                        "对方关闭了时区同步，暂按上次的\(city(last))显示。对方重新打开后会自动校准。")
         case (.notSynced(.expired), let chosen?):
             return text("Your partner hasn't synced for over 7 days, so \(chosen) (your choice) is shown. It corrects itself once they open OurDays.",
                         "对方已超过 7 天没有同步时区，已应用你手动设置的\(chosen)。对方打开 OurDays 后会自动校准。")

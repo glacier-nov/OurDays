@@ -173,10 +173,11 @@ private struct DualZoneSettingsView: View {
                 Toggle(strings.dualZonesFollowDevice, isOn: followsDevice)
                     .accessibilityIdentifier("dual-zones-follow-system")
             }
-            if case .still(let shown) = section {
+            if section.offersFixedZone {
+                let shown = section.shownIdentifier
                 let shownZone = shown.flatMap { TimeZone(identifier: $0) }
                 NavigationLink {
-                    RegionZonePicker(selected: shownZone, member: .viewer) { zone in
+                    RegionZonePicker(selected: section.fixedIdentifier.flatMap { TimeZone(identifier: $0) }, member: .viewer) { zone in
                         guard revision == settings.calendarDisplayRevision,
                               zone.identifier != settings.ownZonePin else { return }
                         settings.setOwnZoneMode(.pinned(zone.identifier))
@@ -235,30 +236,31 @@ private struct DualZoneSettingsView: View {
         switch status {
         case .synced(let reportedAt): strings.dualZonesSynced(reportedAt: reportedAt, now: now)
         case .overridden: strings.dualZonesOverridden
+        case .notSynced(.stopped): strings.dualZonesPartnerStopped
         case .notSynced: strings.dualZonesNotSynced
         }
     }
 
     @ViewBuilder
     private func statusAction(_ status: PartnerZoneStatus, now: Date) -> some View {
-        switch status {
-        case .synced:
-            EmptyView()
-        case .overridden:
+        if case .overridden = status {
             Button(strings.dualZonesRestore) {
                 guard revision == settings.calendarDisplayRevision else { return }
                 settings.calendarDisplay.restorePartnerSync()
             }
             .accessibilityIdentifier("dual-zones-restore")
-        case .notSynced(.neverReported):
-            // They may not have turned following on, or their app is too old for the reminder push.
+        }
+        switch status.reminder {
+        case nil:
+            EmptyView()
+        case .shareSheet:
             ShareLink(item: strings.dualZonesShareMessage(
                 appStoreURL: PairingInviteMessagePolicy.anyRegionAppStoreURL.absoluteString
             )) {
                 Text(strings.dualZonesRemind)
             }
             .accessibilityIdentifier("dual-zones-remind")
-        case .notSynced(.expired):
+        case .push:
             let reminded = settings.zoneSyncReminderSentAt.map { PartnerNudgePolicy.isSameReminderDay($0, now) } ?? false
             Button {
                 remindPartner()

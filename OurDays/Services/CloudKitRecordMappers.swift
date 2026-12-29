@@ -203,7 +203,8 @@ enum MemberProfileDisplayPolicy {
             .flatMap { MemberAvatarPolicy.normalized($0.avatar) }
     }
 
-    /// The partner's most recently confirmed zone; nil until their app reports one.
+    /// The partner's most recently confirmed zone; nil until their app reports one. A member
+    /// has a single profile record, so no older report can hide a stopped one (dated 1970).
     static func partnerZoneReport(
         from profiles: [CloudKitMemberProfile],
         partnerID: String?

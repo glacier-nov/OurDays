@@ -16,16 +16,26 @@ struct CalendarDisplayZones: Equatable {
 struct ZoneReport: Codable, Equatable {
     /// A report nobody confirmed for longer than this no longer counts as current.
     static let staleAfter: TimeInterval = 7 * 24 * 60 * 60
+    /// The time that says sharing was turned off. A stopped report is never fresh, so it is
+    /// handled everywhere as one nobody confirms any more.
+    static let stoppedAt = Date(timeIntervalSince1970: 0)
 
     let identifier: String
     let reportedAt: Date
+
+    /// The last zone shared before sharing was turned off.
+    static func stopped(_ identifier: String) -> ZoneReport {
+        ZoneReport(identifier: identifier, reportedAt: stoppedAt)
+    }
+
+    var isStopped: Bool { reportedAt == Self.stoppedAt }
 
     /// Nil when this system doesn't know the identifier.
     var zone: TimeZone? { TimeZone(identifier: identifier) }
 
     /// A time ahead of this device's clock counts as fresh.
     func isFresh(now: Date) -> Bool {
-        now.timeIntervalSince(reportedAt) <= Self.staleAfter
+        !isStopped && now.timeIntervalSince(reportedAt) <= Self.staleAfter
     }
 }
 
@@ -35,13 +45,27 @@ enum PartnerZoneStatus: Equatable {
     enum Missing: Equatable {
         case neverReported
         case expired(TimeZone)
+        /// They turned sharing off; this is the last zone they shared.
+        case stopped(TimeZone)
     }
 
     case synced(reportedAt: Date)
     /// My own choice is shown instead; `reported` is where they are, nil when that is
-    /// unknown or no longer current.
-    case overridden(reported: TimeZone?)
+    /// unknown or no longer current, `partnerStopped` when that is because they turned it off.
+    case overridden(reported: TimeZone?, partnerStopped: Bool = false)
     case notSynced(Missing)
+
+    enum Reminder: Equatable { case push, shareSheet }
+
+    /// How the partner can be asked to sync; nil when there is no need to.
+    var reminder: Reminder? {
+        switch self {
+        case .synced, .overridden: nil
+        // Their app may be too old for the push, or they never turned following on.
+        case .notSynced(.neverReported): .shareSheet
+        case .notSynced(.expired), .notSynced(.stopped): .push
+        }
+    }
 }
 
 /// The partner's zone follows their reports (calendar-ux-fixes decision 0008). What I
@@ -81,9 +105,10 @@ struct CalendarDisplayPreferences: Codable {
         // A choice next to a fresh report without an override only happens when this
         // device's clock went back; calling it an override keeps the way out visible.
         if isOverriding || (manualPartnerZone != nil && fresh != nil) {
-            return .overridden(reported: fresh)
+            return .overridden(reported: fresh, partnerStopped: partnerReport?.isStopped == true)
         }
         guard let report = partnerReport, let zone = report.zone else { return .notSynced(.neverReported) }
+        if report.isStopped { return .notSynced(.stopped(zone)) }
         return fresh == nil ? .notSynced(.expired(zone)) : .synced(reportedAt: report.reportedAt)
     }
 

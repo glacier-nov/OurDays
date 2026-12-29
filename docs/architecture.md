@@ -28,7 +28,7 @@ CloudKit Schema 定义在 [`CloudKit/ShareCalSchema.ckdb`](../CloudKit/ShareCalS
 | --- | --- | --- |
 | `CoupleSpace` | 根记录 `couple-space-root`，存 `ownerMemberID`、`schemaVersion`、`createdAt`，`CKShare` 挂在其上 | 自己写自己的私有 zone |
 | `EventMirror` | 系统日历镜像，`recordName = mirrorKey`，含全局可见性、`deletedAt` 墓碑与跨设备去重键 `stableKey` | 自己各设备写自己的私有 zone；对方只读 |
-| `MemberProfile` | 昵称与头像（图片 `BYTES` / 文字 / 底色），按最新修改时间收敛；打开「跟随系统时区」或手动固定后，另存想让对方看到的时区与确认时间（`timeZoneIdentifier`、`timeZoneReportedAt`，默认不写），时区变化时写入，不变时最多每 24 小时确认一次 | 自己写自己的私有 zone |
+| `MemberProfile` | 昵称与头像（图片 `BYTES` / 文字 / 底色），按最新修改时间收敛；打开「跟随系统时区」或手动固定后，另存想让对方看到的时区与确认时间（`timeZoneIdentifier`、`timeZoneReportedAt`，默认不写），时区变化时写入，不变时最多每 24 小时确认一次；关闭后保留时区，把确认时间写成 1970-01-01 表示已关闭，之后不再写 | 自己写自己的私有 zone |
 | `EventInvitation` | 日程邀请与状态（待处理 / 已接受 / 已拒绝 / 已取消）；**配对前历史日历申请**也复用此类型传输，以 `history-access-request:` `recordName` 前缀区分 | 发起方写自己的私有 zone；回应方把状态写回发起方的共享 zone |
 | `EventComment` | 日程评论，`eventMirrorID` 指向 `mirrorKey`（共同日程指向邀请 ID），支持编辑、删除与已读状态 | 评自己的日程写自己的 zone；评对方的日程写对方的共享 zone |
 | `PartnerNudge` | 临时提醒信箱记录（`nudge:<kind>:<邀请记录名>`，提醒同步时区用 `nudge:time-zone-sync:<UTC 日期>`；仅存 `kind` 与 `text`），用于触发对方私有库的即时可见推送；接收方在启动时自动清理超过 7 天的记录，解除配对时一并清光 | 发送方在保存邀请或回应后，或点「提醒同步」时，写入**对方的共享 zone** |
