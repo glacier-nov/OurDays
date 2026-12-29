@@ -28,16 +28,16 @@ CloudKit Schema 定义在 [`CloudKit/ShareCalSchema.ckdb`](../CloudKit/ShareCalS
 | --- | --- | --- |
 | `CoupleSpace` | 根记录 `couple-space-root`，存 `ownerMemberID`、`schemaVersion`、`createdAt`，`CKShare` 挂在其上 | 自己写自己的私有 zone |
 | `EventMirror` | 系统日历镜像，`recordName = mirrorKey`，含全局可见性、`deletedAt` 墓碑与跨设备去重键 `stableKey` | 自己各设备写自己的私有 zone；对方只读 |
-| `MemberProfile` | 昵称与头像（图片 `BYTES` / 文字 / 底色），按最新修改时间收敛 | 自己写自己的私有 zone |
+| `MemberProfile` | 昵称与头像（图片 `BYTES` / 文字 / 底色），按最新修改时间收敛；另存想让对方看到的时区与确认时间（`timeZoneIdentifier`、`timeZoneReportedAt`），时区变化时写入，不变时最多每 24 小时确认一次 | 自己写自己的私有 zone |
 | `EventInvitation` | 日程邀请与状态（待处理 / 已接受 / 已拒绝 / 已取消）；**配对前历史日历申请**也复用此类型传输，以 `history-access-request:` `recordName` 前缀区分 | 发起方写自己的私有 zone；回应方把状态写回发起方的共享 zone |
 | `EventComment` | 日程评论，`eventMirrorID` 指向 `mirrorKey`（共同日程指向邀请 ID），支持编辑、删除与已读状态 | 评自己的日程写自己的 zone；评对方的日程写对方的共享 zone |
-| `PartnerNudge` | 临时提醒信箱记录（`nudge:<kind>:<邀请记录名>`，仅存 `kind` 与 `text` 标题），用于触发对方私有库的即时可见推送；接收方在启动时自动清理超过 7 天的记录，解除配对时一并清光 | 发送方在保存邀请或回应后，写入**对方的共享 zone** |
+| `PartnerNudge` | 临时提醒信箱记录（`nudge:<kind>:<邀请记录名>`，提醒同步时区用 `nudge:time-zone-sync:<UTC 日期>`；仅存 `kind` 与 `text`），用于触发对方私有库的即时可见推送；接收方在启动时自动清理超过 7 天的记录，解除配对时一并清光 | 发送方在保存邀请或回应后，或点「提醒同步」时，写入**对方的共享 zone** |
 | `CalendarAccessRequest` | Schema 已声明并用作本地 SwiftData 模型；云端实际由带前缀的 `EventInvitation` 记录传输（避免额外部署独立同步链路） | 同 `EventInvitation` |
 | `cloudkit.share` | CloudKit 系统共享记录，挂载于 `couple-space-root`；常规账户用链接共享，中国大陆地区账户自动切换仅受邀者共享（iOS 26 / macOS 26 开启 `allowsAccessRequests`） | 自己创建与删除 |
 
 ### 仅自己设备可见的私有区 `OwnDevices`（1 个自定义类型）
 
-- **`OwnSettings`**：放在不共享的独立私有 zone `OwnDevices` 中，存放 JSON `payload`（`OwnRelayedSettings`）与 `updatedAt`。用于在同一 Apple ID 的 iPhone、Mac 等自有设备间按字段最新时间戳接力：对方备注名与头像覆盖、所选日历（按 `EKSource.title` + 日历标题匹配）、全局默认可见性、App 语言、动态 Tab 最后查看时间、配对日与确认时间戳、解除配对时间戳以及 Mac 自主上传标记。对方完全无法读取。
+- **`OwnSettings`**：放在不共享的独立私有 zone `OwnDevices` 中，存放 JSON `payload`（`OwnRelayedSettings`）与 `updatedAt`。用于在同一 Apple ID 的 iPhone、Mac 等自有设备间按字段最新时间戳接力：对方备注名与头像覆盖、所选日历（按 `EKSource.title` + 日历标题匹配）、全局默认可见性、App 语言、动态 Tab 最后查看时间、配对日与确认时间戳、解除配对时间戳、Mac 自主上传标记以及是否为对方固定时区。对方完全无法读取。
 
 ### 仅本地 SwiftData（不上云）
 
@@ -101,6 +101,7 @@ OurDays/
 │   │   ├── SyncPolicies.swift             前台节流、增量上传、重装墓碑对账、30 天清理与后台刷新
 │   │   ├── CloudKitPolicies.swift         写入去向、共享层级、地区回退、加入请求、PartnerNudge 与解绑清理
 │   │   ├── OwnSettingsRelayPolicies.swift OwnDevices 跨设备设置合并、日历匹配、配对日与第二设备续用策略
+│   │   ├── OwnZoneReportPolicy.swift      何时上报自己的时区、多台设备谁来写、保存后如何结算
 │   │   ├── DirectDistributionPolicies.swift Mac DMG 更新源校验、版本比较与弹窗频控策略
 │   │   ├── InvitationAndAccessRequestPolicies.swift 邀请时效/撤销/重传、历史申请、配对日与共享窗口
 │   │   ├── CommentPolicies.swift          评论线程锚点、详情页评论资格与红点逻辑

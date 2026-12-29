@@ -37,7 +37,9 @@ DEFINE SCHEMA
         updatedAt TIMESTAMP QUERYABLE SORTABLE,
         avatarImage BYTES,
         avatarText STRING,
-        avatarBackground STRING
+        avatarBackground STRING,
+        timeZoneIdentifier STRING,
+        timeZoneReportedAt TIMESTAMP
     );
 
     RECORD TYPE EventInvitation (

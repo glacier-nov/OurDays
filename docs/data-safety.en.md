@@ -11,8 +11,8 @@ This document explains where OurDays stores your data, what happens on updates, 
 Your data lives in only two places — **no independent server ever touches it, and the developer cannot see anyone's data**:
 
 - **Your own Apple iCloud private database**:
-  - `CoupleSpace` zone: stores your mirrored calendar events (`EventMirror`), profile (`MemberProfile`), shared interactions (`EventInvitation`, `EventComment`, `PartnerNudge`), and root record `couple-space-root`. One `CKShare` exposes this zone read-only to your paired partner; your partner can only write back responses directed at you (comments on your events, invitation/history replies, and lightweight `PartnerNudge` push records).
-  - `OwnDevices` zone: stores an unshared `OwnSettings` record that relays your personal preferences (partner note & avatar override, selected calendars, global default visibility, language, pairing day) strictly across devices signed into **your own Apple ID** (such as your iPhone and Mac). **Your partner cannot read this zone.**
+  - `CoupleSpace` zone: stores your mirrored calendar events (`EventMirror`), nickname, avatar and time zone (`MemberProfile`; the zone you fixed if "Follow device time zone" is off), shared interactions (`EventInvitation`, `EventComment`, `PartnerNudge`), and root record `couple-space-root`. One `CKShare` exposes this zone read-only to your paired partner; your partner can only write back responses directed at you (comments on your events, invitation/history replies, and lightweight `PartnerNudge` push records).
+  - `OwnDevices` zone: stores an unshared `OwnSettings` record that relays your personal preferences (partner note & avatar override, selected calendars, global default visibility, language, pairing day, whether your time zone is fixed) strictly across devices signed into **your own Apple ID** (such as your iPhone and Mac). **Your partner cannot read this zone.**
 - **On-device local cache**: SwiftData is used purely as a local cache (`cloudKitDatabase: .none`), with settings and pairing state in `UserDefaults`.
 
 **About your system calendars & visibility**:

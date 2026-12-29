@@ -14,9 +14,9 @@ OurDays accesses only the calendars you explicitly select after granting calenda
 
 OurDays also stores the following in your own iCloud account:
 
-- **Shared couple space (`CoupleSpace` zone)**: app-created event invitations and pre-pairing history requests, event comments and read state, basic profile information (nickname, avatar photo or text, and avatar color), and the iCloud account identifier (`userRecordID`) needed for CloudKit sharing (the app never displays your email address or phone number).
-- **Server-free push inbox (`PartnerNudge`)**: when you send or respond to an invitation, the app writes a minimal nudge record (event type and invitation title only) into your partner's shared zone so Apple iCloud can deliver an immediate visible push notification. These records are **automatically purged after 7 days** by the receiver and deleted immediately on unpairing.
-- **Same-Apple-ID settings relay (`OwnDevices` zone)**: relays your personal preferences (partner note, selected calendars, global default visibility, app language, and pairing day) across your own iPhone and Mac signed into the same Apple ID. This zone is **never shared** and cannot be read by your partner.
+- **Shared couple space (`CoupleSpace` zone)**: app-created event invitations and pre-pairing history requests, event comments and read state, basic profile information (nickname, avatar photo or text, and avatar color), your device's time zone (only the zone identifier and when it was confirmed, never your location; if you turn off "Follow device time zone", the zone you fixed instead), and the iCloud account identifier (`userRecordID`) needed for CloudKit sharing (the app never displays your email address or phone number).
+- **Server-free push inbox (`PartnerNudge`)**: when you send or respond to an invitation, or remind your partner to sync their time zone, the app writes a minimal nudge record (event type and invitation title only; a time zone reminder holds just its type) into your partner's shared zone so Apple iCloud can deliver an immediate visible push notification. These records are **automatically purged after 7 days** by the receiver and deleted immediately on unpairing.
+- **Same-Apple-ID settings relay (`OwnDevices` zone)**: relays your personal preferences (partner note, selected calendars, global default visibility, app language, pairing day, and whether your time zone is fixed) across your own iPhone and Mac signed into the same Apple ID. This zone is **never shared** and cannot be read by your partner.
 
 ## How Data Is Stored
 
