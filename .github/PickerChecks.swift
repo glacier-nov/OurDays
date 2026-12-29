@@ -54,7 +54,20 @@ final class PickerChecks: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 15))
         if name.contains("Chinese") || name.contains("Narrow") { shot("diag-toggle") }
         if reset {
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            XCTAssertTrue(toggle.wait(for: \.isHittable, toEqual: true, timeout: 15))
+            shot("setup")
+            let control = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5))
+            let picker = element("dual-zones-picker")
+            if !picker.exists {
+                control.tap()
+                if !picker.waitForExistence(timeout: 15) {
+                    shot("first-tap")
+                    print("SETUP_TRACE", toggle.value ?? "unknown")
+                    // Only retry setup if still off. Never toggle off an existing selection.
+                    if toggle.value as? String == "0" && toggle.isHittable { control.tap() }
+                }
+            }
+            shot("enabled")
         }
         XCTAssertTrue(element("dual-zones-picker").waitForExistence(timeout: 15))
     }
