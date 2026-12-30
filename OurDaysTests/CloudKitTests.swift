@@ -1404,6 +1404,37 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
         XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalCheckSmokeCalendar"]), true)
         XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalUncheckSmokeCalendar"]), false)
         XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldRemoveSmokeCalendar(arguments: ["-ShareCalRemoveSmokeCalendar"]))
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldCheckOnlySmokeCalendar(arguments: ["-ShareCalCheckOnlySmokeCalendar"]))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalCheckOnlySmokeCalendar"]))
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.probeSmokeCalendarEventTitle(arguments: ["-ShareCalProbeSmokeCalendar", "Trip"]), "Trip")
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.probeSmokeCalendarEventTitle(arguments: arguments))
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldReportMemberIDAndExit(arguments: ["-ShareCalReportMemberIDAndExit"]))
+        XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.shouldReportMemberIDAndExit(arguments: arguments))
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldAwaitShareCalCalendarAndExit(arguments: ["-ShareCalAwaitShareCalCalendarAndExit"]))
+        XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.shouldAwaitShareCalCalendarAndExit(arguments: arguments))
+    }
+
+    /// The two-devices smoke fails on a twin: a second live record of one event, which the
+    /// partner would see twice.
+    func testLiveTwinsAreOtherLiveRecordsOfTheSameEvent() {
+        func record(_ key: String, stableKey: String?, isDeleted: Bool = false) -> EventMirror {
+            EventMirror(
+                ownerMemberID: "_me", mirrorKey: key, sourceCalendarID: "smoke", sourceCalendarTitle: "Smoke",
+                occurrenceStartDate: .distantPast, startDate: .distantPast, endDate: .distantPast, isAllDay: false,
+                timeZoneIdentifier: "Asia/Shanghai", title: "Trip", location: nil, notes: nil, urlString: nil,
+                calendarColorHex: "#FF2D55", visibilityRawValue: EventVisibility.fullDetails.rawValue,
+                deletedAt: isDeleted ? .distantPast : nil, cloudKitRecordName: key, stableKey: stableKey
+            )
+        }
+        let records = [
+            record("a", stableKey: "s1:x", isDeleted: true), record("b", stableKey: "s1:x"),
+            record("c", stableKey: "s1:x", isDeleted: true), record("d", stableKey: "s1:y"),
+            record("e", stableKey: nil), record("f", stableKey: ""), record("g", stableKey: "")
+        ]
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: "a", in: records), 1)
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: "b", in: records), 0)
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: "f", in: records), 0, "an empty key says nothing")
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: "missing", in: records), 0)
     }
 
     func testParsesSeriesSmokeArguments() {
@@ -1435,6 +1466,8 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
             ("-ShareCalSeedCalendarEvent", ShareCalLaunchDiagnosticPolicy.shouldSeedCalendarEvent(arguments:)),
             ("-ShareCalStopICloudSharing", ShareCalLaunchDiagnosticPolicy.shouldRunStopSharingProbe(arguments:)),
             ("-ShareCalSharedReadProbe", ShareCalLaunchDiagnosticPolicy.shouldRunSharedReadProbe(arguments:)),
+            ("-ShareCalDeleteICloudData", ShareCalLaunchDiagnosticPolicy.shouldDeleteICloudData(arguments:)),
+            ("-ShareCalWatchOwnZone", ShareCalLaunchDiagnosticPolicy.shouldWatchOwnZone(arguments:)),
             ("-ShareCalProbeOwnZone", ShareCalLaunchDiagnosticPolicy.shouldProbeOwnZone(arguments:)),
         ]
 
@@ -1442,6 +1475,39 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
             XCTAssertTrue(row.isOn(["ShareCal", row.flag]), row.flag)
             XCTAssertFalse(row.isOn(["ShareCal"] + rows.map(\.flag).filter { $0 != row.flag }), row.flag)
         }
+    }
+
+    func testParsesTwinsActionAndSmokeUID() {
+        let twins = ShareCalLaunchDiagnosticPolicy.twins(arguments: ["ShareCal", "-ShareCalTwins", "probe-pair", "Trip"])
+        XCTAssertEqual(twins?.action, .probePair)
+        XCTAssertEqual(twins?.title, "Trip")
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.twins(arguments: ["-ShareCalTwins", "probe-pair"]))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.twins(arguments: ["-ShareCalTwins", "unknown", "Trip"]))
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeUID(inNotes: "Bring tickets\nSmoke UID: A-1"), "A-1")
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeUID(inNotes: "My Smoke UID: A-1"))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeUID(inNotes: nil))
+    }
+
+    func testParsesDeviceMove() {
+        func move(_ values: String...) -> (moment: ShareCalLaunchDiagnosticPolicy.MoveMoment, zone: String)? {
+            ShareCalLaunchDiagnosticPolicy.deviceMove(arguments: ["ShareCal", "-ShareCalMoveDevice"] + values)
+        }
+        XCTAssertEqual(move("background", "Europe/London")?.moment, .background)
+        XCTAssertEqual(move("foreground", "Europe/London")?.zone, "Europe/London")
+        XCTAssertNil(move("sometime", "Europe/London"))
+        XCTAssertNil(move("foreground", "Nowhere/Land"))
+        XCTAssertNil(move("foreground"))
+    }
+
+    func testParsesOwnZoneModeToSet() {
+        func mode(_ value: String) -> OwnZoneReportPolicy.Mode? {
+            ShareCalLaunchDiagnosticPolicy.ownZoneMode(arguments: ["ShareCal", "-ShareCalSetOwnZone", value])
+        }
+        XCTAssertEqual(mode("following"), .following)
+        XCTAssertEqual(mode("off"), .off)
+        XCTAssertEqual(mode("Europe/London"), .pinned("Europe/London"))
+        XCTAssertNil(mode("Nowhere/Land"))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.ownZoneMode(arguments: ["ShareCal", "-ShareCalSetOwnZone"]))
     }
 
     func testParsesAcceptShareURLArgumentValue() {

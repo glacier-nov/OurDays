@@ -1884,6 +1884,18 @@ final class CloudKitCoupleSpaceService {
         }
     }
 
+    /// Test-harness only (`-ShareCalTwins`): my live event records with this title, each as
+    /// `name#change tag`. A tag that stays the same means nobody wrote that record again.
+    func ownEventRecordsForProbe(title: String) async throws -> [String] {
+        try await fetchRecords(recordType: EventMirrorRecordMapper.recordType, in: zoneID, database: privateDatabase)
+            .filter {
+                $0[EventMirrorRecordMapper.Key.title] as? String == title
+                    && $0[EventMirrorRecordMapper.Key.deletedAt] as? Date == nil
+            }
+            .map { "\($0.recordID.recordName)#\($0.recordChangeTag ?? "none")" }
+            .sorted()
+    }
+
     /// Test-harness only (`-ShareCalPurgeSmokeTestData`): deletes EVERY comment and
     /// invitation / history-access-request record from my private zone, so a smoke run on
     /// the reused test accounts starts without the threads of earlier runs. Event mirrors

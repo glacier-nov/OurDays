@@ -76,7 +76,7 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDays \
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
-# 或直接以 Mac Catalyst 运行 588 个单元测试（无需启动模拟器，与 PR CI 一致）
+# 或直接以 Mac Catalyst 运行 592 个单元测试（无需启动模拟器，与 PR CI 一致）
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=macOS,variant=Mac Catalyst' test
 ```

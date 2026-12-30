@@ -107,6 +107,10 @@ enum ShareCalLaunchDiagnosticPolicy {
     /// who my partner is, to check that the zone is there only for that one person. DEBUG
     /// builds only.
     static let probeOwnZoneArgument = "-ShareCalProbeOwnZone"
+    /// Set the zone my partner sees the way the settings page does, sync, then log the same
+    /// line as the probe: `following`, `off`, or the identifier of a zone to fix. DEBUG
+    /// builds only.
+    static let setOwnZoneArgument = "-ShareCalSetOwnZone"
     /// Unchecked-calendar smoke (pairing-sync-integrity decision 0026): create the throwaway
     /// `smokeCalendarTitle` calendar holding one event with this title, a location and
     /// notes, and check it the way Settings does, WITHOUT syncing. DEBUG builds only.
@@ -119,6 +123,62 @@ enum ShareCalLaunchDiagnosticPolicy {
     /// Either side: sync, then log what the cloud and this device hold for the record with
     /// this mirror key: whether it is deleted, and every field that says what the event is.
     static let probeEventRecordArgument = "-ShareCalProbeEventRecord"
+    /// Two-devices-of-one-Apple-ID smoke (`Scripts/same-account-smoke.sh`). Check the
+    /// throwaway calendar and uncheck every other one, then sync, so that the next
+    /// unchecking is of the last calendar. DEBUG builds only, like the ones below.
+    static let checkOnlySmokeCalendarArgument = "-ShareCalCheckOnlySmokeCalendar"
+    /// Wait until iCloud Calendar has brought the throwaway calendar with the event of this
+    /// title to this device, sync, then log whether the calendar is checked here.
+    static let probeSmokeCalendarArgument = "-ShareCalProbeSmokeCalendar"
+    /// `-ShareCalTwins <action> <event title>`: one invitation in two calendars of one name
+    /// (pairing-sync-integrity decision 0024). Every action but `seed` and `probe-partner`
+    /// first waits until this device's calendars are as the step before left them; all of
+    /// them end with a sync and a line saying how many records and events there are.
+    static let twinsArgument = "-ShareCalTwins"
+    enum TwinsAction: String {
+        /// Make the two calendars, each with the event, and check both.
+        case seed
+        /// Check the two calendars my other device made.
+        case check
+        /// Move the event one hour later in one of the calendars.
+        case move
+        /// Delete the event that wasn't moved.
+        case delete
+        case probePair = "probe-pair"
+        case probeMoved = "probe-moved"
+        case probeSingle = "probe-single"
+        /// The partner has no such calendars, only what I share.
+        case probePartner = "probe-partner"
+    }
+    /// EventKit gives every event an app saves its own UID, so no script can put one
+    /// invitation in two calendars. DEBUG builds read the UID from a line of the notes
+    /// instead where a smoke event has one; everything after that is the real thing.
+    static let smokeUIDPrefix = "Smoke UID: "
+    /// Log a hash of the signed-in Apple ID's member ID and quit before the app does anything
+    /// else, so a script can refuse to run on the wrong account.
+    static let reportMemberIDAndExitArgument = "-ShareCalReportMemberIDAndExit"
+    /// Ask for calendar access, wait until iCloud Calendar has brought the ShareCal calendar,
+    /// log how many there are and quit. An app started before that makes a second one.
+    static let awaitShareCalCalendarAndExitArgument = "-ShareCalAwaitShareCalCalendarAndExit"
+    /// How long to wait for iCloud Calendar to bring a calendar to this device.
+    static let calendarArrivalTimeout: TimeInterval = 600
+    /// Delete everything this Apple ID has in OurDays' iCloud, the way the button in Settings
+    /// does. For the smoke scripts: a pairing made after it holds nothing from newer versions.
+    static let deleteICloudDataArgument = "-ShareCalDeleteICloudData"
+    /// Log the time zone my partner reads in the cloud whenever it changes, without syncing,
+    /// so what is logged was written by the app's own syncs (`Scripts/zone-change-smoke.sh`).
+    static let watchOwnZoneArgument = "-ShareCalWatchOwnZone"
+    /// `-ShareCalMoveDevice <foreground|background> <zone>`: this phone lands in another time
+    /// zone, for this process only: `TZ` is where Foundation looks first, also when the app
+    /// has it read the system zone anew. The simulators have no clock of their own, and
+    /// theirs is the whole Mac's.
+    static let moveDeviceArgument = "-ShareCalMoveDevice"
+    enum MoveMoment: String {
+        /// While the app is on screen.
+        case foreground
+        /// Right after the app left the screen, before iOS suspends it.
+        case background
+    }
     static let smokeCalendarTitle = "OurDays Smoke Calendar"
     static let smokeCalendarEventLocation = "Smoke Location"
     static let smokeCalendarEventNotes = "Smoke Notes"
@@ -142,6 +202,50 @@ enum ShareCalLaunchDiagnosticPolicy {
 
     static func shouldProbeOwnZone(arguments: [String]) -> Bool {
         arguments.contains(probeOwnZoneArgument)
+    }
+
+    static func shouldDeleteICloudData(arguments: [String]) -> Bool {
+        arguments.contains(deleteICloudDataArgument)
+    }
+
+    static func shouldWatchOwnZone(arguments: [String]) -> Bool {
+        arguments.contains(watchOwnZoneArgument)
+    }
+
+    static func deviceMove(arguments: [String]) -> (moment: MoveMoment, zone: String)? {
+        guard let index = arguments.firstIndex(of: moveDeviceArgument), index + 2 < arguments.count,
+              let moment = MoveMoment(rawValue: arguments[index + 1]),
+              TimeZone(identifier: arguments[index + 2]) != nil else { return nil }
+        return (moment, arguments[index + 2])
+    }
+
+    static func ownZoneMode(arguments: [String]) -> OwnZoneReportPolicy.Mode? {
+        guard let value = value(after: setOwnZoneArgument, arguments: arguments) else { return nil }
+        switch value {
+        case "following": return .following
+        case "off": return .off
+        default: return TimeZone(identifier: value) == nil ? nil : .pinned(value)
+        }
+    }
+
+    static func ownZoneModeDescription(_ mode: OwnZoneReportPolicy.Mode?) -> String {
+        switch mode {
+        case nil: "none"
+        case .off: "off"
+        case .following: "following"
+        case .pinned(let identifier): "pinned:\(identifier)"
+        }
+    }
+
+    /// What this device shows of the partner's zone, in one word for a script.
+    static func partnerZoneDescription(_ display: CalendarDisplayPreferences, now: Date) -> String {
+        switch display.partnerZoneStatus(now: now) {
+        case .synced: "synced:\(display.partnerZone?.identifier ?? "none")"
+        case .overridden: "overridden"
+        case .notSynced(.neverReported): "neverReported"
+        case .notSynced(.expired(let zone)): "expired:\(zone.identifier)"
+        case .notSynced(.stopped(let zone)): "stopped:\(zone.identifier)"
+        }
     }
 
     static func shouldRunSharedReadProbe(arguments: [String]) -> Bool {
@@ -282,6 +386,42 @@ enum ShareCalLaunchDiagnosticPolicy {
     static func smokeCalendarSelection(arguments: [String]) -> Bool? {
         if arguments.contains(uncheckSmokeCalendarArgument) { return false }
         return arguments.contains(checkSmokeCalendarArgument) ? true : nil
+    }
+
+    static func shouldCheckOnlySmokeCalendar(arguments: [String]) -> Bool {
+        arguments.contains(checkOnlySmokeCalendarArgument)
+    }
+
+    static func probeSmokeCalendarEventTitle(arguments: [String]) -> String? {
+        value(after: probeSmokeCalendarArgument, arguments: arguments)
+    }
+
+    static func twins(arguments: [String]) -> (action: TwinsAction, title: String)? {
+        guard let index = arguments.firstIndex(of: twinsArgument), arguments.indices.contains(index + 2),
+              let action = TwinsAction(rawValue: arguments[index + 1]) else { return nil }
+        return (action, arguments[index + 2])
+    }
+
+    static func smokeUID(inNotes notes: String?) -> String? {
+        notes?.split(whereSeparator: \.isNewline)
+            .first { $0.hasPrefix(smokeUIDPrefix) }
+            .map { String($0.dropFirst(smokeUIDPrefix.count)) }
+    }
+
+    static func shouldReportMemberIDAndExit(arguments: [String]) -> Bool {
+        arguments.contains(reportMemberIDAndExitArgument)
+    }
+
+    static func shouldAwaitShareCalCalendarAndExit(arguments: [String]) -> Bool {
+        arguments.contains(awaitShareCalCalendarAndExitArgument)
+    }
+
+    /// Live records of the same event under another name: what the partner would see twice.
+    static func liveTwinCount(of key: String, in records: [EventMirror]) -> Int {
+        guard let stableKey = records.first(where: { $0.mirrorKey == key })?.stableKey, !stableKey.isEmpty else {
+            return 0
+        }
+        return records.filter { $0.mirrorKey != key && $0.stableKey == stableKey && $0.deletedAt == nil }.count
     }
 
     static func shouldRemoveSmokeCalendar(arguments: [String]) -> Bool {

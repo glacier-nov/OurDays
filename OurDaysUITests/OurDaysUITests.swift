@@ -1,3 +1,4 @@
+import Vision
 import XCTest
 
 final class OurDaysUITests: XCTestCase {
@@ -247,6 +248,123 @@ final class OurDaysUITests: XCTestCase {
 
         XCTAssertTrue(commentAppeared, "Opening my own event must show the partner's comment ('\(commentBody)').")
         XCTAssertTrue(replyAppeared, "Opening my own event must offer a reply field.")
+    }
+
+    /// Answers the notification prompt a fresh install shows, for Scripts/zone-change-smoke.sh:
+    /// until someone does, the app counts as inactive and holds its zone back.
+    func testAnswersTheNotificationPrompt() throws {
+        guard ProcessInfo.processInfo.environment["SHARECAL_SMOKE_UI"] != nil else {
+            throw XCTSkip("Runs only inside the smoke scripts.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["-ShareCalSeedProfileName", ProcessInfo.processInfo.environment["SHARECAL_SMOKE_NAME"] ?? "SmokePartner"]
+        app.launch()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        _ = springboard.alerts.firstMatch.waitForExistence(timeout: 20)
+        for _ in 0..<4 { dismissBlockingModal(app: app, springboard: springboard) }
+        XCTAssertFalse(springboard.alerts.firstMatch.exists)
+    }
+
+    /// The day view with two clocks, for Scripts/zone-change-smoke.sh: once my partner and I
+    /// are in different zones, the header names both cities. The script says which name to
+    /// look for, in the languages the simulator may use, and where this device is.
+    func testDayViewNamesTheOtherCity() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let cities = environment["SHARECAL_SMOKE_CITY"]?.split(separator: "|").map(String.init) else {
+            throw XCTSkip("Runs only inside Scripts/zone-change-smoke.sh on a paired device.")
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-ShareCalSeedProfileName", environment["SHARECAL_SMOKE_NAME"] ?? "SmokePartner", "-ShareCalForceSync"]
+        if let zone = environment["SHARECAL_SMOKE_DEVICE_ZONE"] { app.launchEnvironment["TZ"] = zone }
+        app.launch()
+
+        let names = NSCompoundPredicate(orPredicateWithSubpredicates: cities.map { NSPredicate(format: "label CONTAINS %@", $0) })
+        let header = app.descendants(matching: .any).matching(names).firstMatch
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date(timeIntervalSinceNow: 120)
+        var appeared = header.waitForExistence(timeout: 3)
+        while !appeared && Date() < deadline {
+            dismissBlockingModal(app: app, springboard: springboard)
+            appeared = header.waitForExistence(timeout: 3)
+        }
+        for _ in 0..<4 { dismissBlockingModal(app: app, springboard: springboard) }
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "day-view-two-zones"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        XCTAssertTrue(appeared, "The day view must name one of \(cities).")
+    }
+
+    /// The phone lands in another zone while the app is in the background, for
+    /// Scripts/zone-change-smoke.sh: a joint event already on the screen must then say its new
+    /// time. Its parent makes the accessibility label, which was right while the block itself
+    /// still showed the old time, so this reads the picture.
+    func testJointEventsSayTheTimeOfTheNewZone() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let zone = environment["SHARECAL_SMOKE_MOVE_TO"], let title = environment["SHARECAL_SMOKE_TITLE"] else {
+            throw XCTSkip("Runs only inside Scripts/zone-change-smoke.sh on a paired device.")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-ShareCalSeedProfileName", environment["SHARECAL_SMOKE_NAME"] ?? "SmokeOwner",
+            "-ShareCalForceSync", "-ShareCalMoveDevice", "background", zone
+        ]
+        app.launch()
+        let isJoint = NSPredicate(format: "label BEGINSWITH %@ AND (label ENDSWITH ', 共同' OR label ENDSWITH ', Together')", title)
+        let joint = app.buttons.matching(isJoint).firstMatch
+        let timeline = app.scrollViews.containing(isJoint).firstMatch
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date(timeIntervalSinceNow: 120)
+        while !joint.waitForExistence(timeout: 3) && Date() < deadline {
+            dismissBlockingModal(app: app, springboard: springboard)
+        }
+        XCTAssertTrue(joint.exists, "The day view must show the joint event '\(title)'.")
+        // The app moves only once it is done syncing; the log line that says so isn't visible here.
+        Thread.sleep(forTimeInterval: 45)
+        let before = try startTime(of: joint, in: timeline, app: app, step: "before")
+
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 10)
+        app.activate()
+        XCTAssertTrue(joint.waitForExistence(timeout: 30))
+        Thread.sleep(forTimeInterval: 5)
+        let after = try startTime(of: joint, in: timeline, app: app, step: "after")
+        XCTAssertNotEqual(before, after, "The phone did not change zones.")
+    }
+
+    /// The start time in the label of the joint event, after checking that its block on the
+    /// screen shows the same one.
+    private func startTime(of joint: XCUIElement, in timeline: XCUIElement, app: XCUIApplication, step: String) throws -> String {
+        // `isHittable` is also true for a block that is mostly scrolled away under the header,
+        // and its picture then shows the header: bring the whole block between header and tabs.
+        var visible = timeline.frame
+        visible.size.height = min(visible.maxY, app.tabBars.firstMatch.frame.minY) - visible.minY
+        for _ in 0..<8 where !visible.contains(joint.frame) {
+            let distance = min(max(visible.midY - joint.frame.midY, -visible.height / 3), visible.height / 3)
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: visible.midX, dy: visible.midY))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "joint-event-\(step)"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        XCTAssertTrue(visible.contains(joint.frame), "\(step): the joint event could not be scrolled into view.")
+
+        let start = try XCTUnwrap(clockTimes(in: joint.label).first, "No time in '\(joint.label)'")
+        let request = VNRecognizeTextRequest()
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: XCTUnwrap(joint.screenshot().image.cgImage)).perform([request])
+        let shown = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+        XCTAssertEqual(clockTimes(in: shown).first, start, "\(step): the block says '\(shown)', it should say \(start).")
+        return start
+    }
+
+    private func clockTimes(in text: String) -> [String] {
+        text.replacingOccurrences(of: "：", with: ":")
+            .matches(of: #/[0-9]{1,2}:[0-9]{2}/#)
+            .map { String($0.output) }
     }
 
     /// Dismisses one blocking modal if present. The seed-profile launch args suppress
