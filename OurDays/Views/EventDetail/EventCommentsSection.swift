@@ -263,6 +263,7 @@ struct EventCommentsSection: View {
 /// Both sides carry the author's avatar outside the bubble, so my side is not just a
 /// coloured block: the teal ring on the right mirrors the coral ring on the left.
 struct EventCommentBubble: View {
+    @Environment(\.timeZone) private var timeZone
     let comment: EventComment
     let isMine: Bool
     let authorName: String
@@ -270,7 +271,7 @@ struct EventCommentBubble: View {
     var editedMark: String?
 
     private var caption: String {
-        let time = comment.createdAt.formatted(date: .omitted, time: .shortened)
+        let time = comment.createdAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).inZone(timeZone))
         guard let editedMark else { return "\(authorName) · \(time)" }
         return "\(authorName) · \(time) · \(editedMark)"
     }

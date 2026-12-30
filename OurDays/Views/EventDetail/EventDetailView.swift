@@ -66,6 +66,7 @@ struct EventDetailHeader: View {
 
 struct EventDetailView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.timeZone) private var timeZone
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Environment(AppServices.self) private var services
@@ -211,6 +212,7 @@ struct EventDetailView: View {
             isAllDay: event.isAllDay,
             strings: settings.strings,
             locale: settings.appLanguage.locale,
+            calendar: .current.inZone(timeZone),
             display: settings.calendarDisplay
         )
     }
@@ -298,6 +300,7 @@ struct EventDetailView: View {
 /// the same thread. No "invite partner" section: it's already a shared/accepted event.
 struct JointEventDetailView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.timeZone) private var timeZone
     @Environment(\.modelContext) private var modelContext
     @Environment(SettingsStore.self) private var settings
     @Environment(AppServices.self) private var services
@@ -320,6 +323,7 @@ struct JointEventDetailView: View {
                             isAllDay: event.isAllDay,
                             strings: strings,
                             locale: settings.appLanguage.locale,
+                            calendar: .current.inZone(timeZone),
                             display: settings.calendarDisplay
                         ),
                         location: event.location,

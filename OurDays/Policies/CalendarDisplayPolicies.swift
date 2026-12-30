@@ -96,22 +96,46 @@ enum DateFormatterCache {
     }
 }
 
-/// The short "19:30 - 21:30" (or localized all-day) text used in lists, conflict
-/// banners and accessibility labels.
+/// A view draws a time once and keeps it until something it was given changes; the phone
+/// landing in another time zone changes nothing of an event. So a view that shows a time takes
+/// the zone from `@Environment(\.timeZone)`, where `RootView` puts the current one, and
+/// formats with it: SwiftUI then draws it anew.
+extension Date.FormatStyle {
+    func inZone(_ zone: TimeZone) -> Self {
+        var style = self
+        style.timeZone = zone
+        return style
+    }
+}
+
+extension Calendar {
+    func inZone(_ zone: TimeZone) -> Calendar {
+        var calendar = self
+        calendar.timeZone = zone
+        return calendar
+    }
+}
+
+/// The short "19:30 - 21:30" (or localized all-day) text used in the calendar, lists,
+/// conflict banners and accessibility labels.
 enum EventTimeRangeTextPolicy {
-    static func text(startDate: Date, endDate: Date, isAllDay: Bool, strings: ShareCalStrings) -> String {
+    static func text(
+        startDate: Date, endDate: Date, isAllDay: Bool, strings: ShareCalStrings,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
         if isAllDay {
             return strings.allDay
         }
-        return "\(startDate.formatted(date: .omitted, time: .shortened)) - \(endDate.formatted(date: .omitted, time: .shortened))"
+        let clock = Date.FormatStyle(date: .omitted, time: .shortened).inZone(timeZone)
+        return "\(startDate.formatted(clock)) - \(endDate.formatted(clock))"
     }
 
-    static func text(for event: EventMirror, strings: ShareCalStrings) -> String {
-        text(startDate: event.startDate, endDate: event.endDate, isAllDay: event.isAllDay, strings: strings)
+    static func text(for event: EventMirror, strings: ShareCalStrings, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        text(startDate: event.startDate, endDate: event.endDate, isAllDay: event.isAllDay, strings: strings, timeZone: timeZone)
     }
 
-    static func text(for event: JointScheduleEvent, strings: ShareCalStrings) -> String {
-        text(startDate: event.startDate, endDate: event.endDate, isAllDay: event.isAllDay, strings: strings)
+    static func text(for event: JointScheduleEvent, strings: ShareCalStrings, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        text(startDate: event.startDate, endDate: event.endDate, isAllDay: event.isAllDay, strings: strings, timeZone: timeZone)
     }
 }
 

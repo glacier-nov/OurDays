@@ -601,6 +601,30 @@ final class EventTimeRangeTextPolicyTests: XCTestCase {
             "\(start.formatted(date: .omitted, time: .shortened)) - \(end.formatted(date: .omitted, time: .shortened))"
         )
     }
+
+    func testTimesFollowTheZoneTheyAreShownIn() {
+        let strings = ShareCalStrings(language: .english)
+        let event = JointScheduleEvent(
+            id: "joint", title: "Dinner",
+            startDate: Date(timeIntervalSince1970: 1_798_565_400), endDate: Date(timeIntervalSince1970: 1_798_569_000),
+            isAllDay: false, location: nil, notes: nil
+        )
+        func shown(_ zone: String) -> String {
+            EventTimeRangeTextPolicy.text(for: event, strings: strings, timeZone: TimeZone(identifier: zone)!)
+        }
+        func expected(_ zone: String) -> String {
+            var style = Date.FormatStyle(date: .omitted, time: .shortened)
+            style.timeZone = TimeZone(identifier: zone)!
+            return "\(event.startDate.formatted(style)) - \(event.endDate.formatted(style))"
+        }
+        XCTAssertEqual(shown("Asia/Shanghai"), expected("Asia/Shanghai"))
+        XCTAssertEqual(shown("America/New_York"), expected("America/New_York"))
+        XCTAssertNotEqual(shown("Asia/Shanghai"), shown("America/New_York"))
+        XCTAssertNotEqual(
+            strings.shortTimeText(event.startDate, timeZone: TimeZone(identifier: "Asia/Shanghai")!),
+            strings.shortTimeText(event.startDate, timeZone: TimeZone(identifier: "America/New_York")!)
+        )
+    }
 }
 
 final class DateFormatterCacheTests: XCTestCase {

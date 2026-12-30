@@ -217,7 +217,9 @@ struct CalendarTabView: View {
 
     var body: some View {
         let strings = settings.strings
-        let zones = mode == .day ? settings.calendarDisplayZones(viewer: systemTimeZone) : nil
+        // Read in both modes, so that the days are cut anew when the phone changes zones.
+        let viewer = systemTimeZone
+        let zones = mode == .day ? settings.calendarDisplayZones(viewer: viewer) : nil
 
         VStack(spacing: 10) {
             CompactCalendarTopBar(

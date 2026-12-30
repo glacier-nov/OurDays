@@ -74,7 +74,7 @@ Key details:
 - **UI & Platforms**: SwiftUI (`@Observable`), zero third-party dependencies, supporting **iOS 18.0+** (iPhone, including foldables & wide screens) and **macOS 15.0+** (Mac Catalyst, shipped via Mac App Store and Apple-notarized DMG).
 - **Local storage**: SwiftData (local cache only, `cloudKitDatabase: .none`) + `UserDefaults` (`SettingsStore`).
 - **Cloud sync & Calendar**: Native CloudKit APIs (`CKModifyRecordsOperation`, `CKFetchRecordZoneChangesOperation`, `CKShare`, database & query subscriptions — **no `CKSyncEngine`, no SwiftData CloudKit sync**) + EventKit.
-- **Tests**: **587 XCTest unit tests** (compiling non-UI sources directly, no CloudKit mocks needed) + **7 XCUITests** (3 CI-runnable UI tests + 3 paired-simulator smoke UI tests + 1 script-driven simulator iCloud re-login test).
+- **Tests**: **588 XCTest unit tests** (compiling non-UI sources directly, no CloudKit mocks needed) + **7 XCUITests** (3 CI-runnable UI tests + 3 paired-simulator smoke UI tests + 1 script-driven simulator iCloud re-login test).
 
 ### Directory Structure
 
@@ -145,7 +145,7 @@ OurDays/
 │       ├── Assets.xcassets                App icons & accent color
 │       ├── ShareCalStrings.swift          Hand-written EN/ZH strings, ICP & version helpers
 │       └── InfoPlist.xcstrings            Localized Calendar permission prompts
-├── OurDaysTests/                          587 XCTest unit tests (11 domain files, no @testable import)
+├── OurDaysTests/                          588 XCTest unit tests (11 domain files, no @testable import)
 │   ├── PairingTests.swift                 CloudKitTests.swift / SyncTests.swift
 │   ├── CalendarMirrorTests.swift          InvitationAndAccessRequestTests.swift / CommentTests.swift
 │   └── DayTimelineAndNavigationTests.swift ActivityAndNotificationTests.swift / SettingsAndStringsTests.swift
@@ -168,6 +168,6 @@ OurDays/
 ### CI Workflow (`.github/workflows/ios-ci.yml`)
 
 - **Docs-only changes skipped**: commits touching only `**.md`, `docs/**`, or `LICENSE` are ignored via `paths-ignore` and never start a macOS runner.
-- **Pull requests to `main`**: runs on one `macos-15` machine, one after the other — all 587 unit tests in `OurDaysTests` directly as a **Mac Catalyst** bundle (avoiding the multi-minute iOS simulator boot overhead), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build to catch iOS-only API regressions in SwiftUI views.
+- **Pull requests to `main`**: runs on one `macos-15` machine, one after the other — all 588 unit tests in `OurDaysTests` directly as a **Mac Catalyst** bundle (avoiding the multi-minute iOS simulator boot overhead), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build to catch iOS-only API regressions in SwiftUI views.
 - **Pushes to `main` & manual dispatch**: creates and boots an iOS Simulator, runs all unit tests plus the 3 CI-runnable UI tests in the `OurDays` scheme (retrying failures up to 3 iterations), then the universal Release Mac Catalyst build on the same machine. The two-simulator iCloud smoke test requires signed-in Apple Accounts and runs locally.
 - **Automatic rerun when no Mac was free (`rerun-unstarted-ci.yml`)**: GitHub cancels a job that gets no macOS machine within 15 minutes; this Linux job then reruns it, at most twice.

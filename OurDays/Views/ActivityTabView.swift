@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ActivityTabView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.timeZone) private var timeZone
     @Environment(SettingsStore.self) private var settings
     @Environment(AppServices.self) private var services
     @Query(sort: \EventComment.createdAt) private var comments: [EventComment]
@@ -31,7 +32,7 @@ struct ActivityTabView: View {
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
 
             if !items.isEmpty {
-                ForEach(ActivityFeedSectionPolicy.sections(items)) { section in
+                ForEach(ActivityFeedSectionPolicy.sections(items, calendar: .current.inZone(timeZone))) { section in
                     Section {
                         ForEach(section.items) { item in
                             Button {
@@ -115,10 +116,10 @@ struct ActivityTabView: View {
     }
 
     private func sectionTitle(for dayStart: Date) -> String {
-        let calendar = Calendar.current
+        let calendar = Calendar.current.inZone(timeZone)
         if calendar.isDateInToday(dayStart) { return settings.strings.todaySectionTitle }
         if calendar.isDateInYesterday(dayStart) { return settings.strings.yesterdaySectionTitle }
-        return dayStart.formatted(.dateTime.month().day().weekday(.abbreviated).locale(settings.appLanguage.locale))
+        return dayStart.formatted(.dateTime.month().day().weekday(.abbreviated).locale(settings.appLanguage.locale).inZone(timeZone))
     }
 
     /// nil = a joint event; otherwise whose event the thread hangs off.
@@ -142,7 +143,7 @@ struct ActivityTabView: View {
         }
         var parts = [owner]
         if let startDate {
-            parts.append(startDate.formatted(.dateTime.month().day().hour().minute().locale(settings.appLanguage.locale)))
+            parts.append(startDate.formatted(.dateTime.month().day().hour().minute().locale(settings.appLanguage.locale).inZone(timeZone)))
         }
         parts.append(strings.commentCountText(item.commentCount))
         return parts.joined(separator: " · ")
@@ -160,6 +161,7 @@ struct ActivityTabView: View {
 }
 
 private struct ActivityFeedRow: View {
+    @Environment(\.timeZone) private var timeZone
     let item: ActivityFeedItem
     let authorName: String
     let contextText: String
@@ -176,7 +178,7 @@ private struct ActivityFeedRow: View {
                         .foregroundStyle(OurDaysTheme.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(item.latestCommentAt.formatted(date: .omitted, time: .shortened))
+                    Text(item.latestCommentAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened).inZone(timeZone)))
                         .font(.caption)
                         .foregroundStyle(OurDaysTheme.secondaryInk)
                     if item.hasUnread {

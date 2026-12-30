@@ -304,6 +304,7 @@ struct HistoryRequestRow: View {
 /// an invitation is, after all, a ticket handed to the other person.
 struct InvitationTicket: View {
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.timeZone) private var timeZone
     let invitation: EventInvitation
     let currentMemberID: String
     let accept: () -> Void
@@ -322,13 +323,13 @@ struct InvitationTicket: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 VStack(spacing: 2) {
-                    Text(invitation.startDate.formatted(.dateTime.month(.abbreviated).locale(locale)))
+                    Text(invitation.startDate.formatted(.dateTime.month(.abbreviated).locale(locale).inZone(timeZone)))
                         .font(.caption.weight(.bold))
                         .foregroundStyle(senderIdentity.onTint)
-                    Text(invitation.startDate.formatted(.dateTime.day()))
+                    Text(invitation.startDate.formatted(.dateTime.day().inZone(timeZone)))
                         .font(OurDaysTheme.displayFont(38))
                         .foregroundStyle(OurDaysTheme.ink)
-                    Text(invitation.startDate.formatted(.dateTime.weekday(.abbreviated).locale(locale)))
+                    Text(invitation.startDate.formatted(.dateTime.weekday(.abbreviated).locale(locale).inZone(timeZone)))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(senderIdentity.onTint)
                 }
@@ -352,7 +353,7 @@ struct InvitationTicket: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text(invitation.isAllDay
                          ? strings.allDay
-                         : "\(strings.shortTimeText(invitation.startDate)) – \(strings.shortTimeText(invitation.endDate))")
+                         : "\(strings.shortTimeText(invitation.startDate, timeZone: timeZone)) – \(strings.shortTimeText(invitation.endDate, timeZone: timeZone))")
                         .font(.subheadline)
                         .foregroundStyle(OurDaysTheme.ink.opacity(0.8))
                     if let location = invitation.location, !location.isEmpty {
@@ -443,6 +444,7 @@ struct TicketTearLine: View {
 /// A handled (accepted / declined / canceled / expired) invitation: a compact row with its status.
 struct InvitationRow: View {
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.timeZone) private var timeZone
     let invitation: EventInvitation
     let currentMemberID: String
     let accept: () -> Void
@@ -456,7 +458,7 @@ struct InvitationRow: View {
         let displayStatus = InvitationListPolicy.displayStatus(for: invitation)
 
         HStack(spacing: 12) {
-            Text(invitation.startDate.formatted(.dateTime.day()))
+            Text(invitation.startDate.formatted(.dateTime.day().inZone(timeZone)))
                 .font(OurDaysTheme.displayFont(20))
                 .foregroundStyle(OurDaysTheme.ink)
                 .frame(width: 36)
@@ -466,7 +468,7 @@ struct InvitationRow: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(OurDaysTheme.ink)
                     .lineLimit(1)
-                Text("\(isFromMe ? strings.sentByMeLabel : strings.invitedYouLine(settings.partnerDisplayName)) · \(settings.strings.abbreviatedDateTimeText(invitation.startDate))")
+                Text("\(isFromMe ? strings.sentByMeLabel : strings.invitedYouLine(settings.partnerDisplayName)) · \(settings.strings.abbreviatedDateTimeText(invitation.startDate, timeZone: timeZone))")
                     .font(.caption)
                     .foregroundStyle(OurDaysTheme.secondaryInk)
                     .lineLimit(1)

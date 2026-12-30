@@ -833,13 +833,13 @@ struct ShareCalStrings {
     }
 
     /// Short time (e.g. "19:00") in the app's language.
-    func shortTimeText(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.locale))
+    func shortTimeText(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.locale).inZone(timeZone))
     }
 
     /// Abbreviated date with short time in the app's language.
-    func abbreviatedDateTimeText(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(language.locale))
+    func abbreviatedDateTimeText(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(language.locale).inZone(timeZone))
     }
 
     func invitationStatusTitle(for status: InvitationStatus) -> String {
