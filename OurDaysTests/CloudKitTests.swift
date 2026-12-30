@@ -180,6 +180,116 @@ final class CloudKitRecordMappingTests: XCTestCase {
         XCTAssertEqual(decoded.cloudKitRecordName, "invite-record")
     }
 
+    func testEventInvitationOmitsCreatedLocalEventIDFromCloudKitAndDecodesNil() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
+        let invitation = EventInvitation(
+            id: "invite-local-id",
+            creatorMemberID: "_me",
+            inviteeMemberID: "_partner",
+            title: "Dinner",
+            startDate: Date(timeIntervalSince1970: 10_000),
+            endDate: Date(timeIntervalSince1970: 12_000),
+            isAllDay: false,
+            location: nil,
+            notes: nil,
+            statusRawValue: InvitationStatus.accepted.rawValue,
+            createdAt: Date(timeIntervalSince1970: 9_000),
+            updatedAt: Date(timeIntervalSince1970: 9_100),
+            createdLocalEventID: "device-private-event-id",
+            cloudKitRecordName: "invite-local-id"
+        )
+
+        let record = InvitationRecordMapper.record(from: invitation, zoneID: zoneID)
+        XCTAssertNil(record["createdLocalEventID"], "local EventKit ID must stay strictly device-local")
+
+        // Even if an older app wrote `createdLocalEventID`, decoding ignores it.
+        record["createdLocalEventID"] = "partner-device-event-id" as CKRecordValue
+        let decoded = try InvitationRecordMapper.invitation(from: record)
+        XCTAssertNil(decoded.createdLocalEventID)
+    }
+
+    func testEventMirrorRecordMapperSanitizesInvalidRecordNames() {
+        let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
+        let badName = "_bad:" + String(repeating: "中文", count: 150)
+        let mirror = EventMirror(
+            ownerMemberID: "_me",
+            mirrorKey: badName,
+            sourceCalendarID: "work",
+            sourceCalendarTitle: "Work",
+            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
+            startDate: Date(timeIntervalSince1970: 1_800),
+            endDate: Date(timeIntervalSince1970: 3_600),
+            isAllDay: false,
+            timeZoneIdentifier: "UTC",
+            title: "Planning",
+            location: nil,
+            notes: nil,
+            urlString: nil,
+            calendarColorHex: "#3A86FF",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil,
+            cloudKitRecordName: badName
+        )
+
+        let record = EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID)
+        XCTAssertTrue(record.recordID.recordName.hasPrefix(EventMirrorKeyPolicy.fallbackOpaquePrefix))
+        XCTAssertTrue(EventMirrorKeyPolicy.isValidCloudKitRecordName(record.recordID.recordName))
+        XCTAssertEqual(
+            CloudKitBatchUpsertPolicy.recordIDs(forMirrors: [mirror], zoneID: zoneID).map(\.recordName),
+            [record.recordID.recordName]
+        )
+    }
+
+    func testSharedDatabaseImportPolicyExcludesOwnMirrorKeys() {
+        let colliding = EventMirror(
+            id: "k-collide",
+            ownerMemberID: "_partner",
+            mirrorKey: "k-collide",
+            sourceCalendarID: "cal",
+            sourceCalendarTitle: "Holidays",
+            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
+            startDate: Date(timeIntervalSince1970: 1_800),
+            endDate: Date(timeIntervalSince1970: 3_600),
+            isAllDay: false,
+            timeZoneIdentifier: "UTC",
+            title: "Holiday",
+            location: nil,
+            notes: nil,
+            urlString: nil,
+            calendarColorHex: "#3A86FF",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil,
+            cloudKitRecordName: "k-collide"
+        )
+        let partnerOnly = EventMirror(
+            id: "k-partner",
+            ownerMemberID: "_partner",
+            mirrorKey: "k-partner",
+            sourceCalendarID: "cal",
+            sourceCalendarTitle: "Work",
+            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
+            startDate: Date(timeIntervalSince1970: 1_800),
+            endDate: Date(timeIntervalSince1970: 3_600),
+            isAllDay: false,
+            timeZoneIdentifier: "UTC",
+            title: "Standup",
+            location: nil,
+            notes: nil,
+            urlString: nil,
+            calendarColorHex: "#3A86FF",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil,
+            cloudKitRecordName: "k-partner"
+        )
+
+        let importable = CloudKitSharedDatabaseImportPolicy.importableMirrors(
+            [colliding, partnerOnly],
+            currentMemberID: "_me",
+            excludingMirrorKeys: ["k-collide"]
+        )
+        XCTAssertEqual(importable.map(\.mirrorKey), ["k-partner"])
+    }
+
     func testCalendarAccessRequestRoundTripsThroughCloudKitRecord() throws {
         let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
         let request = CalendarAccessRequest(

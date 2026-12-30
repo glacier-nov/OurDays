@@ -887,8 +887,34 @@ enum ShareCalLaunchDiagnostics {
             from: now.addingTimeInterval(-7 * 86_400),
             to: now.addingTimeInterval(7 * 86_400)
         ).filter { selectedCalendarIDs.contains($0.calendarIdentifier) && $0.title == title }
+        let liveShadows = (try? modelContext.fetch(
+            FetchDescriptor<LocalEventShadow>(predicate: #Predicate { $0.isTombstone == false })
+        )) ?? []
+        let persistedOwn = persisted.filter {
+            $0.ownerMemberID == settings.currentMemberID
+                && !$0.id.hasPrefix(CalendarDisplayMirrorPolicy.transientIDPrefix)
+        }
+        let defaultRecordNames = EventMirrorKeyPolicy.defaultRecordNames(
+            for: ownEvents,
+            ownerMemberID: settings.currentMemberID,
+            existingShadows: liveShadows
+        )
         let displayMirrors = pick(
-            CalendarDisplayMirrorPolicy.displayMirrors(from: ownEvents, ownerMemberID: settings.currentMemberID),
+            OwnEventTwinPolicy.adoptingPersistedKeys(
+                CalendarDisplayMirrorPolicy.displayMirrors(
+                    from: ownEvents,
+                    ownerMemberID: settings.currentMemberID,
+                    keptKeys: EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
+                        ownEvents,
+                        existingShadows: liveShadows,
+                        existingMirrors: persistedOwn,
+                        defaultRecordNames: defaultRecordNames,
+                        matchesMovedSeries: false
+                    ),
+                    defaultRecordNames: defaultRecordNames
+                ),
+                persistedOwn: persistedOwn
+            ),
             occurrence: occurrence
         )
 

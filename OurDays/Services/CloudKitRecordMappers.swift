@@ -238,7 +238,7 @@ enum CloudKitBatchUpsertPolicy {
     static func recordIDs(forMirrors mirrors: [EventMirror], zoneID: CKRecordZone.ID) -> [CKRecord.ID] {
         uniqued(
             mirrors.map { mirror in
-                CKRecord.ID(recordName: mirror.cloudKitRecordName ?? mirror.mirrorKey, zoneID: zoneID)
+                CKRecord.ID(recordName: EventMirrorRecordMapper.recordName(for: mirror), zoneID: zoneID)
             }
         )
     }
@@ -323,8 +323,7 @@ enum CloudKitForegroundQueryPolicy {
                 InvitationRecordMapper.Key.notes,
                 InvitationRecordMapper.Key.statusRawValue,
                 InvitationRecordMapper.Key.createdAt,
-                InvitationRecordMapper.Key.updatedAt,
-                InvitationRecordMapper.Key.createdLocalEventID
+                InvitationRecordMapper.Key.updatedAt
             ]
         case CommentRecordMapper.recordType:
             [
@@ -402,13 +401,20 @@ enum EventMirrorRecordMapper {
         static let stableKey = "stableKey"
     }
 
+    static func recordName(for mirror: EventMirror) -> String {
+        EventMirrorKeyPolicy.sanitizedRecordName(
+            mirror.cloudKitRecordName ?? mirror.mirrorKey,
+            ownerMemberID: mirror.ownerMemberID
+        )
+    }
+
     static func record(
         from mirror: EventMirror,
         zoneID: CKRecordZone.ID,
         parentRecordID: CKRecord.ID? = nil,
         existingRecord: CKRecord? = nil
     ) -> CKRecord {
-        let recordName = mirror.cloudKitRecordName ?? mirror.mirrorKey
+        let recordName = recordName(for: mirror)
         let record = existingRecord ?? CKRecord(recordType: recordType, recordID: CKRecord.ID(recordName: recordName, zoneID: zoneID))
         CloudKitShareHierarchyPolicy.attach(record, toShareRoot: parentRecordID)
         record[Key.ownerMemberID] = mirror.ownerMemberID as CKRecordValue
@@ -509,7 +515,9 @@ enum InvitationRecordMapper {
         record[Key.statusRawValue] = invitation.statusRawValue as CKRecordValue
         record[Key.createdAt] = invitation.createdAt as CKRecordValue
         record[Key.updatedAt] = invitation.updatedAt as CKRecordValue
-        record[Key.createdLocalEventID] = invitation.createdLocalEventID as CKRecordValue?
+        // `createdLocalEventID` is a per-device EventKit identifier and stays local-only
+        // so the invitee accepting an invitation never overwrites the creator's local ID
+        // (pairing-sync-integrity decision 0025).
         return record
     }
 
@@ -537,7 +545,7 @@ enum InvitationRecordMapper {
             statusRawValue: statusRawValue,
             createdAt: createdAt,
             updatedAt: updatedAt,
-            createdLocalEventID: record[Key.createdLocalEventID] as? String,
+            createdLocalEventID: nil,
             cloudKitRecordName: record.recordID.recordName
         )
     }

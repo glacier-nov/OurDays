@@ -135,12 +135,15 @@ struct InvitesTabView: View {
             let draft = services.invitationService.draft(from: invitation)
             let createdEvent = try services.calendarAccess.createShareCalEvent(from: draft)
             _ = try services.invitationService.accept(invitation, createdLocalEventID: createdEvent.eventIdentifier)
-            let mirror = AcceptedInvitationMirrorPolicy.mirror(
-                from: invitation,
-                createdEvent: createdEvent,
-                ownerMemberID: settings.currentMemberID
-            )
-            try EventMirrorStore.upsert(mirror, modelContext: modelContext)
+            if settings.defaultVisibility != .hidden {
+                let mirror = AcceptedInvitationMirrorPolicy.mirror(
+                    from: invitation,
+                    createdEvent: createdEvent,
+                    ownerMemberID: settings.currentMemberID,
+                    visibility: settings.defaultVisibility
+                )
+                try EventMirrorStore.upsert(mirror, modelContext: modelContext)
+            }
             settings.selectedCalendarIDs = ShareCalCalendarBootstrapPolicy.selectedCalendarIDs(
                 afterEnsuring: CalendarDescriptor(
                     id: createdEvent.calendarIdentifier,

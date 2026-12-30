@@ -314,12 +314,26 @@ struct CreateInviteView: View {
                 // A joint event lives in the app's own calendar on both sides.
                 inCalendarWithID: invitesPartner ? nil : calendarID
             )
-            let mirror = try CreateInvitePolicy.mirror(
-                from: draft,
-                createdEvent: createdEvent,
-                ownerMemberID: settings.currentMemberID,
-                invitesPartner: invitesPartner
-            )
+            let mirror: EventMirror?
+            let shadow: LocalEventShadow?
+            if settings.defaultVisibility != .hidden {
+                mirror = try CreateInvitePolicy.mirror(
+                    from: draft,
+                    createdEvent: createdEvent,
+                    ownerMemberID: settings.currentMemberID,
+                    visibility: settings.defaultVisibility,
+                    invitesPartner: invitesPartner
+                )
+                shadow = try CreateInvitePolicy.shadow(
+                    from: draft,
+                    createdEvent: createdEvent,
+                    ownerMemberID: settings.currentMemberID,
+                    invitesPartner: invitesPartner
+                )
+            } else {
+                mirror = nil
+                shadow = nil
+            }
             let cloudKit = services.cloudKitIfAvailable
             let invitation: EventInvitation?
             if invitesPartner {
@@ -336,7 +350,12 @@ struct CreateInviteView: View {
             } else {
                 invitation = nil
             }
-            try EventMirrorStore.upsert(mirror, modelContext: modelContext)
+            if let mirror {
+                try EventMirrorStore.upsert(mirror, modelContext: modelContext)
+            }
+            if let shadow {
+                modelContext.insert(shadow)
+            }
             settings.selectedCalendarIDs = ShareCalCalendarBootstrapPolicy.selectedCalendarIDs(
                 afterEnsuring: CalendarDescriptor(
                     id: createdEvent.calendarIdentifier,
@@ -364,7 +383,11 @@ struct CreateInviteView: View {
             Task {
                 do {
                     try await cloudKit.ensureShareRoot(ownerMemberID: currentMemberID)
-                    try await cloudKit.saveMirrorsForSync([mirror])
+                    if let mirror {
+                        try await cloudKit.saveMirrorsForSync([mirror])
+                        shadow?.lastUploadedAt = .now
+                        try? modelContext.save()
+                    }
                     guard let invitation else { return }
                     try await cloudKit.saveInvitationForSync(invitation, currentMemberID: currentMemberID)
                     invitation.needsCloudKitUpload = false

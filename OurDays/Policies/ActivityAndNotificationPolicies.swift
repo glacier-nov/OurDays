@@ -80,14 +80,7 @@ enum ActivityFeedPolicy {
         currentMemberID: String,
         lastSeenActivityAt: Date?
     ) -> [ActivityFeedItem] {
-        let mirrorsByID = Dictionary(
-            mirrors.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let invitationsByID = Dictionary(
-            invitations.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let resolver = EventCommentThreadResolver(mirrors: mirrors, invitations: invitations)
         let liveComments = comments.filter { $0.deletedAt == nil }
         let grouped = Dictionary(grouping: liveComments, by: { $0.eventMirrorID })
 
@@ -95,13 +88,7 @@ enum ActivityFeedPolicy {
         for (eventMirrorID, group) in grouped {
             // Resolve the thread's title from a mirror OR, for joint-event comments
             // (anchored to the invitation id, see EventCommentAnchorPolicy), the invitation.
-            // Without the invitation fallback joint comments would silently vanish from the
-            // feed while still bumping the unread badge — surface them instead.
-            guard let title = threadTitle(
-                forAnchor: eventMirrorID,
-                mirrorsByID: mirrorsByID,
-                invitationsByID: invitationsByID
-            ) else { continue }
+            guard let title = resolver.target(forAnchor: eventMirrorID)?.title else { continue }
             let sorted = group.sorted { $0.createdAt < $1.createdAt }
             guard let latest = sorted.last else { continue }
             let unread = group.filter {
@@ -132,22 +119,11 @@ enum ActivityFeedPolicy {
         currentMemberID: String,
         lastSeenActivityAt: Date?
     ) -> Int {
-        let displayableAnchors = Set(mirrors.filter { !$0.isWithdrawn }.map(\.id)).union(invitations.map(\.id))
+        let resolver = EventCommentThreadResolver(mirrors: mirrors, invitations: invitations)
         return comments.filter {
-            displayableAnchors.contains($0.eventMirrorID)
+            resolver.target(forAnchor: $0.eventMirrorID) != nil
                 && isUnread($0, currentMemberID: currentMemberID, lastSeenActivityAt: lastSeenActivityAt)
         }.count
-    }
-
-    private static func threadTitle(
-        forAnchor anchor: String,
-        mirrorsByID: [String: EventMirror],
-        invitationsByID: [String: EventInvitation]
-    ) -> String? {
-        // Its calendar is no longer shared: the thread comes back with the event.
-        if let mirror = mirrorsByID[anchor] { return mirror.isWithdrawn ? nil : mirror.title }
-        if let invitation = invitationsByID[anchor] { return invitation.title }
-        return nil
     }
 
     private static func isUnread(
@@ -180,7 +156,7 @@ struct PlannedLocalNotification: Equatable, Identifiable {
 }
 
 /// Pure decision for which local notifications to post for the four user-selected
-/// triggers (notifications decision 0001): partner comments on MY events,
+/// triggers (notifications decision 0001): partner comments on MY events or joint events,
 /// new invitations to me, responses to my invitations, and history access requests/replies.
 /// `since` is the local high-water mark of the last notification check; a nil `since`
 /// means "no baseline yet" and produces nothing (so first launch doesn't flood).
@@ -196,27 +172,22 @@ enum LocalNotificationPolicy {
     ) -> [PlannedLocalNotification] {
         guard let since = lastNotifiedAt else { return [] }
         var result: [PlannedLocalNotification] = []
-        let mirrorsByID = Dictionary(
-            mirrors.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        let resolver = EventCommentThreadResolver(mirrors: mirrors, invitations: invitations)
 
-        // 1. Partner commented on one of MY events. Skipped only for a comment whose
-        // visible push is known to have reached this device (CommentAlertPushPolicy,
-        // notifications decision 0004); a push that never arrived still gets its local notification.
+        // 1. Partner commented on one of MY events or an accepted joint event. Skipped
+        // only for a comment whose visible push is known to have reached this device
+        // (CommentAlertPushPolicy, notifications decision 0004).
         for comment in comments
         where !pushedRecordNames.contains(comment.cloudKitRecordName ?? comment.id)
             && comment.deletedAt == nil
             && comment.authorMemberID != currentMemberID
             && comment.createdAt > since {
-            guard let mirror = mirrorsByID[comment.eventMirrorID],
-                  mirror.ownerMemberID == currentMemberID,
-                  // Its thread isn't in 动态 either while the calendar is unchecked.
-                  !mirror.isWithdrawn else { continue }
+            guard let target = resolver.target(forAnchor: comment.eventMirrorID),
+                  target.notifiesPartnerComment(forMemberID: currentMemberID) else { continue }
             result.append(
                 PlannedLocalNotification(
                     id: "comment-\(comment.id)",
-                    kind: .partnerCommentedOnMyEvent(eventTitle: mirror.title, commentBody: comment.body),
+                    kind: .partnerCommentedOnMyEvent(eventTitle: target.title, commentBody: comment.body),
                     occurredAt: comment.createdAt
                 )
             )

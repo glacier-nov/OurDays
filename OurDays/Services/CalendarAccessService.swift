@@ -498,7 +498,9 @@ final class CalendarAccessService {
             eventIdentifier: event.eventIdentifier ?? UUID().uuidString,
             calendarIdentifier: calendar.calendarIdentifier,
             calendarTitle: calendar.title,
-            calendarColorHex: UIColor(cgColor: calendar.cgColor).hexString
+            calendarColorHex: UIColor(cgColor: calendar.cgColor).hexString,
+            externalIdentifier: event.calendarItemExternalIdentifier,
+            occurrenceStartDate: event.occurrenceDate ?? event.startDate
         )
     }
 

@@ -1,8 +1,8 @@
 # Decision 0016 — 日程记录带上跨设备的「全局编号」stableKey
 
-- **日期**：2026-11-25　**状态**：Accepted　**PR**：#72
+- **日期**：2026-11-25　**状态**：Accepted，部分已改（见后续）　**PR**：#72
 - **范围**：`EventStableKeyPolicy`；`EventMirror.stableKey` 和 CloudKit 字段 `EventMirror.stableKey`；`OwnEventTwinPolicy.adoptingPersistedKeys`
-- **后续**：第二步是 [0017](0017-every-device-uploads-own-events.md)：Mac 也上传，按 `stableKey` 认领 iPhone 已有的记录。文中「Mac 仍然不上传（0010）」只是这一步当时的状态。
+- **后续**：第二步是 [0017](0017-every-device-uploads-own-events.md)：Mac 也上传，按 `stableKey` 认领 iPhone 已有的记录。文中「Mac 仍然不上传（0010）」只是这一步当时的状态。第 2 条已在 [0025](0025-opaque-event-ids-and-symmetric-own-zone-sync.md) 改为纯单事件计算（不再按批次混入日历名，旧版带日历名的键仅作为读时回退）。
 
 ## 背景（原本的工作方式）
 日程记录名（`mirrorKey`）由 `calendarIdentifier`、`eventIdentifier` 和发生时间组成，起了就不变（comment-visibility 0004、0005），评论按它挂着。但这两个 ID 只在读出它们的那台设备上有效，同一个 iCloud 日程在 iPhone 和 Mac 上算出来的名字不同。所以 Mac 不上传自己的日程（0010），只读 iPhone 上传的那份，再按「标题 + 开始结束时间」去认（0011）。在 Mac 上改了标题或时间，或者有两条一模一样的日程，就认不出来，评论看不到。

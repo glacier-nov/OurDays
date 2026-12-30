@@ -161,7 +161,10 @@ struct CalendarTabView: View {
     }
 
     var visibleMirrorByID: [String: EventMirror] {
-        Dictionary(uniqueKeysWithValues: visibleOrdinaryMirrors.map { ($0.id, $0) })
+        Dictionary(
+            visibleOrdinaryMirrors.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     var weekAgendaDays: [WeekAgendaDay] {
@@ -418,6 +421,11 @@ struct CalendarTabView: View {
         let liveShadows = (try? modelContext.fetch(
             FetchDescriptor<LocalEventShadow>(predicate: #Predicate { $0.isTombstone == false })
         )) ?? []
+        let defaultRecordNames = EventMirrorKeyPolicy.defaultRecordNames(
+            for: shownEvents,
+            ownerMemberID: settings.currentMemberID,
+            existingShadows: liveShadows
+        )
         let display = OwnEventTwinPolicy.adoptingPersistedKeys(
             CalendarDisplayMirrorPolicy.displayMirrors(
                 from: shownEvents,
@@ -428,26 +436,24 @@ struct CalendarTabView: View {
                     existingMirrors: persistedOwn.filter {
                         !$0.id.hasPrefix(CalendarDisplayMirrorPolicy.transientIDPrefix)
                     },
+                    defaultRecordNames: defaultRecordNames,
                     matchesMovedSeries: false
-                )
+                ),
+                defaultRecordNames: defaultRecordNames
             ),
             persistedOwn: persistedOwn
         )
-        // On a Mac the persisted own mirrors include what the iPhone shares; the ones from
-        // calendars this Mac doesn't have are shown from the cloud copy.
-        let isRunningOnMac = ProcessInfo.processInfo.isMacCatalystApp || ProcessInfo.processInfo.isiOSAppOnMac
-        localDisplayMirrors = !isRunningOnMac
-            ? display
-            : display + OwnEventTwinPolicy.cloudOnlyMirrors(
-                display: display,
-                persistedOwn: persistedOwn,
-                localCalendarTitles: Set(
-                    services.calendarAccess.calendars()
-                        .filter { selectedCalendarIDs.contains($0.id) }
-                        .map(\.title)
-                ),
-                in: weekInterval
-            )
+        // Own mirrors from calendars only another device of mine has (e.g. "On My Mac"
+        // viewed on iPhone, or "On My iPhone" viewed on Mac) show from the cloud copy.
+        // Filtering against ALL local calendars keeps intentionally deselected calendars
+        // hidden on this device.
+        let allLocalCalendarTitles = Set(services.calendarAccess.calendars().map(\.title))
+        localDisplayMirrors = display + OwnEventTwinPolicy.cloudOnlyMirrors(
+            display: display,
+            persistedOwn: persistedOwn,
+            localCalendarTitles: allLocalCalendarTitles,
+            in: weekInterval
+        )
     }
 }
 

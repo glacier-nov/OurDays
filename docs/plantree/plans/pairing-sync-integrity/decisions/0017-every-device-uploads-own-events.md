@@ -2,7 +2,7 @@
 
 - **日期**：2026-11-25　**状态**：Accepted，部分已改（见后续）　**PR**：#73
 - **范围**：`OwnEventUploadPolicy`、`OwnRecordAdoptionPolicy`、`OwnRecordUploadFilterPolicy`；`SyncCoordinator.foregroundSync` 中自己日程的生成、上传、对账删除和硬删除；`OwnRelayedSettings.macUploadsOwnEventsAt`
-- **后续**：第 1 条有补充：几条日程算出同一个编号（同一个邀请出现在两个同名日历里）时，不再放弃认领，而是各认领一条（[0024](0024-events-sharing-a-stable-key-share-out-the-records.md)）。
+- **后续**：第 1 条先由 [0024](0024-events-sharing-a-stable-key-share-out-the-records.md) 补充（几条日程同编号时各认领一条）；第 1、2、3、4、6、7 条已在 [0025](0025-opaque-event-ids-and-symmetric-own-zone-sync.md) 改为新记录使用不透明短代理 ID（不再新造 `mac:` 前缀）、全设备借助增量同步对称读全量并取消 `CKQuery` 与全局 `mayStartNewRecords` 闸门（改为 `stableKey == nil` 单次原地认领补写）、他机墓碑按住限定 72 小时、全量云端视图下任意设备清理 30 天过期墓碑（仅保留 `macUploadsOwnEventsAt` 兼容旧版 iPhone）。
 
 ## 背景（原本的工作方式）
 记录名起了就不变，评论挂在上面（comment-visibility 0004、0005）。它来自设备本地的日历 ID 和事件 ID，所以 Mac 不上传（0010），只显示 iPhone 上传的那份（0011）。只在 Mac 上的日历（「我的 Mac」、只在 Mac 登录的账户）不能分享；Mac 上新建的日程要等 iPhone 下次同步，对方才看得到。0016 给每条记录加了跨设备一致的 `stableKey`。

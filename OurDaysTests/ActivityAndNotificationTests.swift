@@ -244,6 +244,37 @@ final class LocalNotificationPolicyTests: XCTestCase {
         )
     }
 
+    func testNotifiesPartnerCommentsOnAcceptedJointEventsAndSkipsPendingOrArchived() {
+        let accepted = invitation(id: "inv-acc", creator: partner, invitee: me, title: "Weekend Trip", status: .accepted, createdAt: 100, updatedAt: 200)
+        let pending = invitation(id: "inv-pend", creator: partner, invitee: me, title: "Pending Lunch", status: .pending, createdAt: 100, updatedAt: 200)
+        let archived = invitation(id: "inv-arch", creator: me, invitee: partner, title: "Old Trip", status: .accepted, createdAt: 100, updatedAt: 200)
+        archived.archivedAt = Date(timeIntervalSince1970: 500)
+
+        let acceptedAnchor = EventCommentAnchorPolicy.anchor(forInvitation: accepted).key
+        let pendingAnchor = EventCommentAnchorPolicy.anchor(forInvitation: pending).key
+        let archivedAnchor = EventCommentAnchorPolicy.anchor(forInvitation: archived).key
+
+        let comments = [
+            comment(event: acceptedAnchor, author: partner, body: "Booked the hotel", at: 2_000),
+            comment(event: acceptedAnchor, author: me, body: "Awesome", at: 2_100),
+            comment(event: pendingAnchor, author: partner, body: "Ignored pending", at: 2_200),
+            comment(event: archivedAnchor, author: partner, body: "Ignored archived", at: 2_300),
+        ]
+
+        let planned = LocalNotificationPolicy.pending(
+            comments: comments,
+            mirrors: [],
+            invitations: [accepted, pending, archived],
+            accessRequests: [],
+            currentMemberID: me,
+            since: since
+        )
+
+        XCTAssertEqual(planned.map(\.kind), [
+            .partnerCommentedOnMyEvent(eventTitle: "Weekend Trip", commentBody: "Booked the hotel"),
+        ])
+    }
+
     func testCommentOnAWithdrawnEventDoesNotNotify() {
         let planned = LocalNotificationPolicy.pending(
             comments: [comment(event: "M1", author: partner, body: "hi", at: 2_000)],

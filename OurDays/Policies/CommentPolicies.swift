@@ -54,6 +54,57 @@ enum EventCommentAnchorPolicy {
     }
 }
 
+/// What a comment's `eventMirrorID` points to: either a regular `EventMirror` or a joint
+/// event backed by an `EventInvitation`. Centralizing resolution here keeps the Activity
+/// feed, unread counter, and local notifications agreeing on both anchor types
+/// (pairing-sync-integrity decision 0025).
+enum EventCommentThreadTarget {
+    case mirror(EventMirror)
+    case invitation(EventInvitation)
+
+    var title: String {
+        switch self {
+        case .mirror(let mirror): mirror.title
+        case .invitation(let invitation): invitation.title
+        }
+    }
+
+    func notifiesPartnerComment(forMemberID currentMemberID: String) -> Bool {
+        switch self {
+        case .mirror(let mirror):
+            return mirror.ownerMemberID == currentMemberID
+        case .invitation(let invitation):
+            return invitation.status == .accepted && invitation.archivedAt == nil
+        }
+    }
+}
+
+struct EventCommentThreadResolver {
+    private let mirrorsByID: [String: EventMirror]
+    private let invitationsByID: [String: EventInvitation]
+
+    init(mirrors: [EventMirror], invitations: [EventInvitation]) {
+        mirrorsByID = Dictionary(
+            mirrors.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        invitationsByID = Dictionary(
+            invitations.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    func target(forAnchor anchor: String) -> EventCommentThreadTarget? {
+        if let mirror = mirrorsByID[anchor] {
+            // Its calendar is no longer shared: the thread comes back with the event
+            // (pairing-sync-integrity decision 0026).
+            return mirror.isWithdrawn ? nil : .mirror(mirror)
+        }
+        if let invitation = invitationsByID[anchor] { return .invitation(invitation) }
+        return nil
+    }
+}
+
 /// Whether an event's detail screen offers a comment thread, and which anchor it uses.
 enum EventCommentAvailability: Equatable {
     case available(EventCommentAnchor)

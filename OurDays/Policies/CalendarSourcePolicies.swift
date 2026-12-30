@@ -125,6 +125,29 @@ struct CreatedCalendarEvent: Equatable {
     let calendarIdentifier: String
     let calendarTitle: String
     let calendarColorHex: String
+    var externalIdentifier: String? = nil
+    var occurrenceStartDate: Date? = nil
+}
+
+enum EventVisibilityRedactionPolicy {
+    static func visibleFields(
+        title: String,
+        location: String?,
+        notes: String?,
+        urlString: String?,
+        visibility: EventVisibility
+    ) -> (title: String, location: String?, notes: String?, urlString: String?) {
+        switch visibility {
+        case .busyOnly:
+            return ("Busy", nil, nil, nil)
+        case .titleAndLocation:
+            return (title, location, nil, nil)
+        case .fullDetails:
+            return (title, location, notes, urlString)
+        case .hidden:
+            return ("", nil, nil, nil)
+        }
+    }
 }
 
 enum CalendarAuthorizationState: Equatable {
@@ -146,41 +169,50 @@ enum CalendarAuthorizationState: Equatable {
     }
 }
 
-/// Builds the stable key that identifies one EventKit occurrence across syncs.
-/// Shared by the mirror generator, the SwiftData models and the display policies, so
-/// it lives with the other calendar-source policies rather than in `EventMirrorService`.
-/// The cross-device identity hint of an occurrence (`EventMirror.stableKey`). The record
-/// name stays what it was first uploaded as (`EventMirrorKeyPolicy`); this is how my other
-/// devices, whose EventKit identifiers differ, find that record for the same event.
+/// The cross-device identity hint of an occurrence (`EventMirror.stableKey`).
 ///
-/// Made from the external identifier, plus the original occurrence date for occurrences
-/// of a series (they share the identifier); a one-off event keeps its key when moved.
-/// All-day occurrences use the calendar day, so a device in another time zone agrees.
-/// When two events in the list would get the same key (one invitation in two calendars),
-/// the calendar title is mixed in. Hashed: the partner can read the record and has no use
-/// for the raw identifier. "" when the event has no external identifier.
+/// Pure function of a single event (pairing-sync-integrity decision 0025): made from the
+/// external identifier, plus the original occurrence date for occurrences of a series
+/// (they share the identifier); a one-off event keeps its key when moved. All-day
+/// occurrences use the calendar day, so a device in another time zone agrees. Hashed: the
+/// partner can read the record and has no use for the raw identifier. "" when the event
+/// has no external identifier.
+///
+/// Two calendars on one account holding the same invitation produce the same `stableKey`;
+/// `OwnRecordAdoptionPolicy` pairs them by calendar title, times, color and title instead
+/// of mutating the key based on which calendars happen to be visible on one device.
 enum EventStableKeyPolicy {
     static let version = "s1"
 
-    /// `[derived mirror key: stable key]` for `events`.
+    /// Stable cross-device key for a single event; empty when it has no external identifier.
+    static func stableKey(
+        for event: CalendarSourceEvent,
+        calendar: Calendar = .current
+    ) -> String {
+        guard let base = base(for: event, calendar: calendar) else { return "" }
+        return "\(version):\(digest(base))"
+    }
+
+    /// Legacy key written by builds before pairing-sync-integrity decision 0025 when two
+    /// calendars shared an external identifier (`base + "\n" + calendarTitle`). Used only
+    /// as a read-time lookup fallback so a new device still adopts those older records.
+    static func legacyDisambiguatedStableKey(
+        for event: CalendarSourceEvent,
+        calendar: Calendar = .current
+    ) -> String? {
+        guard let base = base(for: event, calendar: calendar) else { return nil }
+        return "\(version):\(digest("\(base)\n\(event.calendarTitle)"))"
+    }
+
+    /// `[local occurrence key: stable key]` for `events`.
     static func stableKeys(
         for events: [CalendarSourceEvent],
         calendar: Calendar = .current
     ) -> [String: String] {
-        let bases = events.map { base(for: $0, calendar: calendar) }
-        var counts: [String: Int] = [:]
-        for base in bases.compactMap({ $0 }) {
-            counts[base, default: 0] += 1
-        }
         var keys: [String: String] = [:]
-        for (event, base) in zip(events, bases) {
-            let mirrorKey = EventMirrorKeyPolicy.makeMirrorKey(for: event)
-            guard let base else {
-                keys[mirrorKey] = ""
-                continue
-            }
-            let material = (counts[base] ?? 0) > 1 ? "\(base)\n\(event.calendarTitle)" : base
-            keys[mirrorKey] = "\(version):\(digest(material))"
+        for event in events {
+            let localKey = EventMirrorKeyPolicy.makeMirrorKey(for: event)
+            keys[localKey] = stableKey(for: event, calendar: calendar)
         }
         return keys
     }
@@ -198,7 +230,7 @@ enum EventStableKeyPolicy {
         return "\(external)\nat:\(event.occurrenceEpoch)"
     }
 
-    private static func digest(_ material: String) -> String {
+    fileprivate static func digest(_ material: String) -> String {
         SHA256.hash(data: Data(material.utf8))
             .prefix(16)
             .map { String(format: "%02x", $0) }
@@ -207,6 +239,40 @@ enum EventStableKeyPolicy {
 }
 
 enum EventMirrorKeyPolicy {
+    static let maxCloudKitRecordNameBytes = 255
+    static let externalOpaquePrefix = "e1:"
+    static let localOpaquePrefix = "l1:"
+    static let fallbackOpaquePrefix = "h1:"
+
+    /// Whether `name` satisfies CloudKit's `CKRecord.ID.recordName` rules: non-empty
+    /// printable ASCII, at most 255 UTF-8 bytes, and not starting with `_`.
+    static func isValidCloudKitRecordName(_ name: String) -> Bool {
+        guard !name.isEmpty,
+              !name.hasPrefix("_"),
+              name.utf8.count <= maxCloudKitRecordNameBytes else { return false }
+        return name.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value <= 0x7E }
+    }
+
+    static func isOpaqueRecordName(_ key: String) -> Bool {
+        key.hasPrefix(externalOpaquePrefix)
+            || key.hasPrefix(localOpaquePrefix)
+            || key.hasPrefix(fallbackOpaquePrefix)
+    }
+
+    /// Ensures any record name sent to CloudKit is safe (valid ASCII, ≤ 255 bytes, no
+    /// leading underscore). Valid legacy names pass through unchanged so existing records
+    /// and comments stay intact; malformed names fall back to a fixed-length `h1:` hash.
+    static func sanitizedRecordName(_ candidate: String, ownerMemberID: String) -> String {
+        if isValidCloudKitRecordName(candidate) { return candidate }
+        let owner = MemberIDPolicy.normalized(ownerMemberID) ?? ""
+        return "\(fallbackOpaquePrefix)\(EventStableKeyPolicy.digest("h1\n\(owner)\n\(candidate)"))"
+    }
+
+    /// Local occurrence key (`calendarIdentifier:eventIdentifier:occurrenceEpoch`).
+    /// Used in-memory to index per-occurrence maps (`keptKeys`, `stableKeys`,
+    /// `defaultRecordNames`) and for matching legacy CloudKit records; new CloudKit
+    /// records use short opaque `e1:` / `l1:` record names instead
+    /// (pairing-sync-integrity decision 0025).
     static func makeMirrorKey(
         calendarIdentifier: String,
         eventIdentifier: String,
@@ -226,8 +292,118 @@ enum EventMirrorKeyPolicy {
         )
     }
 
-    /// The key every event gets: its own key, or the key it was first uploaded under
-    /// when its occurrence date has since moved (`keptKeysForRescheduledEvents`).
+    /// New opaque record name for a single event (pairing-sync-integrity decision 0025):
+    /// - `e1:<sha256前16字节>` salted with `ownerMemberID` when the event has an external
+    ///   identifier: identical on every device of this user, distinct from the partner's
+    ///   copy of the same invitation, immune to one-off reschedules and calendar moves.
+    /// - `l1:<sha256前16字节>` for local-only calendars without an external identifier:
+    ///   fixed 35 ASCII bytes, never leaks titles/notes/identifiers.
+    static func defaultRecordName(
+        for event: CalendarSourceEvent,
+        ownerMemberID: String,
+        calendar: Calendar = .current
+    ) -> String {
+        let owner = MemberIDPolicy.normalized(ownerMemberID) ?? ""
+        if let base = EventStableKeyPolicy.base(for: event, calendar: calendar) {
+            return "\(externalOpaquePrefix)\(EventStableKeyPolicy.digest("e1\n\(owner)\n\(base)"))"
+        }
+        return localOpaqueRecordName(for: event, ownerMemberID: owner)
+    }
+
+    static func localOpaqueRecordName(
+        for event: CalendarSourceEvent,
+        ownerMemberID: String,
+        disambiguator: Int = 0
+    ) -> String {
+        let owner = MemberIDPolicy.normalized(ownerMemberID) ?? ""
+        let localEvent = event.eventIdentifier.isEmpty ? fingerprint(for: event) : event.eventIdentifier
+        let suffix = disambiguator == 0 ? "" : "\n#\(disambiguator)"
+        return "\(localOpaquePrefix)\(EventStableKeyPolicy.digest("l1\n\(owner)\n\(event.calendarIdentifier)\n\(localEvent)\n\(event.occurrenceEpoch)\(suffix)"))"
+    }
+
+    /// `[local occurrence key: opaque record name]` for a batch of events, guaranteed
+    /// unique per local key even when two calendars share an external identifier. When
+    /// `existingShadows` is provided, an occurrence that already owns the primary `e1:`
+    /// record name keeps it even if a sibling calendar sorting earlier is enabled later.
+    static func defaultRecordNames(
+        for events: [CalendarSourceEvent],
+        ownerMemberID: String,
+        existingShadows: [LocalEventShadow] = [],
+        calendar: Calendar = .current
+    ) -> [String: String] {
+        let owner = MemberIDPolicy.normalized(ownerMemberID) ?? ""
+        let localKeys = events.map { makeMirrorKey(for: $0) }
+        let primaries = events.map { defaultRecordName(for: $0, ownerMemberID: owner, calendar: calendar) }
+        let grouped = Dictionary(grouping: events.indices, by: { primaries[$0] })
+        let existingOwnerByRecordName: [String: OccurrenceID] = Dictionary(
+            existingShadows.compactMap { shadow in
+                guard !shadow.isTombstone, !shadow.localEventIdentifier.isEmpty else { return nil }
+                return (
+                    shadow.id,
+                    OccurrenceID(
+                        series: SeriesID(
+                            calendarIdentifier: shadow.calendarIdentifier,
+                            eventIdentifier: shadow.localEventIdentifier
+                        ),
+                        epoch: epoch(shadow.occurrenceStartDate)
+                    )
+                )
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        var assigned: [String: String] = [:]
+        var usedNames: Set<String> = []
+        for primary in grouped.keys.sorted() {
+            let existingOwner = existingOwnerByRecordName[primary]
+            let indexes = (grouped[primary] ?? []).sorted { lhs, rhs in
+                let a = events[lhs]
+                let b = events[rhs]
+                let aOwnsPrimary = existingOwner == OccurrenceID(event: a)
+                let bOwnsPrimary = existingOwner == OccurrenceID(event: b)
+                if aOwnsPrimary != bOwnsPrimary { return aOwnsPrimary }
+                return (a.calendarTitle, a.calendarIdentifier, a.eventIdentifier, a.occurrenceEpoch, localKeys[lhs])
+                    < (b.calendarTitle, b.calendarIdentifier, b.eventIdentifier, b.occurrenceEpoch, localKeys[rhs])
+            }
+            for (position, index) in indexes.enumerated() {
+                let localKey = localKeys[index]
+                guard assigned[localKey] == nil else { continue }
+                var candidate = position == 0
+                    ? primary
+                    : localOpaqueRecordName(for: events[index], ownerMemberID: owner)
+                var disambiguator = 1
+                while !usedNames.insert(candidate).inserted {
+                    candidate = localOpaqueRecordName(
+                        for: events[index],
+                        ownerMemberID: owner,
+                        disambiguator: disambiguator
+                    )
+                    disambiguator += 1
+                }
+                assigned[localKey] = candidate
+            }
+        }
+        return assigned
+    }
+
+    /// The key every event gets: its kept key (existing shadow or adopted cloud record),
+    /// or its new opaque record name (`defaultRecordNames` / `defaultRecordName`).
+    static func mirrorKey(
+        for event: CalendarSourceEvent,
+        ownerMemberID: String,
+        keptKeys: [String: String],
+        defaultRecordNames: [String: String]? = nil,
+        calendar: Calendar = .current
+    ) -> String {
+        let local = makeMirrorKey(for: event)
+        let candidate = keptKeys[local]
+            ?? defaultRecordNames?[local]
+            ?? defaultRecordName(for: event, ownerMemberID: ownerMemberID, calendar: calendar)
+        return sanitizedRecordName(candidate, ownerMemberID: ownerMemberID)
+    }
+
+    /// Legacy key lookup when no owner-salted opaque defaults are in play (unit tests for
+    /// rescheduled-event name books).
     static func mirrorKey(for event: CalendarSourceEvent, keptKeys: [String: String]) -> String {
         let key = makeMirrorKey(for: event)
         return keptKeys[key] ?? key
@@ -244,9 +420,9 @@ enum EventMirrorKeyPolicy {
     /// - "all future events" moved, which EventKit turns into a new series with a new
     ///   event identifier for the later half.
     ///
-    /// Returns `[key the event would get now: key it keeps]`, only for events whose name
-    /// differs from the derived one. Three steps, each only for events whose derived key
-    /// is not live already:
+    /// Returns `[local occurrence key: key it keeps]`, only for events whose name differs
+    /// from its default (`defaultRecordNames[localKey] ?? localKey`). Three steps, each
+    /// only for events whose default key is not live already:
     ///
     /// 1. Name book: a live entry recorded for exactly this calendar, event and
     ///    occurrence date keeps its name.
@@ -267,9 +443,11 @@ enum EventMirrorKeyPolicy {
         _ events: [CalendarSourceEvent],
         existingShadows: [LocalEventShadow],
         existingMirrors: [EventMirror],
+        defaultRecordNames: [String: String]? = nil,
         matchesMovedSeries: Bool = true
     ) -> [String: String] {
-        let derivedKeys = events.map { makeMirrorKey(for: $0) }
+        let localKeys = events.map { makeMirrorKey(for: $0) }
+        let derivedKeys = localKeys.map { defaultRecordNames?[$0] ?? $0 }
         let derivedKeySet = Set(derivedKeys)
         let entries = nameBook(existingShadows: existingShadows, existingMirrors: existingMirrors)
         var liveKeys = Set(existingShadows.filter { !$0.isTombstone }.map(\.id))
@@ -277,24 +455,71 @@ enum EventMirrorKeyPolicy {
         let currentOccurrences = Set(events.map { OccurrenceID(event: $0) })
         let eventIndexesBySeries = Dictionary(grouping: events.indices, by: { SeriesID(event: events[$0]) })
 
-        // Entries a moved event may take: not the derived key of any current event.
+        // Entries a moved event may take: not the default key of any current event.
         var freeEntries = entries.filter { !derivedKeySet.contains($0.key) }
+        let allEntriesByOccurrence = Dictionary(grouping: entries, by: \.occurrence)
+        let ownedLiveKeysBySeries = Dictionary(grouping: entries, by: \.occurrence.series)
+            .mapValues { Set($0.map(\.key)) }
+        // Confirmed tombstone shadows for an exact (calendar, event, occurrenceEpoch): used
+        // only in Step 1 so unhiding or undoing a deletion revives the original record name
+        // (including legacy `cal:ev:epoch` / `mac:` names) without breaking comments.
+        let confirmedTombstonesByOccurrence = Dictionary(
+            grouping: existingShadows.filter {
+                $0.isTombstone
+                    && $0.lastUploadedAt != nil
+                    && !$0.localEventIdentifier.isEmpty
+                    && isValidCloudKitRecordName($0.id)
+                    && !liveKeys.contains($0.id)
+                    && !derivedKeySet.contains($0.id)
+            },
+            by: {
+                OccurrenceID(
+                    series: SeriesID(
+                        calendarIdentifier: $0.calendarIdentifier,
+                        eventIdentifier: $0.localEventIdentifier
+                    ),
+                    epoch: epoch($0.occurrenceStartDate)
+                )
+            }
+        )
         var kept: [String: String] = [:]
         var pending: [Int] = []
 
-        // 1. Name book.
-        let entriesByOccurrence = Dictionary(grouping: freeEntries, by: \.occurrence)
+        // 1. Name book: check exact occurrence bindings BEFORE skipping on `liveKeys`,
+        // because an `e1:` default name may be live for a different calendar's copy while
+        // this occurrence's shadow already holds an adopted `l1:` or legacy record name.
         var claimedKeys = Set<String>()
         for index in events.indices {
             let event = events[index]
-            guard !event.eventIdentifier.isEmpty, !liveKeys.contains(derivedKeys[index]) else { continue }
-            if let matches = entriesByOccurrence[OccurrenceID(event: event)] {
-                if matches.count == 1 {
-                    kept[derivedKeys[index]] = matches[0].key
-                    claimedKeys.insert(matches[0].key)
+            guard !event.eventIdentifier.isEmpty else { continue }
+            let occurrence = OccurrenceID(event: event)
+            if let matches = allEntriesByOccurrence[occurrence] {
+                if matches.contains(where: { $0.key == derivedKeys[index] }) {
+                    continue
+                }
+                let freeMatches = matches.filter { !derivedKeySet.contains($0.key) && !claimedKeys.contains($0.key) }
+                if freeMatches.count == 1 {
+                    kept[localKeys[index]] = freeMatches[0].key
+                    claimedKeys.insert(freeMatches[0].key)
                 }
                 continue
             }
+            if let tombstones = confirmedTombstonesByOccurrence[occurrence] {
+                let uniqueIDs = Set(tombstones.map(\.id)).subtracting(claimedKeys)
+                if uniqueIDs.count == 1, let revived = uniqueIDs.first {
+                    kept[localKeys[index]] = revived
+                    claimedKeys.insert(revived)
+                    continue
+                }
+            }
+            let derived = derivedKeys[index]
+            let derivedIsLiveForThisEvent: Bool
+            if isOpaqueRecordName(derived) {
+                derivedIsLiveForThisEvent = ownedLiveKeysBySeries[occurrence.series]?.contains(derived) == true
+            } else {
+                derivedIsLiveForThisEvent = liveKeys.contains(derived)
+            }
+            guard !derivedIsLiveForThisEvent else { continue }
             pending.append(index)
         }
         // What is left disappeared: no current event stands where the entry was recorded.
@@ -310,7 +535,7 @@ enum EventMirrorKeyPolicy {
             let isSeries = seriesIndexes.count > 1 || seriesIndexes.contains { events[$0].isRecurring }
             guard isSeries else {
                 if candidates.count == 1, let index = indexes.first {
-                    kept[derivedKeys[index]] = candidates[0].key
+                    kept[localKeys[index]] = candidates[0].key
                     claimedKeys.insert(candidates[0].key)
                 }
                 continue
@@ -411,7 +636,9 @@ enum EventMirrorKeyPolicy {
         var entryByKey: [String: NameBookEntry] = [:]
         let withdrawnKeys = Set(existingMirrors.filter(\.isWithdrawn).map(\.mirrorKey))
         for shadow in existingShadows
-        where (!shadow.isTombstone || withdrawnKeys.contains(shadow.id)) && !shadow.localEventIdentifier.isEmpty {
+        where (!shadow.isTombstone || withdrawnKeys.contains(shadow.id))
+            && !shadow.localEventIdentifier.isEmpty
+            && isValidCloudKitRecordName(shadow.id) {
             entryByKey[shadow.id] = NameBookEntry(
                 key: shadow.id,
                 occurrence: OccurrenceID(
@@ -428,13 +655,23 @@ enum EventMirrorKeyPolicy {
                 )
             )
         }
-        for mirror in existingMirrors where mirror.deletedAt == nil && entryByKey[mirror.mirrorKey] == nil {
+        for mirror in existingMirrors
+        where (mirror.deletedAt == nil || mirror.isWithdrawn)
+            && entryByKey[mirror.mirrorKey] == nil
+            && isValidCloudKitRecordName(mirror.mirrorKey) {
             let key = mirror.mirrorKey
+            // Legacy records started on a Mac before pairing-sync-integrity decision 0025
+            // carry a "mac:" prefix ahead of "<sourceCalendarID>:<eventID>:<epoch>".
+            let unprefixed = key.hasPrefix(OwnRecordAdoptionPolicy.macRecordPrefix)
+                ? String(key.dropFirst(OwnRecordAdoptionPolicy.macRecordPrefix.count))
+                : key
             let head = "\(mirror.sourceCalendarID):"
-            guard key.hasPrefix(head),
-                  let separator = key.lastIndex(of: ":"),
-                  Int(key[key.index(after: separator)...]) != nil else { continue }
-            let eventIdentifier = String(key.dropFirst(head.count).dropLast(key.distance(from: separator, to: key.endIndex)))
+            guard unprefixed.hasPrefix(head),
+                  let separator = unprefixed.lastIndex(of: ":"),
+                  Int(unprefixed[unprefixed.index(after: separator)...]) != nil else { continue }
+            let eventIdentifier = String(
+                unprefixed.dropFirst(head.count).dropLast(unprefixed.distance(from: separator, to: unprefixed.endIndex))
+            )
             guard !eventIdentifier.isEmpty else { continue }
             entryByKey[key] = NameBookEntry(
                 key: key,

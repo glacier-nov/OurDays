@@ -1,7 +1,8 @@
 # Decision 0024 — 几条日程编号相同时，各认领一条记录
 
-- **日期**：2026-12-27　**状态**：Accepted　**PR**：#106
+- **日期**：2026-12-27　**状态**：Accepted，部分已改（见后续）　**PR**：#106
 - **范围**：`OwnRecordAdoptionPolicy.resolve`、`OwnRecordUploadFilterPolicy.includingSharedKeyGroups`；`SyncCoordinator.foregroundSync` 中自己日程的上传（补充 [0017](0017-every-device-uploads-own-events.md) 第 1、2 条）
+- **后续**：[0025](0025-opaque-event-ids-and-symmetric-own-zone-sync.md) 在此基础上将全设备改为对称增量同步、配对时先按日历标题分桶再按时间/颜色/标题微调、去掉 `mac:` 新前缀并将冲突排序改为全局四档全序，同时将他机墓碑按住上限缩短为 72 小时。
 
 ## 背景（原本的工作方式）
 每条日程带一个跨设备一致的编号 `stableKey`（[0016](0016-stable-key-finds-the-same-record.md)），Mac 靠它找到 iPhone 已经上传的记录，用同一条，不另起。同一个邀请出现在两个日历里时，两条日程的 UID 相同，编号里会混入日历名来区分；两个日历连名字也相同（比如 iCloud 和 Google 里各有一个「家庭」），两条的编号就完全一样。

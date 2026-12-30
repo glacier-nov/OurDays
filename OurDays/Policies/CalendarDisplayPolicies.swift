@@ -234,12 +234,22 @@ enum CalendarDisplayMirrorPolicy {
     static func displayMirrors(
         from events: [CalendarSourceEvent],
         ownerMemberID: String,
-        keptKeys: [String: String] = [:]
+        keptKeys: [String: String] = [:],
+        defaultRecordNames: [String: String]? = nil
     ) -> [EventMirror] {
+        let defaults = defaultRecordNames ?? EventMirrorKeyPolicy.defaultRecordNames(
+            for: events,
+            ownerMemberID: ownerMemberID
+        )
         let stableKeys = EventStableKeyPolicy.stableKeys(for: events)
         return events.map { event in
-            let derivedKey = EventMirrorKeyPolicy.makeMirrorKey(for: event)
-            let mirrorKey = keptKeys[derivedKey] ?? derivedKey
+            let localKey = EventMirrorKeyPolicy.makeMirrorKey(for: event)
+            let mirrorKey = EventMirrorKeyPolicy.mirrorKey(
+                for: event,
+                ownerMemberID: ownerMemberID,
+                keptKeys: keptKeys,
+                defaultRecordNames: defaults
+            )
             return EventMirror(
                 id: "\(transientIDPrefix)\(mirrorKey)",
                 ownerMemberID: ownerMemberID,
@@ -259,22 +269,18 @@ enum CalendarDisplayMirrorPolicy {
                 visibilityRawValue: EventVisibility.fullDetails.rawValue,
                 deletedAt: nil,
                 cloudKitRecordName: nil,
-                stableKey: stableKeys[derivedKey] ?? ""
+                stableKey: stableKeys[localKey] ?? ""
             )
         }
     }
 }
 
 enum OwnEventTwinPolicy {
-    /// A display mirror is keyed from this device's EventKit IDs, which only match the
-    /// persisted (cloud) copy on the device that uploaded it. On another device of the
-    /// same Apple ID (a Mac showing a record the iPhone started) the same event
-    /// gets a different key, so comments and red dots anchored to the uploaded copy
-    /// wouldn't find it. A display mirror with no key match takes the key of the one
-    /// persisted own mirror with the same stable key (`EventStableKeyPolicy`), which holds
-    /// however the event was edited since; failing that (a record from a version before
-    /// stable keys), the one with the same title and times. With none, or more than one
-    /// (two identical events), it keeps its own.
+    /// A display mirror whose key doesn't yet match a persisted (cloud) copy adopts the
+    /// persisted own mirror carrying the same `stableKey` (disambiguating by calendar
+    /// title and times when two calendars share one external identifier), or falls back
+    /// to matching title and times for legacy pre-0016 records. Each persisted key is
+    /// claimed by at most one display mirror.
     static func adoptingPersistedKeys(_ display: [EventMirror], persistedOwn: [EventMirror]) -> [EventMirror] {
         let live = persistedOwn.filter {
             $0.deletedAt == nil && !$0.id.hasPrefix(CalendarDisplayMirrorPolicy.transientIDPrefix)
@@ -289,11 +295,23 @@ enum OwnEventTwinPolicy {
         var taken = Set(display.map(\.mirrorKey)).intersection(knownKeys)
         for mirror in display where !knownKeys.contains(mirror.mirrorKey) {
             let stableKey = mirror.stableKey ?? ""
-            let candidates = stableKey.isEmpty ? nil : byStableKey[stableKey]
+            let stableCandidates = stableKey.isEmpty ? nil : byStableKey[stableKey]?.filter { !taken.contains($0.mirrorKey) }
             let twin: EventMirror?
-            if let candidates {
-                twin = candidates.count == 1 ? candidates[0] : nil
-            } else if let candidates = byMatch[matchKey(for: mirror)], candidates.count == 1 {
+            if let stableCandidates, !stableCandidates.isEmpty {
+                if stableCandidates.count == 1 {
+                    twin = stableCandidates[0]
+                } else {
+                    let sameCalendar = stableCandidates.filter { $0.sourceCalendarTitle == mirror.sourceCalendarTitle }
+                    if sameCalendar.count == 1 {
+                        twin = sameCalendar[0]
+                    } else {
+                        let sameContent = (sameCalendar.isEmpty ? stableCandidates : sameCalendar)
+                            .filter { matchKey(for: $0) == matchKey(for: mirror) }
+                        twin = sameContent.count == 1 ? sameContent[0] : nil
+                    }
+                }
+            } else if let candidates = byMatch[matchKey(for: mirror)]?.filter({ !taken.contains($0.mirrorKey) }),
+                      candidates.count == 1 {
                 twin = candidates[0]
             } else {
                 twin = nil
@@ -306,12 +324,11 @@ enum OwnEventTwinPolicy {
         return display
     }
 
-    /// On a device that doesn't upload its own events (a Mac), the own events shared from
-    /// calendars it doesn't have (an "On My iPhone" calendar, an account signed in only on
-    /// the iPhone): the live persisted copies no display mirror stands for, within
-    /// `interval`. They show read-only, like every event in OurDays, and take comments.
-    /// A copy from a calendar shown here by name is left out even unmatched: it is an
-    /// event edited on this device that the iPhone hasn't uploaded again yet.
+    /// Own events shared from calendars this device doesn't have (e.g. an "On My iPhone"
+    /// calendar viewed on Mac, or an "On My Mac" calendar viewed on iPhone): the live
+    /// persisted copies no display mirror stands for, within `interval`. A copy from any
+    /// calendar that exists on this device by title is left out (whether selected and
+    /// edited locally, or intentionally deselected).
     static func cloudOnlyMirrors(
         display: [EventMirror],
         persistedOwn: [EventMirror],

@@ -1165,7 +1165,7 @@ final class CloudKitCoupleSpaceService {
         )
         var records: [CKRecord] = []
         for mirror in mirrors {
-            let recordName = mirror.cloudKitRecordName ?? mirror.mirrorKey
+            let recordName = EventMirrorRecordMapper.recordName(for: mirror)
             let recordID = CKRecord.ID(recordName: recordName, zoneID: zoneID)
             records.append(
                 EventMirrorRecordMapper.record(
@@ -1191,7 +1191,7 @@ final class CloudKitCoupleSpaceService {
 
     func deleteMirrorsForSync(_ mirrors: [EventMirror]) async throws {
         let recordIDs = mirrors.map { mirror in
-            CKRecord.ID(recordName: mirror.cloudKitRecordName ?? mirror.mirrorKey, zoneID: zoneID)
+            CKRecord.ID(recordName: EventMirrorRecordMapper.recordName(for: mirror), zoneID: zoneID)
         }
         guard !recordIDs.isEmpty else {
             cloudKitSharingInfo("deleteMirrorsForSync skipped; no mirrors")
@@ -1744,9 +1744,9 @@ final class CloudKitCoupleSpaceService {
         }
     }
 
-    /// The user's own EventMirror records, read from their private zone. Used only by
-    /// the reinstall reconciliation (`OwnMirrorReconciliationPolicy`): the regular sync
-    /// never reads its own zone because the local shadows already know what is there.
+    /// The user's own EventMirror records, read incrementally from their private zone
+    /// via `ZoneChangeFeed` on every device before key resolution and adoption
+    /// (pairing-sync-integrity decision 0025).
     func fetchOwnEventMirrors(currentMemberID: String) async throws -> [EventMirror] {
         let records: [CKRecord]
         do {
@@ -1762,42 +1762,6 @@ final class CloudKitCoupleSpaceService {
         }
         let mirrors = try records.map { try EventMirrorRecordMapper.eventMirror(from: $0) }
         cloudKitSharingInfo("fetchOwnEventMirrors fetched records=\(mirrors.count)")
-        return OwnMirrorReconciliationPolicy.ownedMirrors(mirrors, currentMemberID: currentMemberID)
-    }
-
-    /// My own records for these stable keys (live or deleted), found by query instead of
-    /// reading the whole zone: what the iPhone asks before starting a record for an event
-    /// a Mac of mine may have uploaded already (`OwnRecordAdoptionPolicy`).
-    func fetchOwnEventMirrors(stableKeys: Set<String>, currentMemberID: String) async throws -> [EventMirror] {
-        let keys = stableKeys.filter { !$0.isEmpty }.sorted()
-        guard !keys.isEmpty else { return [] }
-        var records: [CKRecord] = []
-        do {
-            for batch in CloudKitBatchSizePolicy.batches(keys, size: 100) {
-                let query = CKQuery(
-                    recordType: EventMirrorRecordMapper.recordType,
-                    predicate: NSPredicate(format: "%K IN %@", EventMirrorRecordMapper.Key.stableKey, batch)
-                )
-                var page = try await privateDatabase.records(
-                    matching: query,
-                    inZoneWith: zoneID,
-                    desiredKeys: CloudKitForegroundQueryPolicy.desiredKeys(forRecordType: EventMirrorRecordMapper.recordType)
-                )
-                while true {
-                    records.append(contentsOf: page.matchResults.compactMap { try? $0.1.get() })
-                    guard let cursor = page.queryCursor else { break }
-                    page = try await privateDatabase.records(continuingMatchFrom: cursor)
-                }
-            }
-        } catch {
-            guard CloudKitRecordQueryFailurePolicy.isMissingZone(error) else {
-                cloudKitSharingError("fetchOwnEventMirrors(stableKeys:) failed error=\(describeCloudKitFailure(error))")
-                throw error
-            }
-            return []
-        }
-        let mirrors = try records.map { try EventMirrorRecordMapper.eventMirror(from: $0) }
-        cloudKitSharingInfo("fetchOwnEventMirrors(stableKeys:) keys=\(keys.count) records=\(mirrors.count)")
         return OwnMirrorReconciliationPolicy.ownedMirrors(mirrors, currentMemberID: currentMemberID)
     }
 

@@ -522,8 +522,9 @@ final class AcceptedInvitationMirrorPolicyTests: XCTestCase {
         )
 
         XCTAssertEqual(mirror.ownerMemberID, "partner")
-        XCTAssertEqual(mirror.mirrorKey, "sharecal-calendar:local-1:10000")
+        XCTAssertTrue(mirror.mirrorKey.hasPrefix(EventMirrorKeyPolicy.localOpaquePrefix))
         XCTAssertEqual(mirror.id, mirror.mirrorKey)
+        XCTAssertEqual(mirror.stableKey, "")
         XCTAssertEqual(mirror.sourceCalendarID, "sharecal-calendar")
         XCTAssertEqual(mirror.sourceCalendarTitle, "ShareCal")
         XCTAssertEqual(mirror.calendarColorHex, "#FF2D55")
@@ -535,6 +536,44 @@ final class AcceptedInvitationMirrorPolicyTests: XCTestCase {
         XCTAssertEqual(mirror.visibility, .fullDetails)
         XCTAssertNil(mirror.deletedAt)
         XCTAssertEqual(mirror.cloudKitRecordName, mirror.mirrorKey)
+    }
+
+    func testUsesExternalOpaqueKeyStableKeyAndVisibilityRedaction() {
+        let invitation = EventInvitation(
+            id: "invite-1",
+            creatorMemberID: "_me",
+            inviteeMemberID: "_partner",
+            title: "Secret Dinner",
+            startDate: Date(timeIntervalSince1970: 10_000),
+            endDate: Date(timeIntervalSince1970: 12_000),
+            isAllDay: false,
+            location: "Private Bistro",
+            notes: "Ring inside",
+            statusRawValue: InvitationStatus.accepted.rawValue
+        )
+        let createdEvent = CreatedCalendarEvent(
+            eventIdentifier: "local-1",
+            calendarIdentifier: "sharecal-calendar",
+            calendarTitle: "ShareCal",
+            calendarColorHex: "#FF2D55",
+            externalIdentifier: "INVITE-UID-1",
+            occurrenceStartDate: Date(timeIntervalSince1970: 10_000)
+        )
+
+        let mirror = AcceptedInvitationMirrorPolicy.mirror(
+            from: invitation,
+            createdEvent: createdEvent,
+            ownerMemberID: "_partner",
+            visibility: .busyOnly,
+            timeZoneIdentifier: "Asia/Singapore"
+        )
+
+        XCTAssertTrue(mirror.mirrorKey.hasPrefix(EventMirrorKeyPolicy.externalOpaquePrefix))
+        XCTAssertTrue(mirror.stableKey?.hasPrefix("s1:") == true)
+        XCTAssertEqual(mirror.title, "Busy")
+        XCTAssertNil(mirror.location)
+        XCTAssertNil(mirror.notes)
+        XCTAssertEqual(mirror.visibility, .busyOnly)
     }
 }
 
@@ -1049,11 +1088,59 @@ final class CreateInvitePolicyTests: XCTestCase {
         )
 
         XCTAssertEqual(localDraft.title, "Weekend trip")
-        XCTAssertEqual(mirror.mirrorKey, "sharecal:event-1:20000")
+        XCTAssertTrue(mirror.mirrorKey.hasPrefix(EventMirrorKeyPolicy.localOpaquePrefix))
+        XCTAssertEqual(mirror.stableKey, "")
         XCTAssertEqual(mirror.ownerMemberID, "me")
         XCTAssertEqual(invitation.status, .pending)
         XCTAssertEqual(invitation.title, "Weekend trip")
         XCTAssertEqual(invitation.location, "Beach")
+    }
+
+    func testRespectsVisibilityRedactionAndBuildsMatchingShadowAndStableKey() throws {
+        let start = Date(timeIntervalSince1970: 20_000)
+        let draft = CreateInviteDraft(
+            title: "Anniversary",
+            startDate: start,
+            endDate: start.addingTimeInterval(3_600),
+            isAllDay: false,
+            location: "Secret Rooftop",
+            notes: "Hidden gift"
+        )
+        let createdEvent = CreatedCalendarEvent(
+            eventIdentifier: "event-1",
+            calendarIdentifier: "sharecal",
+            calendarTitle: "ShareCal",
+            calendarColorHex: "#FF2D55",
+            externalIdentifier: "EXT-INV-1",
+            occurrenceStartDate: start
+        )
+        let now = Date(timeIntervalSince1970: 10_000)
+
+        let mirror = try CreateInvitePolicy.mirror(
+            from: draft,
+            createdEvent: createdEvent,
+            ownerMemberID: "_me",
+            visibility: .titleAndLocation,
+            timeZoneIdentifier: "Asia/Singapore",
+            now: now
+        )
+        let shadow = try CreateInvitePolicy.shadow(
+            from: draft,
+            createdEvent: createdEvent,
+            ownerMemberID: "_me",
+            timeZoneIdentifier: "Asia/Singapore",
+            now: now
+        )
+
+        XCTAssertTrue(mirror.mirrorKey.hasPrefix(EventMirrorKeyPolicy.externalOpaquePrefix))
+        XCTAssertTrue(mirror.stableKey?.hasPrefix("s1:") == true)
+        XCTAssertEqual(mirror.title, "Anniversary")
+        XCTAssertEqual(mirror.location, "Secret Rooftop")
+        XCTAssertNil(mirror.notes)
+        XCTAssertEqual(mirror.visibility, .titleAndLocation)
+        XCTAssertEqual(shadow.id, mirror.mirrorKey)
+        XCTAssertEqual(shadow.cloudKitRecordName, mirror.mirrorKey)
+        XCTAssertNil(shadow.lastUploadedAt)
     }
 
     func testRejectsEmptyTitleAndInvalidDateRange() {
