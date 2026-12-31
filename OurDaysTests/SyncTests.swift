@@ -2911,6 +2911,61 @@ final class WithdrawnRecordOwnershipTests: XCTestCase {
         XCTAssertNotEqual(work.after, work.homeKey)
     }
 
+    /// One invitation in two calendars with the same title. One of them is unchecked, the
+    /// other's copy is deleted, and the first is checked again: titles can't tell the two
+    /// records apart, yet it takes back its own, not the deleted one, whichever of my
+    /// devices wrote it last.
+    func testRecheckedEventLeavesTheDeletedRecordOfASameTitledCalendarAlone() {
+        let copies = [
+            event(id: "home", calendar: "cal-home", title: "Home"),
+            event(id: "other", calendar: "cal-other", title: "Home")
+        ]
+        let calendarIDs: Set<String> = ["cal-home", "cal-other"]
+        for (rechecked, lastWrittenHere) in copies.flatMap({ [($0, true), ($0, false)] }) {
+            let label = "\(rechecked.calendarIdentifier), last written here: \(lastWrittenHere)"
+            let uploaded = EventMirrorService().makeMirrors(
+                from: copies, selectedCalendarIDs: calendarIDs, ownerMemberID: "_me", visibility: .fullDetails
+            )
+            let own = uploaded.first { $0.sourceCalendarID == rechecked.calendarIdentifier }!
+            let deleted = uploaded.first { $0.sourceCalendarID != rechecked.calendarIdentifier }!
+            deleted.deletedAt = now
+            if !lastWrittenHere { uploaded.forEach { $0.sourceCalendarID = "mac-\($0.sourceCalendarID)" } }
+            let shadows = EventMirrorService().makeShadows(
+                from: copies, selectedCalendarIDs: calendarIDs, ownerMemberID: "_me", uploadedAt: now
+            )
+            shadows.forEach { $0.isTombstone = true }
+            let cloud = [own.withdrawn(at: now), deleted]
+
+            let defaults = EventMirrorKeyPolicy.defaultRecordNames(
+                for: [rechecked], ownerMemberID: "_me", existingShadows: shadows
+            )
+            let result = OwnRecordAdoptionPolicy.resolve(
+                events: [rechecked],
+                ownerMemberID: "_me",
+                defaultRecordNames: defaults,
+                stableKeys: EventStableKeyPolicy.stableKeys(for: [rechecked]),
+                keptKeys: EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
+                    [rechecked], existingShadows: shadows, existingMirrors: cloud, defaultRecordNames: defaults
+                ),
+                confirmedKeys: [],
+                confirmedTombstoneKeys: Set(uploaded.map(\.mirrorKey)),
+                shadowCalendarIDs: Dictionary(uniqueKeysWithValues: shadows.map { ($0.id, $0.calendarIdentifier) }),
+                cloudOwnMirrors: cloud,
+                cloudCoversWholeZone: true,
+                ownCalendarIDs: calendarIDs,
+                now: now.addingTimeInterval(60)
+            )
+            XCTAssertEqual(
+                EventMirrorKeyPolicy.mirrorKey(
+                    for: rechecked, ownerMemberID: "_me", keptKeys: result.keptKeys, defaultRecordNames: defaults
+                ),
+                own.mirrorKey,
+                label
+            )
+            XCTAssertTrue(result.heldKeys.isEmpty, label)
+        }
+    }
+
     func testRecheckingHomeWhileWorkIsDeletedStillReclaimsHomeWithdrawnRecord() {
         let uploaded = EventMirrorService().makeMirrors(
             from: [event(id: "home", calendar: "cal-home", title: "Home"), event(id: "work", calendar: "cal-work", title: "Work")],

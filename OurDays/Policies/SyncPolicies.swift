@@ -319,6 +319,7 @@ enum OwnRecordAdoptionPolicy {
         keptKeys: [String: String],
         confirmedKeys: Set<String>,
         confirmedTombstoneKeys: Set<String> = [],
+        shadowCalendarIDs: [String: String] = [:],
         cloudOwnMirrors: [EventMirror],
         cloudCoversWholeZone: Bool,
         ownCalendarIDs: Set<String> = [],
@@ -472,6 +473,12 @@ enum OwnRecordAdoptionPolicy {
                !record.isWithdrawn,
                keptKeys[localKeys[index]] != nil || record.sourceCalendarTitle == events[index].calendarTitle {
                 return true
+            }
+            // Its own record is the withdrawn one, so it isn't after the tombstone of another
+            // calendar with the same title. Only the shadow tells: the cloud copy may carry
+            // another device's calendar ID.
+            if withdrawnKeys.contains(current), shadowCalendarIDs[current] == events[index].calendarIdentifier {
+                return false
             }
             let stableKey = eventStableKeys[index]
             guard !stableKey.isEmpty else { return false }
