@@ -3121,3 +3121,56 @@ final class WithdrawnRecordOwnershipTests: XCTestCase {
         )
     }
 }
+
+
+// Append to SyncTests.swift in the widget + checkArrivedCalendars validation tree.
+final class AgendaArrival125Tests: XCTestCase {
+    func testArrivalAndCancellationSurviveRestartAndAnOlderSelection() throws {
+        let home = CalendarDescriptor(id: "late", title: "Home", colorHex: "#123456",
+                                      allowsContentModifications: true, sourceTitle: "iCloud")
+        let reference = CalendarReference(sourceTitle: "iCloud", title: "Home")
+        let t = Date(timeIntervalSince1970: 1_800_000_000)
+        let event = ownEvent(id: "e", calendar: home.id, start: t.timeIntervalSince1970, title: "Private")
+        var original = OwnRelayedSettings()
+        original.calendars = .init(references: [reference], updatedAt: t.addingTimeInterval(-300))
+        var cancelled = OwnRelayedSettings()
+        cancelled.calendars = .init(references: [], updatedAt: t.addingTimeInterval(-180))
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        for cancel in [false, true] {
+            let suite = UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let phone = SettingsStore(defaults: defaults)
+            phone.adoptRelayedSettings(original, calendars: [])
+            phone.rememberRelayedCalendars(original, calendars: [])
+            XCTAssertFalse(phone.selectedCalendarIDs.contains(home.id))
+            if cancel {
+                phone.adoptRelayedSettings(cancelled, calendars: [])
+                phone.rememberRelayedCalendars(cancelled, calendars: [])
+            }
+            let restarted = SettingsStore(defaults: defaults)
+            restarted.checkArrivedCalendars(cloudCalendars: original.calendars, calendars: [home])
+            let local = restarted.relayedSettingsSnapshot(calendars: [home], cloudCalendars: original.calendars)
+            let merged = OwnSettingsRelayMergePolicy.merge(local: local, cloud: original)
+            restarted.adoptRelayedSettings(merged, calendars: [home])
+            XCTAssertEqual(restarted.selectedCalendarIDs.contains(home.id), !cancel)
+            XCTAssertEqual(merged.calendars?.references.contains(reference), !cancel)
+            let sent = EventMirrorService().makeMirrors(from: [event], selectedCalendarIDs: restarted.selectedCalendarIDs,
+                                                        ownerMemberID: "_me", visibility: .busyOnly)
+            let incoming = CloudKitSharedDatabaseImportPolicy.identifiedMirrors(sent, sharedOwnerID: "_owner")
+            let items = try XCTUnwrap(WidgetAgendaSourcePolicy.items(
+                currentMemberID: "_reader", partnerMemberID: "_owner",
+                visibleMirrors: incoming, visibleInvitations: []))
+            XCTAssertEqual(items.count, cancel ? 0 : 1)
+            let input = WidgetAgendaPolicy.Input.authorized(.init(
+                partnerName: "A", coverage: t..<t.addingTimeInterval(7200), items: items))
+            guard case .ready(let view) = WidgetAgendaPolicy.state(
+                for: input, at: t, viewerZone: utc, activePartnerZone: nil
+            ) else { return XCTFail("Missing projection") }
+            XCTAssertEqual(view.current != nil, !cancel)
+            XCTAssertNil(view.current?.title)
+            XCTAssertEqual(view.remainingMinutes(at: t), cancel ? nil : 60)
+            XCTAssertEqual(view.upcoming, .incomplete)
+        }
+    }
+}
