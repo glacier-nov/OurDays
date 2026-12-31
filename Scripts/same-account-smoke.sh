@@ -205,6 +205,16 @@ uncheck_last() { # uncheck_last <step> <device that acts> <device that follows>
 uncheck_last "owner-last" "$OWNER_UDID" "$MAC"
 uncheck_last "mac-last" "$MAC" "$OWNER_UDID"
 
+# ---------- 4b. Uncheck on the iPhone and delete the calendar before it syncs ----------
+# iCloud takes minutes to delete it on the Mac, which must not put the event back meanwhile
+# (pairing-sync-integrity decision 0027).
+log "deleted: Owner checks the calendar again, then unchecks and deletes it at once..."
+flip "$OWNER_UDID" "deleted-before" -ShareCalCheckSmokeCalendar true >/dev/null
+switch_follows "$MAC" "deleted-before" true >/dev/null
+agree_on "deleted-before" shared "$OWNER_UDID" "$MAC"
+flip "$OWNER_UDID" "deleted" -ShareCalUncheckAndDeleteSmokeCalendar false >/dev/null
+agree_on "deleted" withdrawn "$OWNER_UDID" "$MAC"
+
 # ---------- 5. The zone my partner sees, set on either device (calendar-ux-fixes decision 0008) ----------
 # zone_is <step> <mode> <zone in the cloud> <what the partner shows> <device that acted> <device that follows>:
 # both of my devices have the mode, and further syncs of either leave the record alone.
@@ -288,4 +298,4 @@ wait_for_console "$CONSOLE_LOG" "foregroundSync finished" $SYNC_TIMEOUT "owner s
 for udid in "$OWNER_UDID" "$PARTNER_UDID"; do xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true; done
 launch_mac_app quit
 
-log "✅ PASS with the Mac app as my second device: one record per event, a calendar unchecked or checked again on the iPhone or the Mac follows on the other, its event leaves the partner and comes back with the comments, unchecking the last calendar reaches the other device both ways, the zone my partner sees is one setting on both, and one invitation in two calendars of one name is two records, not four."
+log "✅ PASS with the Mac app as my second device: one record per event, a calendar unchecked or checked again on the iPhone or the Mac follows on the other, its event leaves the partner and comes back with the comments, unchecking the last calendar reaches the other device both ways, so does unchecking one and deleting it at once, the zone my partner sees is one setting on both, and one invitation in two calendars of one name is two records, not four."

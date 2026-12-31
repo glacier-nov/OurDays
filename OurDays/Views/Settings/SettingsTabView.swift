@@ -432,7 +432,7 @@ struct SettingsTabView: View {
                         ForEach(calendars) { calendar in
                             Toggle(isOn: Binding(
                                 get: { settings.selectedCalendarIDs.contains(calendar.id) },
-                                set: { settings.toggleCalendarSelection(calendar.id, isSelected: $0) }
+                                set: { settings.toggleCalendarSelection(calendar.id, isSelected: $0, calendars: calendars) }
                             )) {
                                 HStack {
                                     Circle()

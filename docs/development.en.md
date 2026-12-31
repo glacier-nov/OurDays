@@ -241,7 +241,8 @@ Implementation notes (hard-won):
   and checks, unchecks and rechecks it. It asserts that the title, location and notes
   are gone from the cloud and from the partner's copy, that another checked calendar
   keeps its events, and that rechecking brings back the same record with both sides'
-  comments.
+  comments. Last, it unchecks the calendar, deletes it at once and only then syncs, and
+  asserts that the event is taken back from the partner all the same.
 - A deleted event or comment is a `deletedAt` write, so it reaches the partner as a
   changed record. Step 11b launches the owner with `-ShareCalHardDeleteOwnTombstones`
   (DEBUG builds only) to delete its tombstoned event records for real, then checks that
@@ -262,12 +263,13 @@ Implementation notes (hard-won):
 `Scripts/same-account-smoke.sh` tests what the pairing smoke test can't: your own iPhone and
 Mac agreeing with each other. The Owner simulator and the Mac app use one test Apple ID, and
 the Partner simulator watches. The script unchecks and rechecks a throwaway calendar from
-either device, the last checked calendar included, and asserts that the other device's switch
-follows, that the partner's copy is cleared and comes back as the same record, and that no
-event gets a second record. It then sets the time zone the partner sees on the iPhone, turns
-it off on the Mac, and asserts that both devices agree and stop writing. Last, it shares two
-calendars of one name with the same event in both, and asserts that the partner sees two
-events, not four, also after one is moved on the Mac and the other deleted on the iPhone.
+either device, the last checked calendar and one deleted right after its unchecking on the
+iPhone included, and asserts that the other device's switch follows, that the partner's copy
+is cleared and comes back as the same record, and that no event gets a second record. It then
+sets the time zone the partner sees on the iPhone, turns it off on the Mac, and asserts that
+both devices agree and stop writing. Last, it shares two calendars of one name with the same
+event in both, and asserts that the partner sees two events, not four, also after one is moved
+on the Mac and the other deleted on the iPhone.
 
 The Mac app runs in a separate macOS user, never in yours: there it would sync your own
 iCloud and calendars. Set that user up once:
