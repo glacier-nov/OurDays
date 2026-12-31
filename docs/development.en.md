@@ -261,13 +261,16 @@ Implementation notes (hard-won):
 
 `Scripts/same-account-smoke.sh` tests what the pairing smoke test can't: your own iPhone and
 Mac agreeing with each other. The Owner simulator and the Mac app use one test Apple ID, and
-the Partner simulator watches. The script unchecks and rechecks a throwaway calendar from
-either device, the last checked calendar included, and asserts that the other device's switch
+the Partner simulator watches. The script makes and checks a throwaway calendar on the Mac,
+lets the iPhone sync before the calendar gets there and flip another switch once it has, and
+asserts that it is checked on both. It then unchecks and rechecks the calendar from either
+device, the last checked calendar included, and asserts that the other device's switch
 follows, that the partner's copy is cleared and comes back as the same record, and that no
-event gets a second record. It then sets the time zone the partner sees on the iPhone, turns
-it off on the Mac, and asserts that both devices agree and stop writing. Last, it shares two
-calendars of one name with the same event in both, and asserts that the partner sees two
-events, not four, also after one is moved on the Mac and the other deleted on the iPhone.
+event gets a second record. After that it sets the time zone the partner sees on the iPhone,
+turns it off on the Mac, and asserts that both devices agree and stop writing. Last, it
+shares two calendars of one name with the same event in both, and asserts that the partner
+sees two events, not four, also after one is moved on the Mac and the other deleted on the
+iPhone.
 
 The Mac app runs in a separate macOS user, never in yours: there it would sync your own
 iCloud and calendars. Set that user up once:
