@@ -3001,3 +3001,60 @@ final class WithdrawnRecordOwnershipTests: XCTestCase {
         )
     }
 }
+
+
+// Append to SyncTests.swift in the widget + shadowCalendarIDs validation tree.
+final class AgendaAdoption122Tests: XCTestCase {
+    func testRecheckedSameNameRebuildsTheRightCommentThreadAndOneAgendaItem() throws {
+        let sync = Date(timeIntervalSince1970: 1_800_000_000)
+        let start = sync.timeIntervalSince1970 + 3600
+        let originals = ["left", "right"].map {
+            ownEvent(id: "event-\($0)", calendar: $0, external: "shared-uid", start: start, title: "Workshop")
+        }
+        let ids: Set<String> = ["left", "right"]
+        let service = EventMirrorService()
+        for source in originals {
+            for foreignWriter in [true, false] {
+                let prior = ownMirrors(of: originals)
+                let mine = try XCTUnwrap(prior.first { $0.sourceCalendarID == source.calendarIdentifier })
+                let other = try XCTUnwrap(prior.first { $0.sourceCalendarID != source.calendarIdentifier })
+                let comments = prior.map {
+                    EventComment(eventMirrorID: EventCommentAnchorPolicy.anchor(forMirror: $0).key,
+                                 authorMemberID: "_reader", body: "thread-\($0.sourceCalendarID)")
+                }
+                let shadows = service.makeShadows(from: originals, selectedCalendarIDs: ids,
+                    ownerMemberID: "_me", uploadedAt: sync.addingTimeInterval(-120))
+                shadows.forEach { $0.isTombstone = true }
+                if foreignWriter { prior.forEach { $0.sourceCalendarID = "remote-\($0.sourceCalendarID)" } }
+                other.deletedAt = sync
+                let cloud = [other, mine.withdrawn(at: sync.addingTimeInterval(-60))]
+                let defaults = EventMirrorKeyPolicy.defaultRecordNames(
+                    for: [source], ownerMemberID: "_me", existingShadows: shadows)
+                let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
+                    [source], existingShadows: shadows, existingMirrors: cloud, defaultRecordNames: defaults)
+                let result = OwnRecordAdoptionPolicy.resolve(
+                    events: [source], ownerMemberID: "_me", defaultRecordNames: defaults,
+                    stableKeys: EventStableKeyPolicy.stableKeys(for: [source]), keptKeys: kept,
+                    confirmedKeys: [], confirmedTombstoneKeys: Set(prior.map(\.mirrorKey)),
+                    shadowCalendarIDs: Dictionary(uniqueKeysWithValues: shadows.map { ($0.id, $0.calendarIdentifier) }),
+                    cloudOwnMirrors: cloud, cloudCoversWholeZone: true, ownCalendarIDs: ids,
+                    now: sync.addingTimeInterval(60))
+                XCTAssertTrue(result.heldKeys.isEmpty)
+                let rebuilt = service.makeMirrors(from: [source], selectedCalendarIDs: [source.calendarIdentifier],
+                    ownerMemberID: "_me", visibility: .fullDetails, keptKeys: result.keptKeys,
+                    defaultRecordNames: defaults)
+                let incoming = CloudKitSharedDatabaseImportPolicy.identifiedMirrors(rebuilt + [other], sharedOwnerID: "_owner")
+                let live = try XCTUnwrap(incoming.first { $0.deletedAt == nil })
+                XCTAssertEqual(live.mirrorKey, mine.mirrorKey)
+                XCTAssertNotEqual(live.mirrorKey, other.mirrorKey)
+                let anchor = EventCommentAnchorPolicy.anchor(forMirror: live)
+                XCTAssertEqual(comments.filter { $0.eventMirrorID == anchor.key }.map(\.body),
+                               ["thread-\(source.calendarIdentifier)"])
+                let visible = try XCTUnwrap(WidgetAgendaSourcePolicy.items(
+                    currentMemberID: "_reader", partnerMemberID: "_owner",
+                    visibleMirrors: incoming, visibleInvitations: []))
+                XCTAssertEqual(visible, [.init(title: "Workshop", start: source.startDate, end: source.endDate)])
+            }
+        }
+    }
+}
