@@ -1,6 +1,7 @@
 # Decision 0026 — 取消勾选日历，已上传的日程要撤回
 
-- **日期**：2026-12-29　**状态**：Accepted　**PR**：#113
+- **日期**：2026-12-29　**状态**：Accepted，部分已改（见后续）　**PR**：#113
+- **后续**：第 2 条只管日历还在本机的情况。取消勾选后、同步前就删掉日历的，由 [0027](0027-an-unchecked-calendar-is-remembered-until-withdrawn.md) 用本机记下的取消来补。
 - **范围**：`CalendarWithdrawalPolicy`、`EventMirror.isWithdrawn`；`OwnRecordAdoptionPolicy` 对撤回记录的处理；`OwnSettingsRelayAdoptionPolicy.calendarSelection`；「动态」不列撤回日程的评论串
 - 0025 留给还没合并的 PR #112，所以这里跳过一号。
 

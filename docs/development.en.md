@@ -26,11 +26,11 @@ Source files under `OurDays/` follow a strict one-way dependency graph: **App �
 xcodebuild -project OurDays.xcodeproj -scheme OurDays \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
 
-# Run all 592 unit tests on iOS Simulator
+# Run all 624 unit tests on iOS Simulator
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
-# Run all 592 unit tests directly on Mac Catalyst (no simulator boot; matches PR CI)
+# Run all 624 unit tests directly on Mac Catalyst (no simulator boot; matches PR CI)
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=macOS,variant=Mac Catalyst' test
 
@@ -40,7 +40,7 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -only-testing:OurDaysTests/TwoPersonPairingPolicyTests test
 ```
 
-- **Unit tests (`OurDaysTests/`, 11 files, 592 tests)**: test Policies, mappers, models, and strings without mocking CloudKit. Because PR CI runs `OurDaysTests` on Mac Catalyst, all test and non-UI sources must compile cleanly for Catalyst.
+- **Unit tests (`OurDaysTests/`, 11 files, 624 tests)**: test Policies, mappers, models, and strings without mocking CloudKit. Because PR CI runs `OurDaysTests` on Mac Catalyst, all test and non-UI sources must compile cleanly for Catalyst.
 - **UI tests (`OurDaysUITests/`, 10 tests)**:
   - `OurDaysUITests.swift` (9 tests): 3 standalone tests (`testLaunches`, `testSwipingContentAreaChangesSelectedDate`, `testFirstLaunchGuidanceNavigatesToCalendarSettings`) run in CI; 3 paired-simulator tests (`testPairedPartnerCalendarShowsOwnerEvent`, `testPairedPartnerCanOpenJointEventCommentThread`, `testOwnOrdinaryEventShowsPartnerCommentAndReply`) self-skip outside `Scripts/dev-pairing-smoke.sh`; 3 more (`testAnswersTheNotificationPrompt`, `testDayViewNamesTheOtherCity`, `testJointEventsSayTheTimeOfTheNewZone`) self-skip outside `Scripts/zone-change-smoke.sh`.
   - `SimulatorICloudSignInTests.swift` (1 test): unattended Settings UI automation driven exclusively by `Scripts/sim-icloud-relogin.sh`; self-skips during normal test runs and CI.
@@ -48,8 +48,8 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
 ## CI Behavior (`.github/workflows/ios-ci.yml`)
 
 - **Docs-only changes** (`**.md`, `docs/**`, `LICENSE`) are skipped via `paths-ignore` and do not start a macOS runner.
-- **Pull requests targeting `main`**: runs on one `macos-15` machine, one after the other — `OurDaysTests` on Mac Catalyst (592 unit tests), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build of `OurDays`.
-- **Pushes to `main` & manual `workflow_dispatch`**: creates and boots an iOS Simulator, runs `OurDays` (all 592 unit tests + the 3 CI-runnable UI tests, with `-retry-tests-on-failure -test-iterations 3`), then the universal Release Mac Catalyst build on the same machine. Two-simulator CloudKit smoke tests require signed-in iCloud accounts and run locally only.
+- **Pull requests targeting `main`**: runs on one `macos-15` machine, one after the other — `OurDaysTests` on Mac Catalyst (624 unit tests), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build of `OurDays`.
+- **Pushes to `main` & manual `workflow_dispatch`**: creates and boots an iOS Simulator, runs `OurDays` (all 624 unit tests + the 3 CI-runnable UI tests, with `-retry-tests-on-failure -test-iterations 3`), then the universal Release Mac Catalyst build on the same machine. Two-simulator CloudKit smoke tests require signed-in iCloud accounts and run locally only.
 - **Automatic rerun when no Mac was free (`.github/workflows/rerun-unstarted-ci.yml`)**: GitHub cancels a job that gets no macOS machine within 15 minutes; this Linux job then reruns it, at most twice. It leaves alone real test or build failures, runs with a newer commit, and runs cancelled by hand.
 
 ## Simulator Test Devices
@@ -241,7 +241,8 @@ Implementation notes (hard-won):
   and checks, unchecks and rechecks it. It asserts that the title, location and notes
   are gone from the cloud and from the partner's copy, that another checked calendar
   keeps its events, and that rechecking brings back the same record with both sides'
-  comments.
+  comments. Last, it unchecks the calendar, deletes it at once and only then syncs, and
+  asserts that the event is taken back from the partner all the same.
 - A deleted event or comment is a `deletedAt` write, so it reaches the partner as a
   changed record. Step 11b launches the owner with `-ShareCalHardDeleteOwnTombstones`
   (DEBUG builds only) to delete its tombstoned event records for real, then checks that
@@ -261,13 +262,16 @@ Implementation notes (hard-won):
 
 `Scripts/same-account-smoke.sh` tests what the pairing smoke test can't: your own iPhone and
 Mac agreeing with each other. The Owner simulator and the Mac app use one test Apple ID, and
-the Partner simulator watches. The script unchecks and rechecks a throwaway calendar from
-either device, the last checked calendar included, and asserts that the other device's switch
-follows, that the partner's copy is cleared and comes back as the same record, and that no
-event gets a second record. It then sets the time zone the partner sees on the iPhone, turns
-it off on the Mac, and asserts that both devices agree and stop writing. Last, it shares two
-calendars of one name with the same event in both, and asserts that the partner sees two
-events, not four, also after one is moved on the Mac and the other deleted on the iPhone.
+the Partner simulator watches. The script makes and checks a throwaway calendar on the Mac,
+lets the iPhone sync before the calendar gets there and flip another switch once it has, and
+asserts that it is checked on both. It then unchecks and rechecks the calendar from either
+device, the last checked calendar and one deleted right after its unchecking on the
+iPhone included, and asserts that the other device's switch follows, that the partner's copy
+is cleared and comes back as the same record, and that no event gets a second record. It then
+sets the time zone the partner sees on the iPhone, turns it off on the Mac, and asserts that
+both devices agree and stop writing. Last, it shares two calendars of one name with the same
+event in both, and asserts that the partner sees two events, not four, also after one is moved
+on the Mac and the other deleted on the iPhone.
 
 The Mac app runs in a separate macOS user, never in yours: there it would sync your own
 iCloud and calendars. Set that user up once:
