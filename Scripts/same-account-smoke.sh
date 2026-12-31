@@ -56,20 +56,20 @@ wait_for_mac_agent() {
 }
 
 # ---------- Steps ----------
-# flip <device> <step> <launch argument> <true|false>: moves the throwaway calendar's switch
-# the way Settings does, syncs, and prints the app's line.
+# flip <device> <step> <launch argument> <true|false> [more launch arguments...]: moves the
+# throwaway calendar's switch the way Settings does, syncs, and prints the app's line.
 flip() {
-  local line
-  launch_app "$1" "$(log_name "$1" "$2")" "$3"
-  line="$(wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded" $DIAG_TIMEOUT "$(label "$1") runs $3" | tail -1)"
-  echo "$line" | grep -q "selected=$4 keptAfterSync=true" || fail "$(label "$1"): its own sync undid $3. Log: $line"
+  local device="$1" step="$2" argument="$3" selected="$4" line; shift 4
+  launch_app "$device" "$(log_name "$device" "$step")" "$argument" "$@"
+  line="$(wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded" $DIAG_TIMEOUT "$(label "$device") runs $argument" | tail -1)"
+  echo "$line" | grep -q "selected=$selected keptAfterSync=true" || fail "$(label "$device"): its own sync undid $argument. Log: $line"
   echo "$line"
 }
-# switch_follows <device> <step> <true|false>: this device must have taken over the switch
-# position my other device chose. Prints the app's line.
+# switch_follows <device> <step> <true|false> [probe argument]: this device must have taken
+# over the switch position my other device chose. Prints the app's line.
 switch_follows() {
   local line
-  launch_app "$1" "$(log_name "$1" "$2-switch")" -ShareCalProbeSmokeCalendar "$CAL_TITLE"
+  launch_app "$1" "$(log_name "$1" "$2-switch")" "${4:--ShareCalProbeSmokeCalendar}" "$CAL_TITLE"
   line="$(wait_for_console "$CONSOLE_LOG" "ShareCalDiag smokeCalendar selected=" $DIAG_TIMEOUT "$(label "$1") reads the calendar's switch" | tail -1)"
   echo "$line" | grep -q "selected=$3 " || fail "$2: $(label "$1") did not follow my other device (expected selected=$3). Log: $line"
   log "$2: $(label "$1") follows: ${line##*ShareCalDiag }"
@@ -134,6 +134,10 @@ for udid in "$OWNER_UDID" "$PARTNER_UDID"; do
 done
 
 # ---------- 1. The Mac joins ----------
+# A run that stopped halfway leaves the throwaway calendar's name in the selection my devices
+# share, and a new calendar of a deleted one's name is never checked by itself: clear it.
+log "Owner: clearing what an earlier run left of the throwaway calendar..."
+flip "$OWNER_UDID" "start-clear" -ShareCalUncheckSmokeCalendar false -ShareCalSeedSmokeCalendarEvent "Leftover Event" >/dev/null
 log "Owner: an event in the ShareCal calendar, and a sync..."
 launch_app "$OWNER_UDID" "same-start-owner" -ShareCalRemoveSmokeCalendar \
   -ShareCalSeedCalendarEvent -ShareCalSeedCalendarEventTitle "$OTHER_TITLE" -ShareCalForceSync
@@ -151,13 +155,19 @@ for device in "$MAC" "$PARTNER_UDID"; do
 done
 log "The Mac is paired and uses the record the Owner started ✓"
 
-# ---------- 2. A calendar checked on one device is shared from both, once ----------
+# ---------- 2. A calendar made and checked on one device is shared from both, once ----------
 CAL_TITLE="Two Devices Event $RANDOM"
 CAL_COMMENT="owner-on-two-devices-$RANDOM"
 CAL_REPLY="partner-on-two-devices-$RANDOM"
-log "Owner: a second calendar with an event ('$CAL_TITLE') and a comment..."
-launch_app "$OWNER_UDID" "same-seed-owner" -ShareCalSeedSmokeCalendarEvent "$CAL_TITLE" \
-  -ShareCalAddEventComment "$CAL_COMMENT" -ShareCalEventCommentTitle "$CAL_TITLE"
+log "Mac: a second calendar with an event ('$CAL_TITLE')..."
+flip "$MAC" "made" -ShareCalCheckSmokeCalendar true -ShareCalSeedSmokeCalendarEvent "$CAL_TITLE" >/dev/null
+# The selection reaches the iPhone in seconds, the calendar takes iCloud minutes. Until the
+# iPhone has checked it, it must not look unchecked there (pairing-sync-integrity decision 0028).
+log "Owner: syncs before the calendar is here, then flips another switch as soon as it is..."
+switch_follows "$OWNER_UDID" "made" true -ShareCalProbeLateSmokeCalendar >/dev/null
+switch_follows "$MAC" "made" true >/dev/null
+log "Owner: comments on the event..."
+launch_app "$OWNER_UDID" "same-seed-owner" -ShareCalAddEventComment "$CAL_COMMENT" -ShareCalEventCommentTitle "$CAL_TITLE"
 wait_for_console "$CONSOLE_LOG" "ShareCalDiag addEventComment succeeded" $DIAG_TIMEOUT "owner comments on the event" >/dev/null
 event_comments "$PARTNER_UDID" "same-seed-partner1" "$CAL_TITLE" "partner imports the event" >/dev/null
 launch_app "$PARTNER_UDID" "same-seed-partner2" -ShareCalAddEventComment "$CAL_REPLY" -ShareCalEventCommentTitle "$CAL_TITLE"
@@ -288,4 +298,4 @@ wait_for_console "$CONSOLE_LOG" "foregroundSync finished" $SYNC_TIMEOUT "owner s
 for udid in "$OWNER_UDID" "$PARTNER_UDID"; do xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true; done
 launch_mac_app quit
 
-log "✅ PASS with the Mac app as my second device: one record per event, a calendar unchecked or checked again on the iPhone or the Mac follows on the other, its event leaves the partner and comes back with the comments, unchecking the last calendar reaches the other device both ways, the zone my partner sees is one setting on both, and one invitation in two calendars of one name is two records, not four."
+log "✅ PASS with the Mac app as my second device: one record per event, a calendar made on the Mac is checked on the iPhone although it gets there after its selection, a calendar unchecked or checked again on the iPhone or the Mac follows on the other, its event leaves the partner and comes back with the comments, unchecking the last calendar reaches the other device both ways, the zone my partner sees is one setting on both, and one invitation in two calendars of one name is two records, not four."

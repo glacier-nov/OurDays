@@ -100,6 +100,14 @@ struct OwnRelayedSettings: Codable, Equatable {
     static let empty = OwnRelayedSettings()
 }
 
+/// What this device has acted on of the calendar selection my devices share.
+struct AppliedCalendarSelection: Codable, Equatable {
+    /// Their calendar was here at a sync, or a person moved its switch here.
+    var references: Set<CalendarReference>
+    /// The edit time of the selection this device last left in the cloud.
+    let updatedAt: Date
+}
+
 enum OwnSettingsRelayClock {
     /// Edit times are kept to whole seconds so a stored copy compares equal to the
     /// device's own after a round trip, and an unchanged record is never written again
@@ -188,6 +196,43 @@ enum CalendarSelectionRelayPolicy {
     static func localIDs(for references: Set<CalendarReference>, calendars: [CalendarDescriptor]) -> Set<String> {
         let unique = uniqueCalendars(calendars)
         return Set(references.compactMap { unique[$0]?.id })
+    }
+
+    /// The calendars here that another device of mine checked and this device hasn't acted on.
+    /// The selection reaches it within seconds, a new calendar only when iCloud Calendar
+    /// brings it, minutes later (pairing-sync-integrity decision 0028).
+    static func arrivedIDs(
+        relayed: OwnRelayedSettings.Calendars,
+        applied: AppliedCalendarSelection,
+        calendars: [CalendarDescriptor]
+    ) -> Set<String> {
+        // Two devices saving at once can put an older copy back over this device's edit.
+        guard relayed.updatedAt >= applied.updatedAt else { return [] }
+        return localIDs(for: Set(relayed.references).subtracting(applied.references), calendars: calendars)
+    }
+
+    /// What this device has acted on once the cloud holds `relayed`. A calendar that was here
+    /// and is gone stays in: a new one of the same name isn't shared until a person checks it.
+    /// A reference leaves with the shared selection, so that checking it again elsewhere is
+    /// news, but not before the cloud holds this device's own last edit (`editedAt`).
+    ///
+    /// `previous` is nil after an update from a version that didn't keep this. Only what came
+    /// from another device (`adoptedReferences`) can still be on its way then.
+    static func applied(
+        relayed: OwnRelayedSettings.Calendars,
+        previous: AppliedCalendarSelection?,
+        adoptedReferences: Set<CalendarReference>,
+        editedAt: Date?,
+        calendars: [CalendarDescriptor]
+    ) -> AppliedCalendarSelection {
+        let references = Set(relayed.references)
+        var applied = previous?.references ?? references.subtracting(adoptedReferences)
+        applied.formUnion(references.intersection(uniqueCalendars(calendars).keys))
+        if relayed.updatedAt >= editedAt ?? .distantPast { applied.formIntersection(references) }
+        return AppliedCalendarSelection(
+            references: applied,
+            updatedAt: max(relayed.updatedAt, previous?.updatedAt ?? .distantPast)
+        )
     }
 
     /// Chosen on another device but not available here, for the hint under the list.

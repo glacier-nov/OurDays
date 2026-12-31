@@ -1850,10 +1850,14 @@ final class SettingsStoreRelayTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeStore() -> SettingsStore {
+    private func makeDefaults() -> UserDefaults {
         let name = "SettingsStoreRelayTests-\(UUID().uuidString)"
         suiteNames.append(name)
-        return SettingsStore(defaults: UserDefaults(suiteName: name)!)
+        return UserDefaults(suiteName: name)!
+    }
+
+    private func makeStore() -> SettingsStore {
+        SettingsStore(defaults: makeDefaults())
     }
 
     private let iPhoneCalendars = [
@@ -1895,7 +1899,7 @@ final class SettingsStoreRelayTests: XCTestCase {
         phone.partnerShareOwnerID = "_partner"
         phone.partnerNoteName = "宝"
         phone.hasPromptedPartnerNoteForCurrentPairing = true
-        phone.toggleCalendarSelection("phone-work", isSelected: true)
+        phone.toggleCalendarSelection("phone-work", isSelected: true, calendars: iPhoneCalendars)
         phone.defaultVisibility = .busyOnly
         let cloud = phone.relayedSettingsSnapshot(calendars: iPhoneCalendars)
 
@@ -1925,24 +1929,34 @@ final class SettingsStoreRelayTests: XCTestCase {
         mac.selectedCalendarIDs = ["mac-work"]
         XCTAssertNil(mac.calendarSelectionUpdatedAt)
 
-        mac.toggleCalendarSelection("mac-work", isSelected: false)
+        mac.toggleCalendarSelection("mac-work", isSelected: false, calendars: macCalendars)
         XCTAssertNotNil(mac.calendarSelectionUpdatedAt)
     }
 
     /// One sync's relay, as `SyncCoordinator.relayOwnSettings` does it. Returns the cloud copy.
-    private func relay(_ store: SettingsStore, _ calendars: [CalendarDescriptor], cloud: OwnRelayedSettings?) -> OwnRelayedSettings {
+    private func relay(
+        _ store: SettingsStore,
+        _ calendars: [CalendarDescriptor],
+        cloud: OwnRelayedSettings?,
+        isSaved: Bool = true
+    ) -> OwnRelayedSettings {
+        store.checkArrivedCalendars(cloudCalendars: cloud?.calendars, calendars: calendars)
         let merged = OwnSettingsRelayMergePolicy.merge(
             local: store.relayedSettingsSnapshot(calendars: calendars, cloudCalendars: cloud?.calendars),
             cloud: cloud
         )
         store.adoptRelayedSettings(merged, calendars: calendars)
-        store.rememberRelayedCalendars(merged, calendars: calendars)
+        if isSaved { store.rememberRelayedCalendars(merged, calendars: calendars) }
         return merged
     }
 
     /// Edit times are whole seconds; later edits in a test need a later one.
     private func toggle(_ store: SettingsStore, _ calendarID: String, _ isSelected: Bool, at seconds: TimeInterval) {
-        store.toggleCalendarSelection(calendarID, isSelected: isSelected)
+        store.toggleCalendarSelection(
+            calendarID,
+            isSelected: isSelected,
+            calendars: iPhoneCalendars + macCalendars + [phoneHome, phoneTrip, macTrip]
+        )
         store.calendarSelectionUpdatedAt = Date(timeIntervalSince1970: seconds)
     }
 
@@ -1987,6 +2001,167 @@ final class SettingsStoreRelayTests: XCTestCase {
         XCTAssertEqual(cloud.calendars?.references, [CalendarReference(sourceTitle: "On My iPhone", title: "ShareCal")])
         _ = relay(phone, iPhoneCalendars, cloud: cloud)
         XCTAssertEqual(phone.selectedCalendarIDs, ["phone-sharecal"])
+    }
+
+    // MARK: A calendar that arrives after its selection (pairing-sync-integrity decision 0028)
+
+    private func iCloudCalendar(_ id: String, _ title: String) -> CalendarDescriptor {
+        CalendarDescriptor(id: id, title: title, colorHex: "#000000", allowsContentModifications: true, sourceTitle: "iCloud")
+    }
+    private var phoneHome: CalendarDescriptor { iCloudCalendar("phone-home", "Home") }
+    private var phoneTrip: CalendarDescriptor { iCloudCalendar("phone-trip", "Trip") }
+    private var macTrip: CalendarDescriptor { iCloudCalendar("mac-trip", "Trip") }
+    private let trip = CalendarReference(sourceTitle: "iCloud", title: "Trip")
+
+    /// Both devices share Work; then the Mac makes Trip, checks it and syncs.
+    private func tripCheckedOnMac(
+        phoneDefaults: UserDefaults? = nil
+    ) -> (phone: SettingsStore, mac: SettingsStore, cloud: OwnRelayedSettings) {
+        let phone = SettingsStore(defaults: phoneDefaults ?? makeDefaults())
+        let mac = makeStore()
+        toggle(phone, "phone-work", true, at: 100)
+        var cloud = relay(phone, iPhoneCalendars, cloud: nil)
+        cloud = relay(mac, macCalendars, cloud: cloud)
+        toggle(mac, "mac-trip", true, at: 200)
+        cloud = relay(mac, macCalendars + [macTrip], cloud: cloud)
+        return (phone, mac, cloud)
+    }
+
+    func testCalendarArrivingAfterItsSelectionIsCheckedAtTheNextSync() {
+        let defaults = makeDefaults()
+        let (phone, _, before) = tripCheckedOnMac(phoneDefaults: defaults)
+        var cloud = relay(phone, iPhoneCalendars, cloud: before)
+        cloud = relay(phone, iPhoneCalendars, cloud: cloud)
+        XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work"])
+
+        let relaunched = SettingsStore(defaults: defaults)
+        cloud = relay(relaunched, iPhoneCalendars + [phoneTrip], cloud: cloud)
+
+        XCTAssertEqual(relaunched.selectedCalendarIDs, ["phone-work", "phone-trip"])
+        XCTAssertEqual(cloud, before, "checking it is not an edit, so nothing is written")
+    }
+
+    func testANewDeviceWaitsForItEvenWhenItsFirstSaveFails() {
+        let (_, _, before) = tripCheckedOnMac()
+        let phone = makeStore()
+        _ = relay(phone, iPhoneCalendars, cloud: before, isSaved: false)
+        XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work"])
+
+        _ = relay(phone, iPhoneCalendars + [phoneTrip], cloud: before)
+
+        XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work", "phone-trip"])
+    }
+
+    func testFlippingAnotherSwitchFirstDoesNotUncheckIt() {
+        for selectionCameFirst in [true, false] {
+            let (phone, mac, before) = tripCheckedOnMac()
+            var cloud = before
+            if selectionCameFirst { cloud = relay(phone, iPhoneCalendars + [phoneHome], cloud: cloud) }
+
+            toggle(phone, "phone-home", true, at: 300)
+            cloud = relay(phone, iPhoneCalendars + [phoneHome, phoneTrip], cloud: cloud)
+            _ = relay(mac, macCalendars + [macTrip], cloud: cloud)
+
+            XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work", "phone-home", "phone-trip"], "selectionCameFirst=\(selectionCameFirst)")
+            XCTAssertEqual(mac.selectedCalendarIDs, ["mac-work", "mac-trip"], "selectionCameFirst=\(selectionCameFirst)")
+        }
+    }
+
+    func testUncheckingItHereStillReachesMyOtherDevice() {
+        for checkedBySync in [true, false] {
+            let (phone, mac, before) = tripCheckedOnMac()
+            var cloud = relay(phone, iPhoneCalendars, cloud: before)
+            if checkedBySync {
+                cloud = relay(phone, iPhoneCalendars + [phoneTrip], cloud: cloud)
+            } else {
+                // It has arrived and no sync has run yet: its switch shows off.
+                toggle(phone, "phone-trip", true, at: 300)
+            }
+
+            toggle(phone, "phone-trip", false, at: 400)
+            // The first try doesn't reach the cloud.
+            _ = relay(phone, iPhoneCalendars + [phoneTrip], cloud: cloud, isSaved: false)
+            cloud = relay(phone, iPhoneCalendars + [phoneTrip], cloud: cloud)
+            _ = relay(mac, macCalendars + [macTrip], cloud: cloud)
+
+            XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work"], "checkedBySync=\(checkedBySync)")
+            XCTAssertEqual(mac.selectedCalendarIDs, ["mac-work"], "checkedBySync=\(checkedBySync)")
+
+            // My other device wrote an older copy over it.
+            cloud = relay(phone, iPhoneCalendars + [phoneTrip], cloud: before)
+            XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work"], "checkedBySync=\(checkedBySync)")
+            XCTAssertEqual(cloud.calendars?.references.contains(trip), false, "checkedBySync=\(checkedBySync)")
+        }
+    }
+
+    func testUncheckedOnMyOtherDeviceBeforeItArrivesItStaysUnchecked() {
+        let (phone, mac, before) = tripCheckedOnMac()
+        var cloud = relay(phone, iPhoneCalendars + [phoneHome], cloud: before)
+        toggle(mac, "mac-trip", false, at: 300)
+        cloud = relay(mac, macCalendars + [macTrip], cloud: cloud)
+
+        toggle(phone, "phone-home", true, at: 400)
+        cloud = relay(phone, iPhoneCalendars + [phoneHome, phoneTrip], cloud: cloud)
+
+        XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work", "phone-home"])
+        XCTAssertEqual(cloud.calendars?.references.contains(trip), false)
+    }
+
+    /// Deleting a calendar leaves its name in the relayed selection. A new calendar of that
+    /// name is shared only once a person checks it.
+    func testACalendarMadeAgainUnderADeletedOnesNameIsNotChecked() {
+        let (phone, mac, before) = tripCheckedOnMac()
+        var cloud = relay(phone, iPhoneCalendars + [phoneTrip], cloud: before)
+        XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work", "phone-trip"])
+        cloud = relay(phone, iPhoneCalendars, cloud: cloud)
+        toggle(mac, "mac-work", false, at: 300)
+        cloud = relay(mac, macCalendars, cloud: cloud)
+        cloud = relay(phone, iPhoneCalendars, cloud: cloud)
+        XCTAssertEqual(cloud.calendars?.references, [trip])
+
+        cloud = relay(phone, iPhoneCalendars + [iCloudCalendar("phone-new-trip", "Trip")], cloud: cloud)
+
+        XCTAssertFalse(phone.selectedCalendarIDs.contains("phone-new-trip"))
+    }
+
+    func testUncheckedAndCheckedAgainOnMyOtherDeviceItIsWaitedForAgain() {
+        let (phone, mac, before) = tripCheckedOnMac()
+        var cloud = relay(phone, iPhoneCalendars + [phoneTrip], cloud: before)
+        toggle(mac, "mac-trip", false, at: 300)
+        cloud = relay(mac, macCalendars + [macTrip], cloud: cloud)
+        cloud = relay(phone, iPhoneCalendars + [phoneTrip], cloud: cloud)
+        XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work"])
+
+        // Deleted, made again and checked on the Mac.
+        toggle(mac, "mac-trip", true, at: 400)
+        cloud = relay(mac, macCalendars + [macTrip], cloud: cloud)
+        cloud = relay(phone, iPhoneCalendars, cloud: cloud)
+        cloud = relay(phone, iPhoneCalendars + [phoneTrip], cloud: cloud)
+
+        XCTAssertEqual(phone.selectedCalendarIDs, ["phone-work", "phone-trip"])
+    }
+
+    /// Versions before this rule didn't note which calendars they had acted on. What this
+    /// device checked itself was here once, so it isn't on its way.
+    func testAfterAnUpdateOnlyMissingCalendarsOfMyOtherDeviceAreWaitedFor() {
+        let defaults = makeDefaults()
+        let (phone, _, before) = tripCheckedOnMac(phoneDefaults: defaults)
+        var cloud = relay(phone, iPhoneCalendars, cloud: before)
+        toggle(phone, "phone-home", true, at: 250)
+        cloud = relay(phone, iPhoneCalendars + [phoneHome], cloud: cloud)
+        defaults.removeObject(forKey: "appliedCalendarSelection")
+        let updated = SettingsStore(defaults: defaults)
+        // Unchecked in the old version, not synced yet.
+        updated.selectedCalendarIDs = []
+        updated.calendarSelectionUpdatedAt = Date(timeIntervalSince1970: 300)
+
+        cloud = relay(updated, iPhoneCalendars, cloud: cloud)
+        XCTAssertEqual(updated.selectedCalendarIDs, [])
+        XCTAssertEqual(cloud.calendars?.references.contains(trip), true)
+
+        // Home, deleted here, has been made again.
+        cloud = relay(updated, iPhoneCalendars + [phoneTrip, phoneHome], cloud: cloud)
+        XCTAssertEqual(updated.selectedCalendarIDs, ["phone-trip"])
     }
 
     func testNoteForAnotherPartnerIsIgnored() {
