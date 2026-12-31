@@ -125,6 +125,37 @@ final class WidgetAgendaFeedTests: XCTestCase {
         XCTAssertNil(Feed.Record(value, ticket: ticket, access: .restricted))
     }
 
+    func testDisplayProjectionKeepsAtMostOneRedactedPreviousAndNoUnusableHistory() throws {
+        let old = Agenda.Item(title: "OLD", start: at(-180000), end: at(-172800))
+        let recent = Agenda.Item(title: "RECENT", start: at(-600), end: at(-300))
+        let active = Agenda.Item(title: "ACTIVE", start: at(-100), end: at(300))
+        let snapshot = Agenda.Snapshot(partnerName: "River", coverage: at(-200000)..<at(700000),
+                                       items: [old, recent, active])
+        let record = try XCTUnwrap(Feed.Record(snapshot, ticket: UUID(), access: .busyOnly))
+        let today = record.forDisplay(at: now, zone: zone)
+        XCTAssertEqual(today.items.map(\.end).sorted(), [recent.end, active.end])
+        XCTAssertTrue(today.items.allSatisfy { $0.title == nil })
+        let later = record.forDisplay(at: at(172800), zone: zone)
+        XCTAssertTrue(later.items.isEmpty)
+    }
+
+    func testSameContentPreservesMultiplicityAndComparesOnlyDisclosedValues() throws {
+        let item = Agenda.Item(title: "First", start: now, end: at(60))
+        let renamed = Agenda.Item(title: "Changed", start: now, end: at(60))
+        func projected(_ items: [Agenda.Item], access: Feed.Access = .titles) throws -> Feed.Record {
+            let value = Agenda.Snapshot(partnerName: "River", coverage: now..<at(1000), items: items)
+            let record = try XCTUnwrap(Feed.Record(value, ticket: UUID(), access: access))
+            return record.forDisplay(at: now, zone: zone)
+        }
+        let one = try projected([item])
+        XCTAssertTrue(try one.hasSameContent(as: projected([item])))
+        XCTAssertFalse(try one.hasSameContent(as: projected([renamed])))
+        XCTAssertFalse(try one.hasSameContent(as: projected([item, item])))
+        let busy = try projected([item], access: .busyOnly)
+        XCTAssertFalse(one.hasSameContent(as: busy))
+        XCTAssertTrue(try busy.hasSameContent(as: projected([renamed], access: .busyOnly)))
+    }
+
     func testAuthorizedProjectionDoesNotCarryAccountIDsOrPrivateFields() throws {
         feed.reset(to: .titles)
         let mirror = EventMirror(

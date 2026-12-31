@@ -81,19 +81,30 @@ final class WidgetAgendaFeed {
             }
         }
 
-        /// Only today's last item can be needed from the past. Keep real
-        /// endpoints, including an ongoing event crossing the query boundary.
+        /// A cold launch may change the display zone without a new import.
+        /// Keep at most one previous candidate. The display policy applies
+        /// the active zone's day boundary and the current-event rule.
         func forDisplay(at now: Date, zone: TimeZone, name: String? = nil) -> Self {
             var copy = self
             copy.partnerName = name ?? partnerName
-            copy.items = items.filter { $0.end > now }
-            if !copy.items.contains(where: { $0.start <= now }),
-               let today = ZonedDayTimeline.days(startingWith: now, count: 1, in: zone),
-               let last = items.filter({ today.lowerBound <= $0.end && $0.end <= now })
-                .max(by: Agenda.endsFirst) {
+            // SwiftData fetch order is unspecified. Normalize it without
+            // collapsing independent events whose visible fields coincide.
+            copy.items = items.filter { $0.end > now }.sorted(by: Agenda.endsFirst)
+            // Retain only a recent candidate across a zone change, including
+            // a long local day. This bounds stored history only. It never
+            // expires an agenda or shortens an ongoing or future item.
+            if let last = items.filter({ $0.end <= now }).max(by: Agenda.endsFirst),
+               now.timeIntervalSince(last.end) <= 26 * 3600 ||
+                ZonedDayTimeline.days(startingWith: now, count: 1, in: zone)?.contains(last.end) == true {
                 copy.items.append(last)
             }
             return copy
+        }
+
+        /// Compare the redacted projection only after checking its binding.
+        /// The request ticket is single-use even for an unchanged result.
+        func hasSameContent(as other: Self) -> Bool {
+            from == other.from && until == other.until && partnerName == other.partnerName && items == other.items
         }
 
         func input(ticket: Ticket, access: Access) -> Agenda.Input {

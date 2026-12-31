@@ -499,6 +499,7 @@ struct RootView: View {
             )
             if let oldPartnerID = settings.partnerShareOwnerID {
                 try await cloudKit.deleteAcceptedSharedZones(ownerIDs: [oldPartnerID])
+                LiveAgenda.shared?.invalidate(.unpaired)
             }
             try await cloudKit.removeOutgoingShareParticipants(keeping: pending.incomingOwnerID)
             try await cloudKit.purgeExPartnerRecordsFromPrivateZone(currentMemberID: settings.currentMemberID)

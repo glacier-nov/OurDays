@@ -263,10 +263,43 @@ final class WidgetAgendaStoreTests: XCTestCase {
         assertHidden(plan(700_000))
     }
 
+    func testRepeatedProjectionConsumesTicketWithoutReplacingFramesOrReloading() throws {
+        XCTAssertTrue(try send(update()))
+        let id = try XCTUnwrap(plan().publication)
+        let originalGate = try Data(contentsOf: gate)
+        let originalPayload = try Data(contentsOf: payload)
+        let count = reloads
+        let request = try XCTUnwrap(writer.begin())
+        XCTAssertTrue(try writer.finish(request, with: update(), at: now))
+        XCTAssertFalse(try writer.finish(request, with: update(empty: true), at: now))
+        let reversed = Agenda.Snapshot(partnerName: "River", coverage: at(-600)..<at(700_000), items: [
+            .init(title: "NEXT_PROBE", start: at(60), end: at(180)),
+            .init(title: "FIRST_PROBE", start: at(-60), end: at(60))
+        ])
+        XCTAssertTrue(try send(.snapshot(reversed)))
+        try writer.redisplay(display, at: now, viewer: viewer, partnerName: "River")
+        XCTAssertEqual(reloads, count)
+        XCTAssertEqual(plan().publication, id)
+        XCTAssertEqual(try Data(contentsOf: gate), originalGate)
+        XCTAssertEqual(try Data(contentsOf: payload), originalPayload)
+
+        try writer.redisplay(display, at: now, viewer: viewer, forceReload: true)
+        XCTAssertEqual(reloads, count + 1)
+        XCTAssertEqual(plan().publication, id)
+        let narrowed = Agenda.Snapshot(partnerName: "River", coverage: reversed.coverage, items: [
+            .init(title: nil, start: at(-60), end: at(60)), reversed.items[0]
+        ])
+        XCTAssertTrue(try send(.snapshot(narrowed)))
+        XCTAssertEqual(reloads, count + 2)
+        XCTAssertNotEqual(plan().publication, id)
+        XCTAssertFalse(try String(contentsOf: payload, encoding: .utf8).contains("FIRST_PROBE"))
+    }
+
     func testInterruptedReplacementCorruptionUnknownAccessAndReplayFailClosed() throws {
         XCTAssertTrue(try send(update()))
         let first = try Data(contentsOf: payload)
-        XCTAssertTrue(try send(update()))
+        // Use a real change. An identical import keeps the existing publication.
+        XCTAssertTrue(try send(update(empty: true)))
         let current = try Data(contentsOf: payload)
         let validGate = try Data(contentsOf: gate)
         for bytes in [first, Data(), Data("broken".utf8)] {
@@ -317,6 +350,88 @@ final class WidgetAgendaStoreTests: XCTestCase {
         try writer.bind(identity: "pair-two", access: .busyOnly, display: display)
         assertHidden(plan())
         XCTAssertFalse(FileManager.default.fileExists(atPath: payload.path))
+    }
+
+    func testWholeCacheEvictionIsRepairedByNextImportOrRevocation() throws {
+        XCTAssertTrue(try send(update()))
+        let original = try XCTUnwrap(plan().publication)
+        try FileManager.default.removeItem(at: directory)
+        XCTAssertFalse(writer.hasBoundSnapshot)
+        assertHidden(plan())
+        XCTAssertTrue(try send(update()))
+        XCTAssertTrue(writer.hasBoundSnapshot)
+        XCTAssertNotEqual(plan().publication, original)
+        let pending = try XCTUnwrap(writer.begin())
+        try FileManager.default.removeItem(at: directory)
+        try writer.reset(to: .restricted, display: nil)
+        XCTAssertEqual(plan().timeline.entries.first?.state, .unavailable(.restricted))
+        XCTAssertFalse(try writer.finish(pending, with: update(), at: now))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: payload.path))
+    }
+
+    func testWithdrawalCannotBeBlockedByLegacyLockOrMissingWriterFiles() throws {
+        XCTAssertTrue(try send(update()))
+        let oldFrame = try XCTUnwrap(plan().frames.first)
+        let late = try XCTUnwrap(writer.begin())
+        // Even an unusable path at the old lock location and an evicted
+        // writer token must have no bearing on revocation.
+        let lock = directory.appendingPathComponent("agenda.lock")
+        let token = directory.appendingPathComponent("agenda-writer")
+        for url in [lock, token] where FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.removeItem(at: url)
+        }
+        try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+        try writer.reset(to: .restricted, display: nil)
+        assertHidden(plan())
+        XCTAssertFalse(writer.hasBoundSnapshot)
+        XCTAssertFalse(try writer.finish(late, with: update(), at: now))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: payload.path))
+        XCTAssertNil(oldFrame.resolve(in: reader, renderedAt: now, viewer: viewer, fallback: .english).entry.header)
+    }
+
+    func testBoundSnapshotRequiresCurrentOwnerRelationshipAndReadableContent() throws {
+        XCTAssertFalse(writer.hasBoundSnapshot)
+        XCTAssertTrue(try send(update(empty: true)))
+        XCTAssertTrue(writer.hasBoundSnapshot)
+        let old = try XCTUnwrap(writer)
+        writer = try Store.Publisher(store: reader, reload: {})
+        XCTAssertFalse(old.hasBoundSnapshot)
+        XCTAssertFalse(writer.hasBoundSnapshot)
+        try writer.bind(identity: "pair-one", access: .titles, display: display)
+        XCTAssertTrue(writer.hasBoundSnapshot)
+        let restored = try XCTUnwrap(plan().publication)
+        XCTAssertThrowsError(try old.reset(to: .unpaired, display: nil))
+        XCTAssertEqual(plan().publication, restored)
+        try Data().write(to: payload)
+        XCTAssertFalse(writer.hasBoundSnapshot)
+        XCTAssertTrue(try send(update()))
+        try writer.bind(identity: "same-partner-new-relationship", access: .titles, display: display)
+        XCTAssertFalse(writer.hasBoundSnapshot)
+        assertHidden(plan())
+    }
+
+    func testPreviousItemSurvivesRestartAcrossDisplayDayChange() throws {
+        // 08:00 UTC, Jan 15. 13:00 UTC, Jan 14 ended yesterday in
+        // Shanghai but is still today in Honolulu.
+        let previous = Agenda.Item(title: "Latest", start: at(-72000), end: at(-68400))
+        let earlier = Agenda.Item(title: "Earlier", start: at(-75600), end: at(-72000))
+        let source = Agenda.Snapshot(partnerName: "River", coverage: at(-86400)..<at(700000),
+                                     items: [previous, earlier])
+        XCTAssertTrue(try send(.snapshot(source)))
+        let raw = try String(contentsOf: payload, encoding: .utf8)
+        XCTAssertTrue(raw.contains("Latest"))
+        XCTAssertFalse(raw.contains("Earlier"))
+        guard case .ready(let shanghai) = plan().timeline.entries.first?.state else { return XCTFail("No agenda") }
+        XCTAssertNil(shanghai.previous)
+        let zone = try XCTUnwrap(TimeZone(identifier: "Pacific/Honolulu"))
+        let local = Store.Display(language: .english, zones: nil)
+        writer = try Store.Publisher(store: reader, reload: {})
+        try writer.bind(identity: "pair-one", access: .titles, display: local)
+        XCTAssertTrue(writer.hasBoundSnapshot)
+        try writer.redisplay(local, at: now, viewer: zone)
+        let result = reader.read(at: now, viewer: zone, fallback: .english)
+        guard case .ready(let hawaii) = result.timeline.entries.first?.state else { return XCTFail("No agenda") }
+        XCTAssertEqual(hawaii.previous, previous)
     }
 
     func testUnknownSourceAndLegacyFilesCannotBecomeAnEmptyOrAuthorizedAgenda() throws {

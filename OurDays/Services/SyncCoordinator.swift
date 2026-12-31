@@ -1,5 +1,4 @@
 import BackgroundTasks
-import CloudKit
 import Foundation
 import Observation
 import OSLog
@@ -733,12 +732,16 @@ struct SyncCoordinator {
                     && !pairingChangedMeanwhile() ? agenda?.begin(settings) : nil
 
                 async let accessRequestsTask = cloudKit.fetchCalendarAccessRequests(sharedZoneIDs: activeSharedZoneIDs)
-                async let sharedMirrorsTask = cloudKit.fetchSharedEventMirrors(sharedZoneIDs: activeSharedZoneIDs)
+                async let sharedMirrorsTask = LiveAgenda.incoming(agendaRequest, host: agenda, settings: settings) {
+                    try await cloudKit.fetchSharedEventMirrors(sharedZoneIDs: activeSharedZoneIDs)
+                }
                 async let commentsTask = cloudKit.fetchEventCommentsByZone(sharedZoneIDs: activeSharedZoneIDs)
                 // My own zone after the writes above; shares its download with the comments.
                 async let ownMirrorsTask = cloudKit.fetchOwnEventMirrors(currentMemberID: settings.currentMemberID)
                 async let invitationsTask = cloudKit.fetchEventInvitations(sharedZoneIDs: activeSharedZoneIDs)
-                async let memberProfilesTask = cloudKit.fetchMemberProfiles(sharedZoneIDs: activeSharedZoneIDs)
+                async let memberProfilesTask = LiveAgenda.incoming(agendaRequest, host: agenda, settings: settings) {
+                    try await cloudKit.fetchMemberProfiles(sharedZoneIDs: activeSharedZoneIDs)
+                }
                 if let cloudOwnMirrors {
                     // Persist this device's generated mirrors (not the cloud copy for
                     // un-uploaded adopted records) so subsequent syncs do not mistake a
@@ -796,16 +799,7 @@ struct SyncCoordinator {
                     var display = settings.calendarDisplay
                     if display.adoptPartnerReport(report, now: .now) { settings.calendarDisplay = display }
                 }
-                let sharedMirrors: [EventMirror]
-                do {
-                    sharedMirrors = try await sharedMirrorsTask
-                } catch {
-                    if let code = (error as? CKError)?.code,
-                       [.permissionFailure, .zoneNotFound, .userDeletedZone].contains(code) {
-                        agenda?.reject(agendaRequest, settings: settings)
-                    }
-                    throw error
-                }
+                let sharedMirrors = try await sharedMirrorsTask
                 let ownMirrorKeys = Set(
                     (try localMirrors(ownerMemberID: settings.currentMemberID, modelContext: modelContext))
                         .map(\.mirrorKey)
@@ -832,7 +826,7 @@ struct SyncCoordinator {
                 }
                 // Do not leave a withdrawn title on screen while unrelated
                 // comment or invitation downloads are pending.
-                agenda?.imported(agendaRequest, settings: settings, in: modelContext)
+                agenda?.imported(agendaRequest, settings: settings, in: modelContext, awaitingInvitations: true)
                 let fetchedCommentsByZone = try await commentsTask
                 let fetchedComments = fetchedCommentsByZone.flatMap(\.comments)
                 let cloudComments = PartnerScopedDataPolicy.scoped(

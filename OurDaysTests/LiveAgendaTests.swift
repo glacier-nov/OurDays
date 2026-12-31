@@ -1,3 +1,4 @@
+import CloudKit
 import SwiftData
 import XCTest
 
@@ -97,6 +98,8 @@ final class LiveAgendaTests: XCTestCase {
         let next = host.startSync()
         XCTAssertFalse(host.isLatest(first))
         XCTAssertTrue(host.isLatest(next))
+        host.invalidate()
+        XCTAssertFalse(host.isLatest(next))
         let binding = try XCTUnwrap(LiveAgenda.Context(settings).identity)
         settings.agendaAccountChanged = true
         XCTAssertNil(host.begin(settings))
@@ -104,5 +107,61 @@ final class LiveAgendaTests: XCTestCase {
         settings.currentMemberID = "_new"
         settings.agendaAccountChanged = false
         XCTAssertNotEqual(binding, LiveAgenda.Context(settings).identity)
+    }
+
+    @MainActor
+    func testOnlyExplicitIncomingRefusalDisablesThePublication() {
+        XCTAssertFalse(LiveAgenda.deniesAccess(CKError(.networkUnavailable)))
+        XCTAssertFalse(LiveAgenda.deniesAccess(CKError(.requestRateLimited)))
+        XCTAssertTrue(LiveAgenda.deniesAccess(CKError(.permissionFailure)))
+        XCTAssertTrue(LiveAgenda.deniesAccess(CKError(.zoneNotFound)))
+        let partial = NSError(domain: CKError.errorDomain, code: CKError.Code.partialFailure.rawValue,
+                              userInfo: [CKPartialErrorsByItemIDKey: ["zone": CKError(.permissionFailure)]])
+        XCTAssertTrue(LiveAgenda.deniesAccess(partial))
+    }
+
+    @MainActor
+    func testInitialEmptyImportAndLocalInvitationDecisionAfterRestart() throws {
+        let id = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer {
+            defaults.removePersistentDomain(forName: id)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let settings = SettingsStore(defaults: defaults)
+        settings.currentMemberID = "_me"
+        settings.partnerShareOwnerID = "_other"
+        let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
+        let model = container.mainContext
+        let store = WidgetAgendaStore(directory: dir)
+        let host = try LiveAgenda(store: store) {}
+        let request = try XCTUnwrap(host.begin(settings))
+        let date = Date.now.addingTimeInterval(3600)
+        func plan() -> WidgetAgendaStore.Plan {
+            store.read(at: date, viewer: .current, fallback: .english)
+        }
+        host.imported(request, settings: settings, in: model, awaitingInvitations: true)
+        XCTAssertNil(plan().publication)
+        host.imported(request, settings: settings, in: model)
+        let empty = try XCTUnwrap(plan().publication)
+        host.imported(request, settings: settings, in: model)
+        XCTAssertEqual(plan().publication, empty)
+        let joint = EventInvitation(creatorMemberID: "_other", inviteeMemberID: "_me", title: "Lunch",
+                                    startDate: date, endDate: date.addingTimeInterval(600), location: nil, notes: nil,
+                                    statusRawValue: InvitationStatus.accepted.rawValue, createdLocalEventID: nil)
+        model.insert(joint)
+        try model.save()
+        let restarted = try LiveAgenda(store: store) {}
+        restarted.observe(.init(SettingsStore(defaults: defaults)))
+        restarted.invitationsChanged(settings: settings, in: model)
+        guard case .ready(let first) = plan().timeline.entries.first?.state else { return XCTFail() }
+        XCTAssertNotNil(first.current)
+        XCTAssertNil(first.current?.title)
+        joint.statusRawValue = InvitationStatus.canceled.rawValue
+        try model.save()
+        restarted.invitationsChanged(settings: settings, in: model)
+        guard case .ready(let last) = plan().timeline.entries.first?.state else { return XCTFail() }
+        XCTAssertNil(last.current)
     }
 }

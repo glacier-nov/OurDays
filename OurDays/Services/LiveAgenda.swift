@@ -1,3 +1,4 @@
+import CloudKit
 import CryptoKit
 import Foundation
 import SwiftData
@@ -7,14 +8,17 @@ import WidgetKit
 /// outgoing calendar selection or independent freshness policy.
 @MainActor
 final class LiveAgenda {
-    static let shared: LiveAgenda? = {
+    private static var instance: LiveAgenda?
+    static var shared: LiveAgenda? {
         #if LOCAL_SIGNING || targetEnvironment(macCatalyst)
         return nil
         #else
+        if let instance { return instance }
         guard let store = AgendaShared.store else { return nil }
-        return try? LiveAgenda(store: store) { WidgetCenter.shared.reloadTimelines(ofKind: AgendaShared.kind) }
+        instance = try? LiveAgenda(store: store) { WidgetCenter.shared.reloadTimelines(ofKind: AgendaShared.kind) }
+        return instance
         #endif
-    }()
+    }
 
     struct Context: Equatable {
         let viewer: String
@@ -91,6 +95,7 @@ final class LiveAgenda {
     }
 
     func invalidate(_ reason: WidgetAgendaPolicy.Unavailable = .restricted) {
+        sync = nil
         latest = nil
         importedIdentity = nil
         observed = nil
@@ -108,9 +113,11 @@ final class LiveAgenda {
                 latest = nil
                 importedIdentity = nil
                 try writer.bind(identity: identity, access: .titles, display: context.display)
+                if writer.hasBoundSnapshot { importedIdentity = identity }
             }
             observed = context
-            try writer.redisplay(context.display, at: .now, viewer: .current, partnerName: context.safeName)
+            try writer.redisplay(context.display, at: .now, viewer: .current,
+                                 partnerName: context.safeName, forceReload: systemZoneChanged)
         } catch { invalidate() }
     }
 
@@ -124,12 +131,36 @@ final class LiveAgenda {
         return id
     }
 
+    // Observe a rejection inside the child task itself: a different
+    // concurrent read can throw before its sibling is awaited. This helper
+    // is deliberately not used for requests that also read the private DB.
+    static func incoming<T>(
+        _ request: UUID?, host: LiveAgenda?, settings: SettingsStore,
+        read: () async throws -> T
+    ) async throws -> T {
+        do { return try await read() }
+        catch {
+            if deniesAccess(error) { host?.reject(request, settings: settings) }
+            throw error
+        }
+    }
+
+    static func deniesAccess(_ error: Error) -> Bool {
+        if CloudKitZoneReadinessPolicy.meansZoneMissing(error) { return true }
+        let ns = error as NSError
+        guard ns.domain == CKError.errorDomain else { return false }
+        if ns.code == CKError.Code.permissionFailure.rawValue { return true }
+        guard ns.code == CKError.Code.partialFailure.rawValue,
+              let causes = ns.userInfo[CKPartialErrorsByItemIDKey] as? [AnyHashable: Error] else { return false }
+        return causes.values.contains { deniesAccess($0) }
+    }
+
     func reject(_ request: UUID?, settings: SettingsStore) {
         guard let request, latest == request, observed?.identity == Context(settings).identity else { return }
         invalidate()
     }
 
-    func imported(_ request: UUID?, settings: SettingsStore, in model: ModelContext) {
+    func imported(_ request: UUID?, settings: SettingsStore, in model: ModelContext, awaitingInvitations: Bool = false) {
         guard let request, latest == request else { return }
         let context = Context(settings)
         guard context.identity == observed?.identity, let partner = context.partner else { return }
@@ -140,8 +171,7 @@ final class LiveAgenda {
                 predicate: #Predicate { $0.ownerMemberID == partner && $0.deletedAt == nil }
             ))
             let invitations = try model.fetch(FetchDescriptor<EventInvitation>())
-            importedIdentity = context.identity
-            publish(context, mirrors: mirrors, invitations: invitations)
+            publish(context, mirrors: mirrors, invitations: invitations, awaitingInvitations: awaitingInvitations)
         } catch {
             // A local commit may already have removed a title.
             invalidate()
@@ -155,18 +185,26 @@ final class LiveAgenda {
         imported(latest, settings: settings, in: model)
     }
 
-    private func publish(_ context: Context, mirrors: [EventMirror], invitations: [EventInvitation]) {
+    private func publish(_ context: Context, mirrors: [EventMirror], invitations: [EventInvitation],
+                         awaitingInvitations: Bool) {
         guard let items = WidgetAgendaSourcePolicy.items(
             currentMemberID: context.viewer, partnerMemberID: context.partner,
             visibleMirrors: mirrors, visibleInvitations: invitations
-        ), let ticket = writer.begin() else { return }
+        ) else { return }
+        // Don't invent an empty agenda halfway through a first import.
+        // For an existing publication apply deletions/downgrades immediately.
+        if awaitingInvitations && items.isEmpty && importedIdentity == nil { return }
+        guard let ticket = writer.begin() else { return }
         // The receiving-side query above has no date predicate. Seven local
         // days limit the next-event search only, never the life of a record.
         let value = WidgetAgendaPolicy.Snapshot(
             partnerName: context.safeName,
             coverage: Date.distantPast..<Date.distantFuture, items: items
         )
-        do { try writer.finish(ticket, with: .snapshot(value), at: .now) }
-        catch { invalidate() }
+        do {
+            if try writer.finish(ticket, with: .snapshot(value), at: .now) {
+                importedIdentity = context.identity
+            }
+        } catch { invalidate() }
     }
 }

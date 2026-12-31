@@ -257,9 +257,10 @@ struct OurDaysApp: App {
                     LiveAgenda.shared?.observe(.init(settings), systemZoneChanged: true)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
-                    guard let agenda = LiveAgenda.shared else { return }
+                    #if !LOCAL_SIGNING && !targetEnvironment(macCatalyst)
                     settings.agendaAccountChanged = true
-                    agenda.invalidate()
+                    LiveAgenda.shared?.invalidate()
+                    #endif
                 }
                 .task {
                     await ShareCalLaunchDiagnostics.runIfRequested(

@@ -25,6 +25,11 @@ struct WidgetAgendaStore {
             zoneID = zones?.partner.identifier
             city = zones?.partnerCity
         }
+
+        var zone: TimeZone? { zoneID.flatMap { TimeZone(identifier: $0) } }
+        var isValid: Bool {
+            (zoneID == nil && city == nil) || (zone != nil && city?.isEmpty == false)
+        }
     }
 
     private struct Gate: Codable, Equatable {
@@ -76,7 +81,8 @@ struct WidgetAgendaStore {
         guard gate.access.blocked == nil, gate.reason == nil, gate.identity?.isEmpty == false,
               let ticket = gate.ticket, let data = try? Data(contentsOf: payloadURL),
               let payload = try? JSONDecoder().decode(Payload.self, from: data),
-              payload.publication == gate.publication, payload.record.ticket == ticket else { return nil }
+              payload.publication == gate.publication, payload.record.ticket == ticket, payload.display.isValid
+        else { return nil }
         return payload
     }
 
@@ -94,13 +100,10 @@ struct WidgetAgendaStore {
         }
         if let reason = first.access.blocked ?? first.reason { return hidden(reason) }
         guard let payload = payload(for: first), let ticket = first.ticket else { return interruptedRead() }
-        let zone = payload.display.zoneID.flatMap { TimeZone(identifier: $0) }
-        guard (payload.display.zoneID == nil && payload.display.city == nil)
-                || (zone != nil && payload.display.city?.isEmpty == false) else { return hidden() }
         let input = payload.record.input(ticket: ticket, access: first.access)
         if case .unavailable(let reason) = input { return hidden(reason) }
         let timeline = WidgetAgendaTimeline.plan(
-            for: input, at: now, viewerZone: viewer, activePartnerZone: zone,
+            for: input, at: now, viewerZone: viewer, activePartnerZone: payload.display.zone,
             partnerCity: payload.display.city, limit: limit, publication: first.publication
         )
         guard gate() == first else { return interruptedRead() }
@@ -136,19 +139,28 @@ struct WidgetAgendaStore {
         }
     }
 
-    /// The extension only reads. Writers take a short, nonblocking lock per
-    /// transaction. A new host claims the writer slot without altering any
-    /// current publication. A suspended predecessor cannot write on return.
+    /// Only the iOS host writes. The extension reads atomic publications,
+    /// never this registry. Serializing the host's writers in memory keeps
+    /// revocations independent of shared lock files and cache eviction.
     final class Publisher {
-        enum Failure: Error { case writerUnavailable, invalidated }
+        enum Failure: Error { case invalidated }
         typealias Update = Feed.Import
+
+        private final class Writers: @unchecked Sendable {
+            let lock = NSLock()
+            var owners: [String: UUID] = [:]
+        }
+
+        private static let writers = Writers()
+        private var lock: NSLock { Self.writers.lock }
+        private let directoryKey: String
+        private let owner = UUID()
+        // Access only while holding the host lock.
+        private var isOwner: Bool { Self.writers.owners[directoryKey] == owner }
 
         private let store: WidgetAgendaStore
         private let reload: () -> Void
-        private let lock = NSLock()
         private let feed = Feed()
-        private let owner = Data(UUID().uuidString.utf8)
-        private var ownerURL: URL { store.directory.appendingPathComponent("agenda-writer") }
         private var identity: String?
         private var display: Display?
         private var name: String?
@@ -157,12 +169,32 @@ struct WidgetAgendaStore {
         init(store: WidgetAgendaStore, reload: @escaping () -> Void) throws {
             self.store = store
             self.reload = reload
-            try withWriterLock(claim: true) {
-                try write(owner, to: ownerURL)
+            directoryKey = store.directory.standardizedFileURL.resolvingSymlinksInPath().path
+            lock.withLock { Self.writers.owners[directoryKey] = owner }
+        }
+
+        deinit {
+            lock.withLock {
+                if isOwner { Self.writers.owners[directoryKey] = nil }
             }
         }
 
-        var requiresReset: Bool { lock.withLock { !enabled } }
+        var requiresReset: Bool { lock.withLock { !enabled || !isOwner } }
+
+        /// The host may project a local change after relaunch only if it
+        /// restored an actual result for this relationship, including [].
+        var hasBoundSnapshot: Bool {
+            lock.withLock { isOwner && enabled && boundPayload() != nil }
+        }
+
+        private func boundPayload() -> Payload? {
+            guard let identity, let gate = store.gate(), gate.identity == identity,
+                  gate.access == feed.access, let ticket = gate.ticket,
+                  let payload = store.payload(for: gate),
+                  case .authorized = payload.record.input(ticket: ticket, access: feed.access),
+                  store.gate() == gate else { return nil }
+            return payload
+        }
 
         /// The caller supplies a stable, opaque binding for the local account,
         /// partner and relationship. A cold launch alone changes none of them.
@@ -174,14 +206,12 @@ struct WidgetAgendaStore {
             var changed = false
             defer { if changed { reload() } }
             try lock.withLock {
-                try withWriterLock {
+                try asOwner {
                     self.identity = identity
                     self.display = display
                     name = nil
                     feed.reset(to: access)
-                    if let gate = store.gate(), gate.identity == identity, gate.access == access,
-                       let payload = store.payload(for: gate), let ticket = gate.ticket,
-                       case .authorized = payload.record.input(ticket: ticket, access: access) {
+                    if boundPayload() != nil {
                         enabled = true
                         return
                     }
@@ -197,7 +227,7 @@ struct WidgetAgendaStore {
             defer { reload() }
             try lock.withLock {
                 invalidate()
-                try withWriterLock {
+                try asOwner {
                     feed.reset(to: level)
                     self.display = level.blocked == nil ? display : nil
                     // Without a host binding, never adopt this publication on restart.
@@ -210,7 +240,7 @@ struct WidgetAgendaStore {
 
         func begin() -> Feed.Ticket? {
             lock.withLock {
-                guard enabled, display != nil, identity != nil else { return nil }
+                guard isOwner, enabled, display != nil, identity != nil else { return nil }
                 return feed.begin()
             }
         }
@@ -223,14 +253,19 @@ struct WidgetAgendaStore {
                 guard enabled, let display, ticket == feed.pending else { return false }
                 let accepted = feed.finish(ticket, with: update)
                 if case .offline = update { return false }
-                changed = true
-                return try withWriterLock {
+                return try asOwner {
                     guard accepted, let record = feed.published else {
+                        changed = true
                         try replace(reason: .waiting)
                         return false
                     }
-                    let zone = display.zoneID.flatMap { TimeZone(identifier: $0) } ?? viewer
-                    try replace(value: (record.forDisplay(at: now, zone: zone, name: name), display))
+                    let projected = record.forDisplay(at: now, zone: display.zone ?? viewer, name: name)
+                    if let current = boundPayload(), current.display == display,
+                       current.record.hasSameContent(as: projected) {
+                        return true
+                    }
+                    changed = true
+                    try replace(value: (projected, display))
                     return true
                 }
             }
@@ -238,27 +273,24 @@ struct WidgetAgendaStore {
 
         /// A rename or zone change reuses only a still-authorized file. Do not
         /// resurrect an older payload if a withdrawal or interruption won.
-        func redisplay(_ display: Display, at now: Date, viewer: TimeZone, partnerName: String? = nil) throws {
+        func redisplay(_ display: Display, at now: Date, viewer: TimeZone, partnerName: String? = nil,
+                       forceReload: Bool = false) throws {
             var changed = false
             defer { if changed { reload() } }
             try lock.withLock {
                 guard enabled else { throw Failure.invalidated }
-                guard let identity, feed.access.blocked == nil else { return }
+                guard identity != nil, feed.access.blocked == nil else { return }
                 self.display = display
                 if let partnerName { name = partnerName }
-                try withWriterLock {
-                    guard let gate = store.gate(), gate.identity == identity, gate.access == feed.access,
-                          let payload = store.payload(for: gate), let ticket = gate.ticket,
-                          case .authorized = payload.record.input(ticket: ticket, access: feed.access)
-                    else { return }
-                    let record = feed.published.flatMap { $0.ticket == ticket ? $0 : nil } ?? payload.record
-                    let zone = display.zoneID.flatMap { TimeZone(identifier: $0) } ?? viewer
-                    let refreshed = record.forDisplay(at: now, zone: zone, name: name)
+                try asOwner {
+                    guard let payload = boundPayload() else { return }
+                    let refreshed = payload.record.forDisplay(at: now, zone: display.zone ?? viewer, name: name)
+                    if payload.display == display, payload.record.hasSameContent(as: refreshed) {
+                        // The local zone follows the device and is not stored.
+                        changed = forceReload
+                        return
+                    }
                     changed = true
-                    // Keep existing frames resolvable when starting up with
-                    // identical content or following the device's local zone.
-                    guard payload.display != display || payload.record.partnerName != refreshed.partnerName ||
-                            payload.record.items != refreshed.items else { return }
                     try replace(value: (refreshed, display))
                 }
             }
@@ -272,14 +304,12 @@ struct WidgetAgendaStore {
             feed.reset(to: .restricted)
         }
 
-        private func withWriterLock<T>(claim: Bool = false, _ body: () throws -> T) throws -> T {
+        /// Called with the registry locked. Check ownership in the same
+        /// critical section as the write so a superseded writer can neither
+        /// restore its payload nor withdraw its successor's publication.
+        private func asOwner<T>(_ body: () throws -> T) throws -> T {
             do {
-                let path = store.directory.appendingPathComponent("agenda.lock").path
-                let fd = open(path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-                guard fd >= 0 else { throw Failure.writerUnavailable }
-                defer { close(fd) }
-                guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Failure.writerUnavailable }
-                guard claim || (try? Data(contentsOf: ownerURL)) == owner else { throw Failure.invalidated }
+                guard isOwner else { throw Failure.invalidated }
                 return try body()
             } catch {
                 invalidate()
@@ -301,6 +331,8 @@ struct WidgetAgendaStore {
             let gate = Gate(version: 2, publication: id, access: feed.access, ticket: value?.0.ticket,
                             reason: reason, identity: identity)
             do {
+                // The system may purge the entire cache while the host is alive.
+                try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
                 // A crash between writes leaves a closed or nonmatching gate.
                 try write(encoder.encode(gate), to: store.gateURL)
                 if let (record, display) = value {
