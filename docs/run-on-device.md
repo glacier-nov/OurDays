@@ -38,7 +38,7 @@
 
 「我们」页会显示「当前本地构建不可用配对功能」，这是正常的。免费账号的描述文件 7 天后过期，到时重新运行一次即可（[苹果的限制说明](https://developer.apple.com/support/compare-memberships/)）。
 
-组件库中的「示例」只用虚构日程。`LOCAL_SIGNING` 下主屏组件不会读取共享日程。要验证主屏数据，请用方式 B 配置 App Group。
+组件库中的「示例」（英文为 Demo）只用虚构日程。`LOCAL_SIGNING` 下主屏组件不会读取共享日程。要验证主屏数据，请用方式 B 配置 App Group。
 
 ## 方式 B：付费账号（含配对与同步）
 

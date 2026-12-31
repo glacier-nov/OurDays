@@ -61,6 +61,8 @@ struct PartnerAgendaCard: View {
                         .layoutPriority(2)
                     ViewThatFits(in: .vertical) {
                         schedule(clock, showCountdown: true).fixedSize(horizontal: false, vertical: true)
+                        schedule(clock, showCountdown: true, compact: true)
+                            .fixedSize(horizontal: false, vertical: true)
                         schedule(clock, showCountdown: false).fixedSize(horizontal: false, vertical: true)
                         // Preserve both endpoints and the next event before compressing a time range.
                         schedule(clock, showCountdown: false, compact: true)

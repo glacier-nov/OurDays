@@ -28,7 +28,7 @@ final class AgendaWidgetPresentationTests: XCTestCase {
             let referenceDate = try XCTUnwrap(value.referenceDate)
             XCTAssertTrue(value.entry.isCurrent(at: referenceDate))
             XCTAssertEqual(value.language, language)
-            XCTAssertEqual(value.entry.header?.name, language == .chinese ? "示例" : "Sample")
+            XCTAssertEqual(value.entry.header?.name, language == .chinese ? "示例" : "Demo")
             XCTAssertNil(value.entry.header?.publication)
             guard case .ready(let agenda) = value.entry.state,
                   case .event(let next) = agenda.upcoming else {

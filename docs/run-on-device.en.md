@@ -38,7 +38,7 @@ Free accounts (Personal Teams) do not support iCloud or push notifications. The 
 
 The Us tab shows "Pairing is unavailable in this local build." That is expected. Free provisioning profiles expire after 7 days; run again to reinstall ([Apple's limits](https://developer.apple.com/support/compare-memberships/)).
 
-The widget gallery uses fictional events labeled “Sample.” With `LOCAL_SIGNING`, the Home Screen widget cannot read shared events. Use Option B with an App Group to test shared data.
+The widget gallery shows fictional events under the name “Demo.” With `LOCAL_SIGNING`, the Home Screen widget cannot read shared events. Use Option B with an App Group to test shared data.
 
 ## Option B: Paid Account (Pairing and Sync)
 

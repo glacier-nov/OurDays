@@ -84,7 +84,7 @@ struct ShareCalStrings {
 
 extension ShareCalStrings {
     var partnerTitle: String { text("Partner", "对方") }
-    var agendaSample: String { text("Sample", "示例") }
+    var agendaSample: String { text("Demo", "示例") }
     var agendaSampleClass: String { text("Art class", "绘画课") }
     var agendaSampleLunch: String { text("Lunch", "午餐") }
     var agendaShortLocal: String { text("Local", "本地时间") }
