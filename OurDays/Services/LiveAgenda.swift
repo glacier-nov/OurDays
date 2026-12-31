@@ -195,7 +195,12 @@ final class LiveAgenda {
         ) else { return }
         // Don't invent an empty agenda halfway through a first import.
         // For an existing publication apply deletions/downgrades immediately.
-        if awaitingInvitations && items.isEmpty && importedIdentity == nil { return }
+        let now = Date()
+        if awaitingInvitations && importedIdentity == nil {
+            let zone = context.zones?.partner ?? .current
+            guard let window = ZonedDayTimeline.days(startingWith: now, count: 7, in: zone),
+                  items.contains(where: { $0.end > now && $0.start < window.upperBound }) else { return }
+        }
         guard let ticket = writer.begin() else { return }
         // The receiving-side query above has no date predicate. Seven local
         // days limit the next-event search only, never the life of a record.
@@ -204,7 +209,7 @@ final class LiveAgenda {
             coverage: Date.distantPast..<Date.distantFuture, items: items
         )
         do {
-            if try writer.finish(ticket, with: .snapshot(value), at: .now) {
+            if try writer.finish(ticket, with: .snapshot(value), at: now) {
                 importedIdentity = context.identity
             }
         } catch { invalidate() }

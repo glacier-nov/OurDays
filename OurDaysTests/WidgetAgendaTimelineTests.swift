@@ -164,6 +164,11 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         XCTAssertNil(timeline.entry(at: edge)?.countdown(at: edge, language: .english))
         XCTAssertTrue(schedule.frames.contains { $0.date == after && $0.publication != nil })
         XCTAssertNotNil(timeline.entry(at: after)?.countdown(at: after, language: .english))
+        let long = plan([.init(title: "Travel", start: start, end: event)], at: start)
+        let active = AgendaShared.schedule(.init(publication: UUID(), language: .english, timeline: long))
+        XCTAssertTrue(active.frames.contains { $0.date == after && $0.publication != nil })
+        XCTAssertEqual(long.entry(at: edge)?.countdown(at: edge, language: .chinese), "还剩 1 天")
+        XCTAssertEqual(long.entry(at: after)?.countdown(at: after, language: .chinese), "还剩 24 小时")
     }
 
     func testLiveCountdownTicksCoalesceWithClockAndReachActualEnd() throws {

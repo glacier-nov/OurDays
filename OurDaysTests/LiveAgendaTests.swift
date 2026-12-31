@@ -143,6 +143,13 @@ final class LiveAgendaTests: XCTestCase {
         }
         host.imported(request, settings: settings, in: model, awaitingInvitations: true)
         XCTAssertNil(plan().publication)
+        let past = event()
+        past.startDate = date.addingTimeInterval(-260000)
+        past.endDate = date.addingTimeInterval(-259000)
+        model.insert(past)
+        try model.save()
+        host.imported(request, settings: settings, in: model, awaitingInvitations: true)
+        XCTAssertNil(plan().publication)
         host.imported(request, settings: settings, in: model)
         let empty = try XCTUnwrap(plan().publication)
         host.imported(request, settings: settings, in: model)
@@ -166,5 +173,43 @@ final class LiveAgendaTests: XCTestCase {
         background.invitationsChanged(settings: settings, in: model)
         guard case .ready(let last) = plan().timeline.entries.first?.state else { return XCTFail() }
         XCTAssertNil(last.current)
+    }
+
+    @MainActor
+    func testIncomingDenialAppliesOnlyToTheCurrentRequestEvenIfAnotherReadFails() async throws {
+        let id = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer {
+            defaults.removePersistentDomain(forName: id)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let settings = SettingsStore(defaults: defaults)
+        settings.currentMemberID = "_me"
+        settings.partnerShareOwnerID = "_other"
+        let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
+        let store = WidgetAgendaStore(directory: dir)
+        let host = try LiveAgenda(store: store) {}
+        let old = try XCTUnwrap(host.begin(settings))
+        let current = try XCTUnwrap(host.begin(settings))
+        host.imported(current, settings: settings, in: container.mainContext)
+        func publication() -> UUID? { store.read(at: .now, viewer: .current, fallback: .english).publication }
+        let published = try XCTUnwrap(publication())
+        func fail(_ id: UUID, _ code: CKError.Code) async {
+            do {
+                try await LiveAgenda.incoming(id, host: host, settings: settings) { () async throws -> Void in
+                    throw CKError(code)
+                }
+                XCTFail("The original read error must still reach the caller")
+            } catch { XCTAssertEqual((error as? CKError)?.code, code) }
+        }
+        await fail(old, .permissionFailure)
+        XCTAssertEqual(publication(), published)
+        await fail(current, .networkUnavailable)
+        XCTAssertEqual(publication(), published)
+        await fail(current, .permissionFailure)
+        XCTAssertNil(publication())
+        host.imported(current, settings: settings, in: container.mainContext)
+        XCTAssertNil(publication())
     }
 }

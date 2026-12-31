@@ -264,7 +264,10 @@ struct SyncCoordinator {
             // are generated or uploaded; without it, cloud sync cannot run.
             if shouldRunCloudKit, let cloudKit, !settings.hasSyncedMemberID {
                 do {
-                    settings.currentMemberID = try await cloudKit.fetchCurrentUserRecordID()
+                    let member = try await cloudKit.fetchCurrentUserRecordID()
+                    let sameRequest = agenda?.isLatest(syncID) == true && originalRelationship == settings.agendaRelationship
+                    settings.currentMemberID = member
+                    if sameRequest && settings.agendaAccountChanged { settings.agendaAccountChanged = false }
                     timing.mark("memberIDFetched")
                 } catch {
                     settings.lastSyncError = CloudKitSharingFailureMessage.userFacingMessage(for: error)
@@ -275,7 +278,8 @@ struct SyncCoordinator {
             if shouldRunCloudKit, let cloudKit, settings.hasSyncedMemberID {
                 // Only a reported account change needs confirmation. Normal
                 // calendar imports add no CloudKit round trips.
-                if agenda != nil, settings.agendaAccountChanged,
+                if agenda?.isLatest(syncID) == true, settings.agendaAccountChanged,
+                   originalRelationship == settings.agendaRelationship,
                    let user = try? await cloudKit.fetchCurrentUserRecordID(),
                    user == settings.currentMemberID, agenda?.isLatest(syncID) == true,
                    originalRelationship == settings.agendaRelationship {
