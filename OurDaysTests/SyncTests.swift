@@ -3059,3 +3059,80 @@ final class WithdrawnRecordOwnershipTests: XCTestCase {
         )
     }
 }
+
+
+// Append to SyncTests.swift in the widget + uncheckedCalendars validation tree.
+final class AgendaWithdrawal124Tests: XCTestCase {
+    @MainActor
+    func testRetryAfterRemovingCalendarWithdrawsOnlyItsPublishedEvent() throws {
+        let id = UUID().uuidString
+        let ownerDefaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        let viewerDefaults = try XCTUnwrap(UserDefaults(suiteName: id + ".reader"))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer {
+            ownerDefaults.removePersistentDomain(forName: id)
+            viewerDefaults.removePersistentDomain(forName: id + ".reader")
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let calendar = CalendarDescriptor(id: "home", title: "Home", colorHex: "#123456",
+                                          allowsContentModifications: true, sourceTitle: "iCloud")
+        let owner = SettingsStore(defaults: ownerDefaults)
+        owner.selectedCalendarIDs = ["home", "continued"]
+        let sync = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down))
+        let t = sync.addingTimeInterval(3600)
+        let removed = ownEvent(id: "first", calendar: "home", start: t.timeIntervalSince1970, title: "First")
+        let next = ownEvent(id: "next", calendar: "continued", external: "UID-next",
+                            start: t.timeIntervalSince1970 + 7200, title: "Next")
+        let originals = ownMirrors(of: [removed, next])
+        let first = try XCTUnwrap(originals.first { $0.sourceCalendarID == "home" })
+        first.sourceCalendarID = "another-device"
+        let shadows = EventMirrorService().makeShadows(from: [removed, next],
+            selectedCalendarIDs: owner.selectedCalendarIDs, ownerMemberID: "_me", uploadedAt: sync)
+        let viewer = SettingsStore(defaults: viewerDefaults)
+        viewer.currentMemberID = "_reader"
+        viewer.partnerShareOwnerID = "_owner"
+        viewer.iCloudSharingEnabled = true
+        let store = WidgetAgendaStore(directory: dir)
+        let host = try LiveAgenda(store: store) {}
+        let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        func receive(_ records: [EventMirror]) throws {
+            let model = ModelContext(container)
+            let incoming = CloudKitSharedDatabaseImportPolicy.identifiedMirrors(records, sharedOwnerID: "_owner")
+            for item in incoming { try EventMirrorStore.upsert(item, modelContext: model) }
+            try model.save()
+            host.imported(host.begin(viewer), settings: viewer, in: ModelContext(container), awaitingInvitations: true)
+        }
+        try receive(originals)
+        let before = store.read(at: t, viewer: utc, fallback: .english)
+        let oldFrame = try XCTUnwrap(before.frames.first)
+        guard case .ready(let active) = before.timeline.entries.first?.state else { return XCTFail("Initial read") }
+        XCTAssertEqual(active.current?.title, "First")
+
+        owner.toggleCalendarSelection("home", isSelected: false, calendars: [calendar])
+        let restarted = SettingsStore(defaults: ownerDefaults)
+        XCTAssertEqual(restarted.uncheckedCalendars.map(\.id), ["home"])
+        func plan(_ selected: Set<String>) -> CalendarWithdrawalPolicy.Plan {
+            CalendarWithdrawalPolicy.plan(
+                cloudOwnMirrors: originals, generated: [], currentKeys: [], shadows: shadows,
+                sharedCalendarIDs: selected, calendars: [], unchecked: restarted.uncheckedCalendars,
+                selectionIsDeliberate: true, syncStartedAt: sync.addingTimeInterval(60))
+        }
+        XCTAssertTrue(plan(["home", "continued"]).withdrawals.isEmpty)
+        let pending = plan(restarted.selectedCalendarIDs)
+        XCTAssertEqual(pending.withdrawals.map(\.mirrorKey), [first.mirrorKey])
+        // Simulate an unsuccessful upload by not delivering it or settling the pending selection.
+        XCTAssertEqual(store.read(at: t, viewer: utc, fallback: .english).publication, before.publication)
+        let retry = plan(restarted.selectedCalendarIDs)
+        try receive(retry.withdrawals)
+        let after = store.read(at: t, viewer: utc, fallback: .english)
+        guard case .ready(let gap) = after.timeline.entries.first?.state,
+              case .event(let following) = gap.upcoming else { return XCTFail("Expected the other calendar") }
+        XCTAssertNil(gap.current)
+        XCTAssertEqual(following.title, "Next")
+        XCTAssertEqual(gap.remainingMinutes(at: t), 120)
+        XCTAssertNil(oldFrame.resolve(in: store, renderedAt: t, viewer: utc, fallback: .english).entry.header)
+        let payload = try Data(contentsOf: dir.appendingPathComponent("agenda.json"))
+        XCTAssertFalse(String(decoding: payload, as: UTF8.self).contains("First"))
+    }
+}
