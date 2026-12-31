@@ -1514,6 +1514,8 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
         XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalCheckSmokeCalendar"]), true)
         XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalUncheckSmokeCalendar"]), false)
         XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldRemoveSmokeCalendar(arguments: ["-ShareCalRemoveSmokeCalendar"]))
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldUncheckAndDeleteSmokeCalendar(arguments: ["-ShareCalUncheckAndDeleteSmokeCalendar"]))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalUncheckAndDeleteSmokeCalendar"]))
         XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldCheckOnlySmokeCalendar(arguments: ["-ShareCalCheckOnlySmokeCalendar"]))
         XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalCheckOnlySmokeCalendar"]))
         XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.probeSmokeCalendarEventTitle(arguments: ["-ShareCalProbeSmokeCalendar", "Trip"]), "Trip")

@@ -43,7 +43,9 @@ enum ShareCalLaunchDiagnostics {
         if let title = ShareCalLaunchDiagnosticPolicy.seedSmokeCalendarEventTitle(arguments: arguments) {
             do {
                 let calendar = try services.calendarAccess.createSmokeCalendar(eventTitle: title)
-                settings.toggleCalendarSelection(calendar.id, isSelected: true)
+                settings.toggleCalendarSelection(
+                    calendar.id, isSelected: true, calendars: services.calendarAccess.calendars()
+                )
                 NSLog("%@ seedSmokeCalendarEvent succeeded title=%@ source=%@ id=%@", diag, title, calendar.sourceTitle, calendar.id)
             } catch {
                 NSLog("%@ seedSmokeCalendarEvent failed: %@", diag, String(describing: error))
@@ -57,7 +59,9 @@ enum ShareCalLaunchDiagnostics {
                     .subtracting(services.calendarAccess.smokeCalendars().map(\.id))
                 if settings.selectedCalendarIDs.isDisjoint(with: others) {
                     let shareCal = try services.calendarAccess.ensureShareCalCalendar()
-                    settings.toggleCalendarSelection(shareCal.id, isSelected: true)
+                    settings.toggleCalendarSelection(
+                        shareCal.id, isSelected: true, calendars: services.calendarAccess.calendars()
+                    )
                 }
                 let count = try services.calendarAccess.removeSmokeCalendar()
                 NSLog("%@ removeSmokeCalendar succeeded count=%d", diag, count)
@@ -297,6 +301,11 @@ enum ShareCalLaunchDiagnostics {
         if let isSelected = ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: arguments) {
             await selectSmokeCalendar(isSelected, services: services, settings: settings, modelContext: modelContext)
         }
+        if ShareCalLaunchDiagnosticPolicy.shouldUncheckAndDeleteSmokeCalendar(arguments: arguments) {
+            await selectSmokeCalendar(
+                false, deletingIt: true, services: services, settings: settings, modelContext: modelContext
+            )
+        }
         if ShareCalLaunchDiagnosticPolicy.shouldCheckOnlySmokeCalendar(arguments: arguments) {
             await selectSmokeCalendar(
                 true, uncheckingOthers: true, services: services, settings: settings, modelContext: modelContext
@@ -367,8 +376,9 @@ enum ShareCalLaunchDiagnostics {
     }
 
     /// Flips the throwaway calendar's switch exactly like the row in Settings, then syncs.
+    /// `deletingIt`: the calendar is deleted in between, like in the Calendar app.
     private static func selectSmokeCalendar(
-        _ isSelected: Bool, uncheckingOthers: Bool = false,
+        _ isSelected: Bool, uncheckingOthers: Bool = false, deletingIt: Bool = false,
         services: AppServices, settings: SettingsStore, modelContext: ModelContext
     ) async {
         guard let calendar = services.calendarAccess.smokeCalendar() else {
@@ -378,10 +388,19 @@ enum ShareCalLaunchDiagnostics {
         // The launch's own sync may be waiting on CloudKit with the old selection, and falls
         // back to the ShareCal calendar when it finds none left: flip once it is done.
         while settings.syncPhase == .syncing { try? await Task.sleep(for: .milliseconds(200)) }
-        settings.toggleCalendarSelection(calendar.id, isSelected: isSelected)
+        let calendars = services.calendarAccess.calendars()
+        settings.toggleCalendarSelection(calendar.id, isSelected: isSelected, calendars: calendars)
         if uncheckingOthers {
             for id in settings.selectedCalendarIDs where id != calendar.id {
-                settings.toggleCalendarSelection(id, isSelected: false)
+                settings.toggleCalendarSelection(id, isSelected: false, calendars: calendars)
+            }
+        }
+        if deletingIt {
+            do {
+                try services.calendarAccess.removeSmokeCalendar()
+            } catch {
+                NSLog("%@ selectSmokeCalendar failed: %@", diag, String(describing: error))
+                return
             }
         }
         await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
@@ -449,7 +468,9 @@ enum ShareCalLaunchDiagnostics {
             if action == .seed { toCheck = try access.createTwinCalendars(eventTitle: title) }
             if action == .move { try access.moveOneTwinOneHourLater(titled: title) }
             if action == .delete { try access.deleteEarlierTwin(titled: title) }
-            for calendar in toCheck { settings.toggleCalendarSelection(calendar.id, isSelected: true) }
+            for calendar in toCheck {
+                settings.toggleCalendarSelection(calendar.id, isSelected: true, calendars: access.calendars())
+            }
 
             await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
             guard settings.syncPhase != .failed else {

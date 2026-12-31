@@ -165,7 +165,7 @@ Scripts/dev-pairing-smoke.sh --skip-build
 - 断言读取的是 App 捕获的标准输出（`simctl launch --console-pty`），因为模拟器不持久化 info 级 OSLog，`log show` 看不到。在 pty 捕获为空的宿主机上，改用 `CONSOLE_CAPTURE=logstream`（底层使用 `simctl spawn <udid> log stream` 流式捕获）。
 - `simctl spawn <udid> defaults write/read` 读写的是设备级偏好域，App 的 `UserDefaults` 会把它当成兜底合并进来。虽然可以用来播种，但遗留的身份键会遮蔽真实状态（曾被残留的 `currentMemberID = me` 坑过），因此脚本直接从 App 容器的 plist 读取校验值。
 - 两个测试账号在每次运行中复用，其 iCloud 数据卸载不丢，因此脚本先以 `-ShareCalPurgeSmokeTestData`（仅 DEBUG）启动两端：删除各自私有区中的全部评论与邀请记录，并清理上次失败残留在 `ShareCal` 日历里的临时日程（`Own Comment Event <n>`、`Series Comment Event <n>`）。
-- 步骤 9e 在 Owner 上临时建一个 `OurDays Smoke Calendar` 日历（仅 DEBUG，用完即删，`-ShareCalPurgeSmokeTestData` 也会清掉残留的），走一遍「勾选、取消勾选、重新勾选」：断言云端和 Partner 本地的标题、地点、备注都已清空，另一个仍勾选的日历不受影响，重新勾选后同一条记录和两边的评论都回来。
+- 步骤 9e 在 Owner 上临时建一个 `OurDays Smoke Calendar` 日历（仅 DEBUG，用完即删，`-ShareCalPurgeSmokeTestData` 也会清掉残留的），走一遍「勾选、取消勾选、重新勾选」：断言云端和 Partner 本地的标题、地点、备注都已清空，另一个仍勾选的日历不受影响，重新勾选后同一条记录和两边的评论都回来。最后取消勾选并立刻删掉这个日历，再同步，断言日程同样从 Partner 那里撤回。
 - 删除日程或评论时先写入 `deletedAt` 墓碑，对方收到的是变更记录。步骤 11b 会以 `-ShareCalHardDeleteOwnTombstones`（仅 DEBUG）启动 Owner，把墓碑日程从云端真正硬删除，再断言 Partner 的增量拉取能感知这些删除且保留 Owner 其余全部日程。
 - 每次启动的控制台日志保存在 `build/dev-smoke/console/*.log` 方便排查。
 - 每条 `[smoke +MmSSs]` 日志都带累计耗时。构建完成后跑通全程约 10 分钟，主要花在 ~20 次 App 启动（每次等待 13–20 秒完成一次 Development CloudKit 前台同步）。
@@ -174,7 +174,7 @@ Scripts/dev-pairing-smoke.sh --skip-build
 
 ## 同一个 Apple ID 的两台设备
 
-`Scripts/same-account-smoke.sh` 测的是配对冒烟脚本测不到的部分：你自己的 iPhone 和 Mac 之间是否一致。Owner 模拟器和 Mac 版 App 使用同一个测试 Apple ID，Partner 模拟器在旁边核对。脚本分别从两台设备取消勾选、重新勾选一个临时日历（包括取消最后一个勾选的日历），并断言：另一台的开关跟着变；对方那份内容被清空，重新勾选后恢复成同一条记录；任何日程都不会多出第二条记录。之后在 iPhone 上设置对方看到的时区，再从 Mac 上关闭，并断言两台设备一致，且不会反复改写云端。最后分享两个同名日历，里面放同一条日程，断言对方看到两条而不是四条；在 Mac 上改其中一条的时间、在 iPhone 上删掉另一条之后也一样。
+`Scripts/same-account-smoke.sh` 测的是配对冒烟脚本测不到的部分：你自己的 iPhone 和 Mac 之间是否一致。Owner 模拟器和 Mac 版 App 使用同一个测试 Apple ID，Partner 模拟器在旁边核对。脚本分别从两台设备取消勾选、重新勾选一个临时日历（包括取消最后一个勾选的日历，以及在 iPhone 上取消勾选后立刻删掉日历），并断言：另一台的开关跟着变；对方那份内容被清空，重新勾选后恢复成同一条记录；任何日程都不会多出第二条记录。之后在 iPhone 上设置对方看到的时区，再从 Mac 上关闭，并断言两台设备一致，且不会反复改写云端。最后分享两个同名日历，里面放同一条日程，断言对方看到两条而不是四条；在 Mac 上改其中一条的时间、在 iPhone 上删掉另一条之后也一样。
 
 Mac 版 App 要在单独的 macOS 用户里运行，绝不能用你自己的用户，否则它会同步你自己的 iCloud 和日历。这个用户只需准备一次：
 

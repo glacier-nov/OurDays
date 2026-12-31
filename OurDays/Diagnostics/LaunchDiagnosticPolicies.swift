@@ -118,6 +118,9 @@ enum ShareCalLaunchDiagnosticPolicy {
     /// Flip the throwaway calendar's switch the way Settings does, then sync.
     static let checkSmokeCalendarArgument = "-ShareCalCheckSmokeCalendar"
     static let uncheckSmokeCalendarArgument = "-ShareCalUncheckSmokeCalendar"
+    /// Uncheck the throwaway calendar and delete it before anything syncs, then sync
+    /// (pairing-sync-integrity decision 0027).
+    static let uncheckAndDeleteSmokeCalendarArgument = "-ShareCalUncheckAndDeleteSmokeCalendar"
     /// Remove the throwaway calendar and its events from this simulator, WITHOUT syncing.
     static let removeSmokeCalendarArgument = "-ShareCalRemoveSmokeCalendar"
     /// Either side: sync, then log what the cloud and this device hold for the record with
@@ -386,6 +389,10 @@ enum ShareCalLaunchDiagnosticPolicy {
     static func smokeCalendarSelection(arguments: [String]) -> Bool? {
         if arguments.contains(uncheckSmokeCalendarArgument) { return false }
         return arguments.contains(checkSmokeCalendarArgument) ? true : nil
+    }
+
+    static func shouldUncheckAndDeleteSmokeCalendar(arguments: [String]) -> Bool {
+        arguments.contains(uncheckAndDeleteSmokeCalendarArgument)
     }
 
     static func shouldCheckOnlySmokeCalendar(arguments: [String]) -> Bool {
