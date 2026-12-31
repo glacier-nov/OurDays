@@ -1,5 +1,61 @@
 import XCTest
 
+final class AgendaWidgetPresentationTests: XCTestCase {
+    private func unexpectedRead() -> WidgetAgendaStore? {
+        XCTFail("Gallery and placeholder snapshots must not access the App Group")
+        return nil
+    }
+
+    func testAvatarUsesTheAppInitialForDisplayNamesAndNotes() {
+        for (language, name, initial) in [
+            (AppLanguage.english, "  sam (Sunny)", "S"),
+            (.chinese, " 小雨（晴晴）", "小"),
+            (.english, "   ", "Partner"),
+            (.chinese, "\n", "对方")
+        ] {
+            let fallback = ShareCalStrings(language: language).partnerTitle
+            XCTAssertEqual(MemberAvatarPolicy.initials(from: name, fallback: fallback), initial)
+        }
+    }
+
+    func testGalleryIsLocalizedAndNeverOpensTheSharedStore() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Kathmandu"))
+        for language in AppLanguage.allCases {
+            let sample = AgendaWidgetEntry.snapshot(isPreview: true, at: now)
+            let value = sample.resolve(in: unexpectedRead(), renderedAt: now.addingTimeInterval(86400),
+                                       viewer: zone, fallback: language)
+            let referenceDate = try XCTUnwrap(value.referenceDate)
+            XCTAssertTrue(value.entry.isCurrent(at: referenceDate))
+            XCTAssertEqual(value.language, language)
+            XCTAssertEqual(value.entry.header?.name, language == .chinese ? "示例" : "Sample")
+            XCTAssertNil(value.entry.header?.publication)
+            guard case .ready(let agenda) = value.entry.state,
+                  case .event(let next) = agenda.upcoming else {
+                return XCTFail("Gallery should show both current and upcoming events")
+            }
+            XCTAssertEqual(agenda.current?.title, language == .chinese ? "绘画课" : "Art class")
+            XCTAssertEqual(agenda.remainingMinutes(at: referenceDate), 30)
+            XCTAssertEqual(next.title, language == .chinese ? "午餐" : "Lunch")
+        }
+    }
+
+    func testNonGallerySnapshotStaysNeutralIncludingVoiceOver() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = AgendaWidgetEntry.snapshot(isPreview: false, at: now)
+        for language in AppLanguage.allCases {
+            let value = snapshot.resolve(in: unexpectedRead(), renderedAt: now, viewer: .current, fallback: language)
+            XCTAssertNil(value.referenceDate)
+            XCTAssertNil(value.entry.header)
+            XCTAssertEqual(value.entry.state, .unavailable(.waiting))
+            for previous in [true, false] {
+                let summary = value.entry.spokenSummary(at: now, language: language, includePrevious: previous)
+                XCTAssertEqual(summary, ShareCalStrings(language: language).agendaWaiting)
+            }
+        }
+    }
+}
+
 final class DayTimelineLayoutPolicyTests: XCTestCase {
     func testProvidesTwentyFourAlignedHourMarks() {
         let marks = DayTimelineLayoutPolicy.hourMarks(hourHeight: 60)
@@ -1084,5 +1140,123 @@ final class ZonedDayScaleTests: XCTestCase {
         let label = first.range(start: start, end: end, partner: true, strings: strings)
         XCTAssertTrue(label.contains("次日"))
         XCTAssertEqual(label, second.range(start: start, end: end, partner: true, strings: strings))
+    }
+}
+
+final class CalendarTodayNavigationTests: XCTestCase {
+    private var london: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/London")!
+        return calendar
+    }
+
+    private func date(_ iso: String) -> Date {
+        ISO8601DateFormatter().date(from: iso)!
+    }
+
+    private func tap() throws -> CalendarTodayRequest {
+        try XCTUnwrap(CalendarTodayRequest(action: "calendar.today"))
+    }
+
+    func testOrdinaryLaunchAndUnexpectedActionsDoNotNavigate() {
+        var route = CalendarTodayNavigation()
+        XCTAssertFalse(route.receive(nil))
+        for candidate in ["", "calendar", "calendar.today?name=Test", "calendar.today#item",
+                          "calendar.today/2026-01-13", "https://example.org", "calendar.today "] {
+            XCTAssertNil(CalendarTodayRequest(action: candidate))
+        }
+        XCTAssertNil(route.deliverableID(isActive: true, presenting: false))
+    }
+
+    func testDateIsResolvedAfterTheModalClosesOnTheViewersCalendar() throws {
+        var route = CalendarTodayNavigation()
+        let request = try tap()
+        XCTAssertTrue(route.receive(request))
+        XCTAssertNil(route.deliverableID(isActive: false, presenting: false))
+        XCTAssertNil(route.deliverableID(isActive: true, presenting: true))
+        let id = try XCTUnwrap(route.deliverableID(isActive: true, presenting: false))
+        // London is on Jan 13 while the partner in Shanghai is already on Jan 14.
+        let now = date("2026-01-13T17:30:00Z")
+        let target = try XCTUnwrap(route.consume(id, now: now, calendar: london))
+        XCTAssertEqual(target.dayStart, date("2026-01-13T00:00:00Z"))
+        XCTAssertTrue(target.applies(to: target.dayStart, mode: .day))
+        XCTAssertFalse(target.applies(to: target.dayStart, mode: .week))
+        XCTAssertFalse(target.applies(to: date("2026-01-12T00:00:00Z"), mode: .day))
+        XCTAssertNil(route.consume(id, now: now, calendar: london))
+        XCTAssertFalse(route.receive(request))
+    }
+
+    func testLatestTapSupersedesPendingWorkAndAnInvitationCanCancelIt() throws {
+        var route = CalendarTodayNavigation()
+        let first = try tap()
+        let second = try tap()
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertTrue(route.receive(first))
+        XCTAssertTrue(route.receive(second))
+        let now = date("2026-01-13T17:30:00Z")
+        XCTAssertNil(route.consume(first.id, now: now))
+        XCTAssertEqual(route.pending, second.id)
+        route.cancel()
+        XCTAssertNil(route.consume(second.id, now: now))
+        XCTAssertFalse(route.receive(second))
+        let invitation = CalendarFocusRequest(invitationID: "invitation", startDate: now)
+        XCTAssertEqual(invitation.invitationID, "invitation")
+        XCTAssertEqual(invitation.startDate, now)
+    }
+
+    func testTodayChipStaysInsideTheRailWithoutMovingTheLine() throws {
+        let day = date("2026-01-13T00:00:00Z")
+        for (minute, folded, expected) in [(0, 0, 0), (62, 60, 0), (75, 60, 6), (1439, 480, 942)] {
+            let now = day.addingTimeInterval(Double(minute * 60))
+            let position = try XCTUnwrap(DayTimelineNowIndicatorPolicy.indicator(
+                now: now, dayStart: day, hourHeight: 60, calendar: london
+            ))
+            XCTAssertEqual(position.y, CGFloat(minute))
+            XCTAssertEqual(position.boundedChipTop(
+                offsetY: CGFloat(folded), visibleHeight: CGFloat(1440 - folded), chipHeight: 18
+            ), CGFloat(expected))
+        }
+    }
+
+    func testFreshTapOnSameDayCanRepositionEvenWhenTheDayIsEmpty() throws {
+        var route = CalendarTodayNavigation()
+        let now = date("2026-01-13T01:15:00Z")
+        let day = london.startOfDay(for: now)
+        let first = try tap()
+        let second = try tap()
+        for request in [first, second] {
+            XCTAssertTrue(route.receive(request))
+            let target = try XCTUnwrap(route.consume(request.id, now: now, calendar: london))
+            XCTAssertEqual(target.id, request.id)
+            XCTAssertEqual(target.dayStart, day)
+            let folded = DayTimelineCollapsePolicy.visibleStartHour(
+                eventStartDates: [], dayStart: day, now: now, isExpanded: false, calendar: london
+            )
+            let y = DayTimelineScrollTargetPolicy.initialTargetY(
+                now: now, dayStart: day, eventStartDates: [], hourHeight: 60, calendar: london
+            )
+            let indicator = try XCTUnwrap(DayTimelineNowIndicatorPolicy.indicator(
+                now: now, dayStart: day, hourHeight: 60, calendar: london
+            ))
+            XCTAssertEqual(indicator.y - max(y, CGFloat(folded * 60)), 15)
+        }
+    }
+
+    func testCurrentLineRemainsReachableOnClockChangeDaysWithOneRail() throws {
+        for iso in ["2026-03-29T01:10:00Z", "2026-10-25T23:55:00Z"] {
+            var route = CalendarTodayNavigation()
+            let request = try tap()
+            XCTAssertTrue(route.receive(request))
+            let now = date(iso)
+            let target = try XCTUnwrap(route.consume(request.id, now: now, calendar: london))
+            let zones = CalendarDisplayZones(viewer: london.timeZone, partner: london.timeZone,
+                                             viewerCity: "", partnerCity: "")
+            let scale = try XCTUnwrap(DayTimelineScale(dayStart: target.dayStart, zones: zones, hourHeight: 60))
+            XCTAssertFalse(scale.hasRightRail)
+            let marker = scale.initialTarget(now: now, starts: [])
+            let line = try XCTUnwrap(scale.indicator(at: now))
+            XCTAssertEqual(line.y - marker, 30)
+            XCTAssertLessThan(line.y, scale.height)
+        }
     }
 }

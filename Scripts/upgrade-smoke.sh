@@ -25,10 +25,15 @@ installed_version() { app_version "$(xcrun simctl get_app_container "$1" "$BUNDL
 if [ ! -d "$OLD_APP" ]; then
   log "Building $FROM_TAG (Debug, Development CloudKit)..."
   [ -d "$OLD_ROOT" ] || git -C "$ROOT_DIR" worktree add --detach "$OLD_ROOT" "$FROM_TAG" >&2
+  # Older tags predate the widget and the app-only signing override.
+  old_entitlements_setting=CODE_SIGN_ENTITLEMENTS
+  if grep -q 'OURDAYS_APP_ENTITLEMENTS =' "$OLD_ROOT/OurDays.xcodeproj/project.pbxproj"; then
+    old_entitlements_setting=OURDAYS_APP_ENTITLEMENTS
+  fi
   xcodebuild -project "$OLD_ROOT/OurDays.xcodeproj" -scheme OurDays \
     -configuration Debug -destination "platform=iOS Simulator,id=$OWNER_UDID" \
     -derivedDataPath "$OLD_ROOT/build/dev-smoke" \
-    CODE_SIGN_ENTITLEMENTS=OurDays/App/OurDays.entitlements \
+    "$old_entitlements_setting=OurDays/App/OurDays.entitlements" \
     "SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG" \
     build -quiet
 fi

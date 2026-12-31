@@ -42,6 +42,8 @@ enum RootSheet: Identifiable, Equatable {
 }
 
 struct RootView: View {
+    var todayRequest: CalendarTodayRequest? = nil
+    @State private var todayNavigation = CalendarTodayNavigation()
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(SettingsStore.self) private var settings
@@ -105,10 +107,25 @@ struct RootView: View {
         UNUserNotificationCenter.current().setBadgeCount(count)
     }
 
+    private var pendingTodayID: UUID? {
+        todayNavigation.deliverableID(
+            isActive: scenePhase == .active,
+            presenting: activeRootSheet != nil || pendingReplacementOwnerID != nil || showPairingConflictAlert
+        )
+    }
+
     // The rating-prompt triggers sit outside `rootContent`: that modifier chain is
     // already at the limit of what the type-checker solves in reasonable time.
     var body: some View {
         rootContent
+            .onChange(of: todayRequest, initial: true) { _, request in
+                if todayNavigation.receive(request) {
+                    calendarFocusRequest = nil
+                }
+            }
+            .onChange(of: pendingTodayID) { _, id in
+                if id != nil { selectedTab = .calendar }
+            }
             .directDistributionUpdatePrompt(strings: settings.strings)
             .onChange(of: settings.ownZoneSyncRequestCount) { _, _ in requestOwnZoneSync() }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name.NSSystemTimeZoneDidChange)) { _ in
@@ -136,6 +153,8 @@ struct RootView: View {
             NavigationStack {
                 CalendarTabView(
                     focusRequest: $calendarFocusRequest,
+                    todayNavigation: $todayNavigation,
+                    todayID: selectedTab == .calendar ? pendingTodayID : nil,
                     onOpenSettings: { focus in
                         settingsFocus = focus
                         selectedTab = .settings
@@ -159,6 +178,7 @@ struct RootView: View {
             NavigationStack {
                 InvitesTabView { invitation in
                     guard let request = CalendarFocusPolicy.request(for: invitation) else { return }
+                    todayNavigation.cancel()
                     calendarFocusRequest = request
                     selectedTab = .calendar
                 }

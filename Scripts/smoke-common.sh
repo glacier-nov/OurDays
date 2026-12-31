@@ -124,7 +124,7 @@ build_smoke_app() { # build_smoke_app [--skip-build]
     xcodebuild -project "$ROOT_DIR/OurDays.xcodeproj" -scheme OurDays \
       -configuration Debug -destination "platform=iOS Simulator,id=$OWNER_UDID" \
       -derivedDataPath "$DERIVED" \
-      CODE_SIGN_ENTITLEMENTS=OurDays/App/OurDays.entitlements \
+      OURDAYS_APP_ENTITLEMENTS=OurDays/App/OurDays.entitlements \
       "SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG" \
       build-for-testing -quiet
     UI_TEST_ACTION="test-without-building"
@@ -366,7 +366,7 @@ run_ui_test() { # run_ui_test <udid> <test> <result bundle>
     -derivedDataPath "$DERIVED" \
     -resultBundlePath "$3" \
     -only-testing:"OurDaysUITests/OurDaysUITests/$2" \
-    CODE_SIGN_ENTITLEMENTS=OurDays/App/OurDays.entitlements \
+    OURDAYS_APP_ENTITLEMENTS=OurDays/App/OurDays.entitlements \
     "SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG" \
     -quiet
 }

@@ -196,6 +196,7 @@ enum ShareCalUITestLaunchPolicy {
 @main
 struct OurDaysApp: App {
     @UIApplicationDelegateAdaptor(ShareCalAppDelegate.self) private var appDelegate
+    @State private var agendaRequest: CalendarTodayRequest?
     @State private var settings: SettingsStore
     @State private var services: AppServices
 
@@ -240,10 +241,26 @@ struct OurDaysApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            RootView(todayRequest: agendaRequest)
+                .onOpenURL { url in
+                    if AgendaShared.opensToday(url) {
+                        agendaRequest = CalendarTodayRequest(action: CalendarTodayRequest.action)
+                    }
+                }
                 .environment(settings)
                 .environment(services)
                 .modelContainer(modelContainer)
+                .onChange(of: LiveAgenda.Context(settings), initial: true) { _, context in
+                    LiveAgenda.shared?.observe(context)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                    LiveAgenda.shared?.observe(.init(settings), systemZoneChanged: true)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+                    guard let agenda = LiveAgenda.shared else { return }
+                    settings.agendaAccountChanged = true
+                    agenda.invalidate()
+                }
                 .task {
                     await ShareCalLaunchDiagnostics.runIfRequested(
                         services: services,

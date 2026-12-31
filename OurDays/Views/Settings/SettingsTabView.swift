@@ -584,6 +584,7 @@ struct SettingsTabView: View {
                 onStoppedSharing: {
                     sharingPanelSavedChanges = false
                     ShareCalOutgoingSharePrewarm.shared.discard()
+                    LiveAgenda.shared?.invalidate(.unpaired)
                     clearLocalPairingAfterSharingStopped()
                     clearOwnZoneReportAfterSharingStopped()
                 }
@@ -1164,6 +1165,7 @@ struct SettingsTabView: View {
         ShareCalOutgoingSharePrewarm.shared.discard()
         do {
             try await cloudKit.stopSharing(ownerMemberID: settings.currentMemberID)
+            LiveAgenda.shared?.invalidate(.unpaired)
         } catch {
             errorMessage = CloudKitSharingFailureMessage.userFacingMessage(for: error)
             return

@@ -154,6 +154,7 @@ struct InvitesTabView: View {
                 currentSelection: settings.selectedCalendarIDs
             )
             try modelContext.save()
+            LiveAgenda.shared?.invitationsChanged(settings: settings, in: modelContext)
             saveInvitationStatusToCloudKit(invitation)
         } catch {
             errorMessage = error.localizedDescription
@@ -164,6 +165,7 @@ struct InvitesTabView: View {
         services.invitationService.decline(invitation)
         do {
             try modelContext.save()
+            LiveAgenda.shared?.invitationsChanged(settings: settings, in: modelContext)
             saveInvitationStatusToCloudKit(invitation)
         } catch {
             errorMessage = error.localizedDescription
@@ -178,6 +180,7 @@ struct InvitesTabView: View {
         services.invitationService.cancel(invitation)
         do {
             try modelContext.save()
+            LiveAgenda.shared?.invitationsChanged(settings: settings, in: modelContext)
         } catch {
             errorMessage = error.localizedDescription
             return

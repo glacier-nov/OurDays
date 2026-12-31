@@ -521,6 +521,7 @@ final class CloudKitCoupleSpaceService {
     func deleteICloudData(ownerMemberID: String) async throws {
         cloudKitSharingInfo("deleteICloudData begin ownerMemberIDPresent=\((!ownerMemberID.isEmpty).description)")
         try await stopSharing(ownerMemberID: ownerMemberID)
+        await MainActor.run { LiveAgenda.shared?.invalidate(.unpaired) }
         try await deletePrivateZone()
         // Also leave every accepted share; otherwise the membership stays in
         // CloudKit, the partner still sees us as a participant, and the

@@ -20,6 +20,9 @@ struct CalendarTabView: View {
     @Environment(SettingsStore.self) private var settings
     @Environment(AppServices.self) private var services
     @Binding var focusRequest: CalendarFocusRequest?
+    @Binding var todayNavigation: CalendarTodayNavigation
+    let todayID: UUID?
+    @State private var todayTarget: CalendarTodayNavigation.Target?
     let onOpenSettings: (SettingsFocusTarget) -> Void
     @Query(sort: \EventMirror.startDate) private var mirrors: [EventMirror]
     @Query(sort: \EventInvitation.startDate) private var invitations: [EventInvitation]
@@ -218,6 +221,17 @@ struct CalendarTabView: View {
         )
     }
 
+    /// Do not discard an in-progress invitation or override a date picker.
+    private var actionableTodayID: UUID? {
+        guard activeCalendarSheet == nil, selectedEvent == nil, selectedJointEvent == nil else { return nil }
+        return todayID
+    }
+
+    private var currentTodayID: UUID? {
+        guard let todayTarget, todayTarget.applies(to: selectedDayStart, mode: mode) else { return nil }
+        return todayTarget.id
+    }
+
     var body: some View {
         let strings = settings.strings
         // Read in both modes, so that the days are cut anew when the phone changes zones.
@@ -267,8 +281,9 @@ struct CalendarTabView: View {
                     }
                     .padding(.horizontal)
                     .frame(maxHeight: .infinity, alignment: .center)
-                } else if visibleLocalDisplayMirrors.isEmpty && visiblePartnerMirrors.isEmpty &&
-                            visibleJointEvents.isEmpty && (zones?.usesOriginalDay(on: selectedDayStart) ?? true) {
+                } else if currentTodayID == nil && visibleLocalDisplayMirrors.isEmpty &&
+                            visiblePartnerMirrors.isEmpty && visibleJointEvents.isEmpty &&
+                            (zones?.usesOriginalDay(on: selectedDayStart) ?? true) {
                     ScrollView {
                         ShareCalEmptyState()
                             .padding(.horizontal)
@@ -293,7 +308,8 @@ struct CalendarTabView: View {
                                 onSelectJoint: { selectedJointEvent = $0 },
                                 commentedAnchorKeys: commentedAnchorKeys,
                                 persistedMirrorIDByKey: persistedMirrorIDByKey,
-                                zones: zones
+                                zones: zones,
+                                todayID: currentTodayID
                             )
                         case .week:
                             WeekAgendaView(
@@ -357,6 +373,18 @@ struct CalendarTabView: View {
         .onChange(of: focusRequest) { _, _ in
             consumeFocusRequestIfNeeded()
         }
+        .onChange(of: actionableTodayID, initial: true) { _, id in
+            guard let id, let target = todayNavigation.consume(id, now: .now) else { return }
+            refreshAuthorizationState()
+            focusedJointEventID = nil
+            mode = .day
+            selectedDate = target.dayStart
+            todayTarget = target
+        }
+        .onChange(of: currentTodayID) { _, id in
+            if id == nil { todayTarget = nil }
+        }
+        .onDisappear { todayTarget = nil }
         .task(id: localDisplayRefreshKey) {
             refreshLocalDisplayMirrors()
         }
@@ -364,6 +392,7 @@ struct CalendarTabView: View {
 
     private func consumeFocusRequestIfNeeded() {
         guard let request = focusRequest else { return }
+        todayTarget = nil
         selectedDate = request.startDate
         mode = .day
         focusedJointEventID = request.invitationID

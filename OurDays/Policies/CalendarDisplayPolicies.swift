@@ -1,5 +1,6 @@
 import Foundation
 
+#if !AGENDA_EXTENSION
 /// How wide a tab's scrolling content may grow. A phone-width container keeps its full
 /// width; a wide one (the unfolded iPhone Duo, landscape) caps the content at a readable
 /// width and centers it, so a row's label and value don't end up a screen apart.
@@ -45,6 +46,8 @@ enum EventDetailTimePolicy {
         return "\(range)\n\(strings.eventDetailLocalTime(city: zones.viewerCity))"
     }
 }
+
+#endif
 
 /// `DateFormatter()` costs milliseconds to build; the display policies format every visible
 /// event, so configured formatters are kept per (format, locale, calendar, time zone).
@@ -96,6 +99,7 @@ enum DateFormatterCache {
     }
 }
 
+#if !AGENDA_EXTENSION
 /// A view draws a time once and keeps it until something it was given changes; the phone
 /// landing in another time zone changes nothing of an event. So a view that shows a time takes
 /// the zone from `@Environment(\.timeZone)`, where `RootView` puts the current one, and
@@ -371,3 +375,5 @@ enum EventDetailMirrorResolutionPolicy {
         }
     }
 }
+
+#endif

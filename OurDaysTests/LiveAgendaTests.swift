@@ -1,0 +1,108 @@
+import SwiftData
+import XCTest
+
+final class LiveAgendaTests: XCTestCase {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func event() -> EventMirror {
+        EventMirror(ownerMemberID: "_other", mirrorKey: "key", sourceCalendarID: "work", sourceCalendarTitle: "Work",
+            occurrenceStartDate: now, startDate: now, endDate: now.addingTimeInterval(600), isAllDay: false,
+            timeZoneIdentifier: "Europe/London", title: "Planning", location: nil, notes: nil, urlString: nil,
+            calendarColorHex: "#3A86FF", visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil, cloudKitRecordName: "mirror")
+    }
+
+    func testOnlyTheFixedCalendarRouteIsAccepted() throws {
+        XCTAssertTrue(AgendaShared.opensToday(AgendaShared.destination))
+        for suffix in ["?event=1", "#person", "/tomorrow"] {
+            let url = try XCTUnwrap(URL(string: AgendaShared.destination.absoluteString + suffix))
+            XCTAssertFalse(AgendaShared.opensToday(url))
+        }
+    }
+
+    @MainActor
+    func testIncomingImportDoesNotDependOnMyCalendarOrRefreshAge() throws {
+        let id = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer {
+            defaults.removePersistentDomain(forName: id)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let settings = SettingsStore(defaults: defaults)
+        settings.currentMemberID = "_me"
+        settings.partnerShareOwnerID = "_other"
+        settings.selectedCalendarIDs = []
+        settings.defaultVisibility = .hidden
+        settings.partnerNoteName = "Lake"
+        let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
+        let model = container.mainContext
+        let event = event()
+        let target = Date.now.addingTimeInterval(60 * 3600)
+        event.startDate = target
+        event.endDate = target.addingTimeInterval(3600)
+        model.insert(event)
+        try model.save()
+        let store = WidgetAgendaStore(directory: dir)
+        let host = try LiveAgenda(store: store) {}
+        func current() -> WidgetAgendaPolicy.Item? {
+            let plan = store.read(at: target, viewer: .current, fallback: .english)
+            guard case .ready(let result) = plan.timeline.entries.first?.state else { return nil }
+            return result.current
+        }
+        let old = try XCTUnwrap(host.begin(settings))
+        XCTAssertNil(current())
+        host.imported(old, settings: settings, in: model)
+        XCTAssertEqual(current()?.title, "Planning")
+        settings.partnerNoteName = "Hill"
+        host.observe(.init(settings))
+        XCTAssertEqual(current()?.title, "Planning")
+        let restarted = try LiveAgenda(store: store) {}
+        restarted.observe(.init(SettingsStore(defaults: defaults)))
+        XCTAssertEqual(current()?.title, "Planning")
+        let fresh = try XCTUnwrap(restarted.begin(settings))
+        event.visibilityRawValue = EventVisibility.busyOnly.rawValue
+        try model.save()
+        restarted.imported(fresh, settings: settings, in: model)
+        XCTAssertNotNil(current())
+        XCTAssertNil(current()?.title)
+        event.deletedAt = .now
+        try model.save()
+        restarted.imported(fresh, settings: settings, in: model)
+        XCTAssertNil(current())
+        settings.clearPairingState()
+        restarted.observe(.init(settings))
+        settings.iCloudSharingEnabled = true
+        settings.partnerShareOwnerID = "_other"
+        event.deletedAt = nil
+        try model.save()
+        restarted.imported(fresh, settings: settings, in: model)
+        XCTAssertNil(current())
+    }
+
+    @MainActor
+    func testAccountChangeAndNewRequestsFenceOldResults() throws {
+        let id = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        defer {
+            defaults.removePersistentDomain(forName: id)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        let settings = SettingsStore(defaults: defaults)
+        settings.currentMemberID = "_me"
+        settings.partnerShareOwnerID = "_other"
+        let host = try LiveAgenda(store: .init(directory: dir)) {}
+        let first = host.startSync()
+        let next = host.startSync()
+        XCTAssertFalse(host.isLatest(first))
+        XCTAssertTrue(host.isLatest(next))
+        let binding = try XCTUnwrap(LiveAgenda.Context(settings).identity)
+        settings.agendaAccountChanged = true
+        XCTAssertNil(host.begin(settings))
+        XCTAssertNil(LiveAgenda.Context(SettingsStore(defaults: defaults)).identity)
+        settings.currentMemberID = "_new"
+        settings.agendaAccountChanged = false
+        XCTAssertNotEqual(binding, LiveAgenda.Context(settings).identity)
+    }
+}
