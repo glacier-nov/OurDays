@@ -1,0 +1,233 @@
+name: Agenda validation
+
+on:
+  push:
+    branches: ['ci/r82-*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'glacier-nov/OurDays'
+    runs-on: macos-15-intel
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(startsWith(github.ref_name, 'ci/r82-compat-') && '["catalyst"]' || '["ios","catalyst"]') }}
+    env:
+      TARGET: ${{ matrix.target }}
+      COMPAT: ${{ startsWith(github.ref_name, 'ci/r82-compat-') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Identify the source, validation overlay and toolchain
+        id: source
+        run: |
+          set -euo pipefail
+          mkdir evidence
+          git rev-parse HEAD HEAD^ 'HEAD^{tree}' 'HEAD^^{tree}' | tee evidence/revisions.txt
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --name-status HEAD^ HEAD | tee evidence/overlay.txt
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/agenda-validation.yml' ':!.github/AgendaRenders.swift' ':!.github/AgendaLink.swift'
+          { xcodebuild -version; sw_vers; uname -m; xcrun --sdk iphonesimulator --show-sdk-version; } | tee evidence/platform.txt
+          echo "DD=$RUNNER_TEMP/DD" >> "$GITHUB_ENV"
+          echo "CPU=$(uname -m)" >> "$GITHUB_ENV"
+
+      - name: Check decisions and project syntax
+        if: matrix.target == 'catalyst'
+        run: |
+          plutil -lint OurDays.xcodeproj/project.pbxproj
+          python3 Scripts/check-plantree.py
+
+      - name: Mac Catalyst hostless unit tests
+        if: ${{ !cancelled() && steps.source.outcome == 'success' && matrix.target == 'catalyst' }}
+        run: |
+          xcodebuild test -quiet -project OurDays.xcodeproj -scheme OurDaysTests -configuration Debug \
+            -destination "platform=macOS,variant=Mac Catalyst,arch=$CPU" -derivedDataPath "$DD" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/catalyst.xcresult" CODE_SIGNING_ALLOWED=NO
+
+      - name: Build Debug Mac Catalyst app
+        if: ${{ !cancelled() && steps.source.outcome == 'success' && matrix.target == 'catalyst' && env.COMPAT == 'false' }}
+        run: |
+          xcodebuild build -quiet -project OurDays.xcodeproj -scheme OurDays -configuration Debug \
+            -destination 'generic/platform=macOS,variant=Mac Catalyst' -derivedDataPath "$DD" \
+            ARCHS="$CPU" CODE_SIGNING_ALLOWED=NO
+
+      - name: Build iOS simulator app, embedded extension and tests
+        id: debug
+        if: matrix.target == 'ios'
+        run: |
+          xcodebuild build-for-testing -quiet -project OurDays.xcodeproj -scheme OurDays -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" ARCHS="$CPU" CODE_SIGNING_ALLOWED=NO
+          app="$DD/Build/Products/Debug-iphonesimulator/OurDays.app"
+          test -x "$app/PlugIns/OurDaysAgendaWidget.appex/OurDaysAgendaWidget"
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      - name: Select an available iPhone and create a clean simulator
+        id: device
+        if: steps.debug.outcome == 'success'
+        timeout-minutes: 10
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/runtimes.json"
+          python3 - "$sdk" "$RUNNER_TEMP/runtimes.json" <<'PY' > "$RUNNER_TEMP/device.txt"
+          import json,sys
+          sdk=sys.argv[1]
+          def version(v): return tuple(map(int,v.split('.')[:2]))
+          choices=[]
+          for runtime in json.load(open(sys.argv[2]))['runtimes']:
+              if not runtime.get('isAvailable') or not runtime['identifier'].startswith('com.apple.CoreSimulator.SimRuntime.iOS-'):
+                  continue
+              v=version(runtime['version'])
+              if not (18,) <= v <= version(sdk): continue
+              for phone in runtime.get('supportedDeviceTypes',[]):
+                  if phone['name'].startswith('iPhone'):
+                      choices.append((v,phone['name']=='iPhone 16 Pro',runtime['identifier'],phone['identifier']))
+          if not choices: raise SystemExit('No supported iOS runtime and iPhone found for SDK '+sdk)
+          print(*max(choices)[2:])
+          PY
+          cat "$RUNNER_TEMP/device.txt" | tee -a evidence/platform.txt
+          read -r runtime phone < "$RUNNER_TEMP/device.txt"
+          id=$(xcrun simctl create "Agenda Validation" "$phone" "$runtime")
+          echo "UDID=$id" >> "$GITHUB_ENV"
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id" -b
+
+      - name: Install, inspect the embedded widget and launch the Debug app
+        if: steps.device.outcome == 'success'
+        run: |
+          bundle=$(plutil -extract CFBundleIdentifier raw -o - "$APP/Info.plist")
+          xcrun simctl install "$UDID" "$APP"
+          installed=$(xcrun simctl get_app_container "$UDID" "$bundle" app)
+          ext="$installed/PlugIns/OurDaysAgendaWidget.appex"
+          test -x "$ext/OurDaysAgendaWidget"
+          test "$(plutil -extract CFBundleIdentifier raw -o - "$ext/Info.plist")" = "$bundle.agenda"
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$ext/Info.plist")" = com.apple.widgetkit-extension
+          xcrun simctl launch "$UDID" "$bundle" | tee evidence/launch.txt
+          sleep 4
+          xcrun simctl terminate "$UDID" "$bundle"
+
+      - name: Run unmodified simulator unit and UI suites
+        if: ${{ !cancelled() && steps.device.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          xcodebuild test-without-building -project OurDays.xcodeproj -scheme OurDays \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$DD" \
+            -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/ios.xcresult"
+
+      - name: Compile extra probes into test targets only
+        id: probes
+        if: ${{ !cancelled() && steps.device.outcome == 'success' }}
+        run: |
+          tests=OurDaysTests/WidgetAgendaTimelineTests.swift
+          ui=OurDaysUITests/OurDaysUITests.swift
+          test -f "$tests" && test -f "$ui"
+          for src in OurDays/Views/DesignSystem.swift OurDays/Views/PartnerAgendaCard.swift .github/AgendaRenders.swift; do
+            printf '\n' >> "$tests"
+            cat "$src" >> "$tests"
+          done
+          printf '\n' >> "$ui"
+          cat .github/AgendaLink.swift >> "$ui"
+          git diff --exit-code -- OurDays OurDaysAgenda OurDays.xcodeproj
+          xcodebuild build-for-testing -quiet -project OurDays.xcodeproj -scheme OurDays -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$DD" ARCHS="$CPU" CODE_SIGNING_ALLOWED=NO
+
+      - name: Render synthetic cards in two clock regions
+        if: ${{ !cancelled() && steps.probes.outcome == 'success' }}
+        run: |
+          status=0
+          for region in US GB; do
+            xcodebuild test-without-building -project OurDays.xcodeproj -scheme OurDays \
+              -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$DD" \
+              -parallel-testing-enabled NO -testLanguage en -testRegion "$region" \
+              -only-testing:OurDaysTests/AgendaRenderingTests -resultBundlePath "$RUNNER_TEMP/$region.xcresult" \
+              | tee "$RUNNER_TEMP/$region.log" || status=1
+            grep RENDER_CLOCK "$RUNNER_TEMP/$region.log" > "evidence/$region-clock.txt" || echo "Inspect card clock in render"
+          done
+          exit "$status"
+
+      - name: Open the actual agenda URL in three application states
+        if: ${{ !cancelled() && steps.probes.outcome == 'success' }}
+        run: |
+          xcodebuild test-without-building -project OurDays.xcodeproj -scheme OurDays \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath "$DD" \
+            -parallel-testing-enabled NO -only-testing:OurDaysUITests/AgendaLinkTests \
+            -resultBundlePath "$RUNNER_TEMP/links.xcresult" | tee "$RUNNER_TEMP/links.log"
+          grep LINK_STATE "$RUNNER_TEMP/links.log" > evidence/states.txt || echo "See link test assertions"
+
+      - name: Stop the dedicated simulator
+        if: ${{ !cancelled() && env.UDID != '' }}
+        run: xcrun simctl shutdown "$UDID"
+
+      - name: Build unsigned Release
+        if: ${{ !cancelled() && steps.source.outcome == 'success' && env.COMPAT == 'false' }}
+        run: |
+          destination='generic/platform=macOS,variant=Mac Catalyst'
+          archs='arm64 x86_64'
+          if [[ "$TARGET" == ios ]]; then
+            destination='generic/platform=iOS Simulator'
+            archs="$CPU"
+          fi
+          xcodebuild build -quiet -project OurDays.xcodeproj -scheme OurDays -configuration Release \
+            -destination "$destination" -derivedDataPath "$DD" ARCHS="$archs" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
+          if [[ "$TARGET" == ios ]]; then
+            test -x "$DD/Build/Products/Release-iphonesimulator/OurDays.app/PlugIns/OurDaysAgendaWidget.appex/OurDaysAgendaWidget"
+          fi
+
+      - name: Preserve per-suite results and only named synthetic or app images
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
+        run: |
+          python3 - <<'PY'
+          import json,os,pathlib,shutil,subprocess
+          dest=pathlib.Path('evidence')
+          temp=pathlib.Path(os.environ['RUNNER_TEMP'])
+          failures=[]
+          def collect(name):
+              result=temp/(name+'.xcresult')
+              if not result.is_dir(): raise ValueError('Missing test bundle')
+              def run(*args): return subprocess.check_output(['xcrun','xcresulttool',*args,'--path',str(result)])
+              for kind in ('summary','tests'):
+                  (dest/f'{name}-{kind}.json').write_bytes(run('get','test-results',kind))
+              report=json.loads((dest/f'{name}-summary.json').read_bytes())
+              print(name, {k:report[k] for k in ('totalTestCount','passedTests','failedTests','skippedTests')})
+              if name in ('US','GB','links'):
+                  labels='active-en active-zh gap-zh long-en long-zh system-light system-dark busy-zh empty-en restricted-zh waiting-en unpaired-en gallery-en gallery-zh'.split()
+                  expected={f'card-{s}-{label}' for s in ('small','medium') for label in labels}
+                  if name=='links': expected={'agenda-link-'+phase for phase in ('active','background','cold')}
+                  root=temp/('attachments-'+name)
+                  run('export','attachments','--output-path',str(root))
+                  for case in json.loads((root/'manifest.json').read_bytes()):
+                      for item in case['attachments']:
+                          for label in expected:
+                              if not item['suggestedHumanReadableName'].startswith(label): continue
+                              src=root/item['exportedFileName']
+                              out=dest/f'{name}-{label}.png'
+                              if src.resolve().parent!=root.resolve() or src.is_symlink() or out.exists() or not src.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+                                  raise ValueError(label)
+                              shutil.copyfile(src,out)
+                  missing=[label for label in expected if not (dest/f'{name}-{label}.png').is_file()]
+                  if missing: raise ValueError(missing)
+                  if report['passedTests']!=(3 if name=='links' else 1): raise ValueError('Unexpected probe count')
+              if report['failedTests'] or not report['passedTests'] or report['result']!='Passed':
+                  raise ValueError('Test suite did not pass')
+          for name in (['ios','US','GB','links'] if os.environ['TARGET']=='ios' else ['catalyst']):
+              try: collect(name)
+              except Exception as exc: failures.append((name,str(exc)))
+          if failures: raise SystemExit(str(failures))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.source.outcome == 'success'
+        with:
+          name: agenda-${{ matrix.target }}-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 5
