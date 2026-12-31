@@ -213,3 +213,174 @@ final class LiveAgendaTests: XCTestCase {
         XCTAssertNil(publication())
     }
 }
+
+
+final class AgendaProjectionRegressionTests: XCTestCase {
+    private func mirror(_ title: String, _ start: Date, _ seconds: TimeInterval) -> EventMirror {
+        EventMirror(ownerMemberID: "_incoming", mirrorKey: UUID().uuidString,
+                    sourceCalendarID: "foreign-device", sourceCalendarTitle: "PrivateSource",
+                    occurrenceStartDate: start, startDate: start, endDate: start.addingTimeInterval(seconds),
+                    isAllDay: false, timeZoneIdentifier: "UTC", title: title, location: "PrivateRoom",
+                    notes: nil, urlString: nil, calendarColorHex: "#336699",
+                    visibilityRawValue: EventVisibility.fullDetails.rawValue, deletedAt: nil, cloudKitRecordName: nil)
+    }
+
+    @MainActor
+    func testSavedDowngradeWinsOverDelayedContextAndOldFrame() throws {
+        let key = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(key)
+        defer {
+            defaults.removePersistentDomain(forName: key)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let settings = SettingsStore(defaults: defaults)
+        settings.currentMemberID = "_viewer"
+        settings.partnerShareOwnerID = "_incoming"
+        settings.iCloudSharingEnabled = true
+        settings.defaultVisibility = .hidden
+        let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
+        let model = ModelContext(container)
+        let t = Date.now.addingTimeInterval(216000)
+        let lab = mirror("PrivateLab", t, 3000)
+        model.insert(lab)
+        model.insert(mirror("Second", t.addingTimeInterval(3600), 900))
+        model.insert(mirror("Zero", t, 0))
+        try model.save()
+        let store = WidgetAgendaStore(directory: folder)
+        let host = try LiveAgenda(store: store) {}
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        func read(_ at: Date) -> WidgetAgendaStore.Plan {
+            store.read(at: at, viewer: utc, fallback: .english)
+        }
+        host.imported(host.begin(settings), settings: settings, in: ModelContext(container))
+        let plan = read(t)
+        let frame = try XCTUnwrap(plan.frames.first)
+        guard case .ready(let first) = plan.timeline.entries.first?.state else { return XCTFail("Missing import") }
+        XCTAssertEqual(first.current?.title, "PrivateLab")
+        XCTAssertEqual(first.remainingMinutes(at: t), 50)
+        XCTAssertEqual(first.additionalCount, 0)
+        let late = try XCTUnwrap(host.begin(settings))
+        let newer = try XCTUnwrap(host.begin(settings))
+        let changed = ModelContext(container)
+        let rows = try changed.fetch(FetchDescriptor<EventMirror>())
+        let row = try XCTUnwrap(rows.first { $0.title == "PrivateLab" })
+        row.visibility = .busyOnly
+        try changed.save()
+        host.imported(newer, settings: settings, in: ModelContext(container))
+        let publication = try XCTUnwrap(read(t).publication)
+        host.imported(late, settings: settings, in: model)
+        XCTAssertEqual(read(t).publication, publication)
+        let stale = frame.resolve(in: store, renderedAt: t, viewer: utc, fallback: .english)
+        XCTAssertNil(stale.entry.header)
+        let redacted = try XCTUnwrap(read(t).timeline.entries.first)
+        guard case .ready(let busy) = redacted.state else { return XCTFail("Lost authorized interval") }
+        XCTAssertNotNil(busy.current)
+        XCTAssertNil(busy.current?.title)
+        let data = try Data(contentsOf: folder.appendingPathComponent("agenda.json"))
+        for text in ["PrivateLab", "PrivateRoom", "PrivateSource", "foreign-device", "_incoming", "Zero"] {
+            XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(text))
+            XCTAssertFalse(redacted.spokenSummary(at: t, language: .english, includePrevious: true).contains(text))
+        }
+        row.deletedAt = t
+        try changed.save()
+        host.imported(host.begin(settings), settings: settings, in: ModelContext(container))
+        guard case .ready(let gap) = read(t).timeline.entries.first?.state,
+              case .event(let next) = gap.upcoming else { return XCTFail("Lost next event") }
+        XCTAssertNil(gap.current)
+        XCTAssertEqual(next.title, "Second")
+        let pending = try XCTUnwrap(host.begin(settings))
+        settings.partnerShareOwnerID = nil
+        settings.partnerShareOwnerID = "_incoming"
+        host.observe(.init(settings))
+        host.imported(pending, settings: settings, in: model)
+        XCTAssertNil(read(t).publication)
+    }
+
+    func testCalendarCopiesCollapseWithoutHidingAnIndependentOverlap() throws {
+        let t = Date(timeIntervalSince1970: 1_900_000_000)
+        let invitation = EventInvitation(creatorMemberID: "_viewer", inviteeMemberID: "_incoming",
+            title: "Talk", startDate: t, endDate: t.addingTimeInterval(1800), location: nil, notes: nil,
+            statusRawValue: InvitationStatus.accepted.rawValue)
+        let copy = mirror("Talk", t, 1800)
+        let secondCopy = mirror("Talk", t, 1800)
+        secondCopy.sourceCalendarID = "second-device"
+        let independent = mirror("Talk", t, 2700)
+        let items = try XCTUnwrap(WidgetAgendaSourcePolicy.items(
+            currentMemberID: "_viewer", partnerMemberID: "_incoming",
+            visibleMirrors: [independent, secondCopy, copy], visibleInvitations: [invitation]))
+        XCTAssertEqual(items.count, 2)
+        let input = WidgetAgendaPolicy.Input.authorized(.init(
+            partnerName: "A", coverage: t..<t.addingTimeInterval(7200), items: items))
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        for (offset, remaining, others) in [(300, 25, 1), (1800, 15, 0)] {
+            let at = t.addingTimeInterval(Double(offset))
+            guard case .ready(let view) = WidgetAgendaPolicy.state(
+                for: input, at: at, viewerZone: zone, activePartnerZone: nil
+            ) else { return XCTFail("No shared event") }
+            XCTAssertEqual(view.additionalCount, others)
+            XCTAssertEqual(view.remainingMinutes(at: at), remaining)
+            XCTAssertEqual(view.upcoming, .incomplete)
+        }
+    }
+
+    func testNoSecondImportAtLongIntervalsOrBetweenHalfMinuteEvents() throws {
+        let t = Date(timeIntervalSince1970: 1_900_000_000)
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let hours = [6, 12, 24, 48, 60, 72, 168, 336, 720]
+        let sparse = hours.map { hour -> WidgetAgendaPolicy.Item in
+            let date = t.addingTimeInterval(Double(hour) * 3600)
+            return .init(title: String(hour), start: date, end: date.addingTimeInterval(1800))
+        }
+        let dense = (0..<70).map { index -> WidgetAgendaPolicy.Item in
+            let date = t.addingTimeInterval(Double(index) * 30)
+            return .init(title: String(index), start: date, end: date.addingTimeInterval(30))
+        }
+        for items in [sparse, dense] {
+            let plan = WidgetAgendaTimeline.plan(for: .authorized(.init(
+                partnerName: "A", coverage: t..<t.addingTimeInterval(40 * 86400), items: items)),
+                at: t, viewerZone: zone, activePartnerZone: nil, partnerCity: nil)
+            for item in items {
+                guard case .ready(let view) = plan.entry(at: item.start)?.state else {
+                    return XCTFail("Missed scheduled boundary at \(item.start)")
+                }
+                XCTAssertEqual(view.current, item)
+                XCTAssertEqual(view.additionalCount, 0)
+            }
+        }
+    }
+}
+
+
+final class AgendaTravelRegressionTests: XCTestCase {
+    func testDeviceZoneChangeOnColdStartReselectsPreviousFromTheNewToday() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = WidgetAgendaStore(directory: folder)
+        let east = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let west = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-01-13T17:30:00Z"))
+        let display = WidgetAgendaStore.Display(language: .english, zones: nil)
+        let previous = WidgetAgendaPolicy.Item(title: "Morning", start: now.addingTimeInterval(-34200),
+                                               end: now.addingTimeInterval(-32400))
+        let snapshot = WidgetAgendaPolicy.Snapshot(partnerName: "Lin",
+            coverage: now.addingTimeInterval(-86400)..<now.addingTimeInterval(864000), items: [previous])
+        do {
+            let host = try WidgetAgendaStore.Publisher(store: store) {}
+            try host.bind(identity: "travel", access: .titles, display: display)
+            let ticket = try XCTUnwrap(host.begin())
+            let ok = try host.finish(ticket, with: .snapshot(snapshot), at: now, viewer: east)
+            XCTAssertTrue(ok)
+            let local = store.read(at: now, viewer: east, fallback: .english)
+            guard case .ready(let view) = local.timeline.entries.first?.state else { return XCTFail("Missing import") }
+            XCTAssertNil(view.previous)
+        }
+        let restarted = try WidgetAgendaStore.Publisher(store: store) {}
+        try restarted.bind(identity: "travel", access: .titles, display: display)
+        try restarted.redisplay(display, at: now, viewer: west)
+        let changed = store.read(at: now, viewer: west, fallback: .english)
+        guard case .ready(let view) = changed.timeline.entries.first?.state else { return XCTFail("Missing restart") }
+        XCTAssertEqual(view.previous, previous)
+    }
+}
