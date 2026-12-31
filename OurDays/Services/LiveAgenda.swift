@@ -179,6 +179,8 @@ final class LiveAgenda {
     }
 
     func invitationsChanged(settings: SettingsStore, in model: ModelContext) {
+        // A background launch may have no scene to restore a bound file.
+        if importedIdentity == nil { observe(Context(settings)) }
         // A local decision is not evidence that the mirror list was read.
         guard let importedIdentity, importedIdentity == Context(settings).identity else { return }
         if latest == nil { latest = UUID() }

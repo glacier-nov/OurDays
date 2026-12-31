@@ -160,7 +160,10 @@ final class LiveAgendaTests: XCTestCase {
         XCTAssertNil(first.current?.title)
         joint.statusRawValue = InvitationStatus.canceled.rawValue
         try model.save()
-        restarted.invitationsChanged(settings: settings, in: model)
+        // A background launch need not have constructed a WindowGroup.
+        let background = try LiveAgenda(store: store) {}
+        _ = background.startSync()
+        background.invitationsChanged(settings: settings, in: model)
         guard case .ready(let last) = plan().timeline.entries.first?.state else { return XCTFail() }
         XCTAssertNil(last.current)
     }

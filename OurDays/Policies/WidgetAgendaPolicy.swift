@@ -98,7 +98,13 @@ enum WidgetAgendaPolicy {
         if now < snapshot.coverage.lowerBound { change = min(change, snapshot.coverage.lowerBound) }
         if inRange && current == nil && next == nil { change = min(change, snapshot.coverage.upperBound) }
         if let current { change = min(change, current.end) }
-        if let next { change = min(change, next.start) }
+        if let next {
+            change = min(change, next.start)
+            // Keep this transition even when a delayed WidgetKit reload
+            // exhausts the minute ticks well before tomorrow's appointment.
+            let showCountdown = next.start.addingTimeInterval(1 - 86400)
+            if current == nil && showCountdown > now { change = min(change, showCountdown) }
+        }
         if let transition = zone.nextDaylightSavingTimeTransition(after: now), transition > now {
             change = min(change, transition)
         }

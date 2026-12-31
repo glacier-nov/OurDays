@@ -154,6 +154,18 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         }
     }
 
+    func testTomorrowCountdownSurvivesAMissedReloadAndExhaustedMinuteTicks() throws {
+        let start = date("01-13T09:00")
+        let event = date("01-14T15:00")
+        let edge = date("01-13T15:00")
+        let after = edge.addingTimeInterval(1)
+        let timeline = plan([.init(title: "Lab", start: event, end: event.addingTimeInterval(600))], at: start)
+        let schedule = AgendaShared.schedule(.init(publication: UUID(), language: .english, timeline: timeline))
+        XCTAssertNil(timeline.entry(at: edge)?.countdown(at: edge, language: .english))
+        XCTAssertTrue(schedule.frames.contains { $0.date == after && $0.publication != nil })
+        XCTAssertNotNil(timeline.entry(at: after)?.countdown(at: after, language: .english))
+    }
+
     func testLiveCountdownTicksCoalesceWithClockAndReachActualEnd() throws {
         let now = date("01-13T09:00")
         for delta in [0.0, 17.25] {
