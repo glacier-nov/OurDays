@@ -349,6 +349,18 @@ final class CalendarDateNavigationPolicyTests: XCTestCase {
         XCTAssertEqual(dayTitle, "Sep 25")
         XCTAssertEqual(weekTitle, "Sep 21-27")
     }
+
+    func testDayTextIsTheBareNumberInTheCalendarsZone() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "zh_CN")
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        // 1:30 on the 30th in Shanghai is still the 29th in New York.
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 1, minute: 30)))
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+
+        XCTAssertEqual(CalendarDateNavigationPolicy.dayText(for: date, calendar: calendar), "30")
+        XCTAssertEqual(CalendarDateNavigationPolicy.dayText(for: date, calendar: calendar.inZone(newYork)), "29")
+    }
 }
 
 final class CalendarSwipeNavigationPolicyTests: XCTestCase {

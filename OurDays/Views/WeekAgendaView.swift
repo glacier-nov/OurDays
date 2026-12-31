@@ -45,7 +45,7 @@ struct WeekAgendaDaySection: View {
                 Text(day.date.formatted(.dateTime.weekday(.abbreviated).locale(settings.appLanguage.locale)))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(OurDaysTheme.secondaryInk)
-                Text(day.date.formatted(.dateTime.day()))
+                Text(CalendarDateNavigationPolicy.dayText(for: day.date))
                     .font(OurDaysTheme.displayFont(24))
                     .foregroundStyle(isToday ? OurDaysTheme.onInkFill : OurDaysTheme.ink)
                     .frame(width: 40, height: 40)

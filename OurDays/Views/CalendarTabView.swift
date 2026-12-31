@@ -583,7 +583,7 @@ struct WeekStrip: View {
                         Text(day.date.formatted(.dateTime.weekday(.narrow).locale(settings.appLanguage.locale)))
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(isSelected ? OurDaysTheme.onInkFill.opacity(0.75) : OurDaysTheme.secondaryInk)
-                        Text(day.date.formatted(.dateTime.day()))
+                        Text(CalendarDateNavigationPolicy.dayText(for: day.date))
                             .font(OurDaysTheme.displayFont(17, weight: isSelected || isToday ? .bold : .semibold))
                             .foregroundStyle(isSelected ? OurDaysTheme.onInkFill : OurDaysTheme.ink)
                         dots(for: day, isSelected: isSelected)

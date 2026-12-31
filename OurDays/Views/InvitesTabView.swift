@@ -329,7 +329,7 @@ struct InvitationTicket: View {
                     Text(invitation.startDate.formatted(.dateTime.month(.abbreviated).locale(locale).inZone(timeZone)))
                         .font(.caption.weight(.bold))
                         .foregroundStyle(senderIdentity.onTint)
-                    Text(invitation.startDate.formatted(.dateTime.day().inZone(timeZone)))
+                    Text(CalendarDateNavigationPolicy.dayText(for: invitation.startDate, calendar: .current.inZone(timeZone)))
                         .font(OurDaysTheme.displayFont(38))
                         .foregroundStyle(OurDaysTheme.ink)
                     Text(invitation.startDate.formatted(.dateTime.weekday(.abbreviated).locale(locale).inZone(timeZone)))
@@ -461,7 +461,7 @@ struct InvitationRow: View {
         let displayStatus = InvitationListPolicy.displayStatus(for: invitation)
 
         HStack(spacing: 12) {
-            Text(invitation.startDate.formatted(.dateTime.day().inZone(timeZone)))
+            Text(CalendarDateNavigationPolicy.dayText(for: invitation.startDate, calendar: .current.inZone(timeZone)))
                 .font(OurDaysTheme.displayFont(20))
                 .foregroundStyle(OurDaysTheme.ink)
                 .frame(width: 36)
