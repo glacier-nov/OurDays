@@ -213,3 +213,30 @@ final class LiveAgendaTests: XCTestCase {
         XCTAssertNil(publication())
     }
 }
+
+extension LiveAgendaTests {
+    @MainActor
+    func testOnlyNotesConfirmedForTheCurrentPairingEnterTheWidget() throws {
+        let key = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let settings = SettingsStore(defaults: defaults)
+        settings.currentMemberID = "_me"
+        settings.partnerShareOwnerID = "_first"
+        settings.partnerNoteName = "Cedar"
+        XCTAssertTrue(LiveAgenda.Context(settings).safeName.contains("Cedar"))
+        settings.partnerShareOwnerID = "_second"
+        settings.partnerSyncedDisplayName = "Brook"
+        XCTAssertEqual(LiveAgenda.Context(settings).safeName, "Brook")
+        XCTAssertEqual(LiveAgenda.Context(SettingsStore(defaults: defaults)).safeName, "Brook")
+        var relay = OwnRelayedSettings()
+        relay.partnerNote = .init(partnerID: "_second", noteName: "Cedar", avatarOverride: nil,
+                                  updatedAt: Date.now.addingTimeInterval(60))
+        settings.adoptRelayedSettings(relay, calendars: nil)
+        XCTAssertTrue(LiveAgenda.Context(settings).safeName.contains("Cedar"))
+        defaults.removeObject(forKey: "agendaNoteRelationship")
+        let legacy = SettingsStore(defaults: defaults)
+        XCTAssertEqual(legacy.partnerNoteName, "Cedar")
+        XCTAssertEqual(LiveAgenda.Context(legacy).safeName, "Brook")
+    }
+}

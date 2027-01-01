@@ -26,6 +26,7 @@ final class SettingsStore {
     var partnerNoteName: String {
         didSet {
             defaults.set(partnerNoteName, forKey: Key.partnerNoteName)
+            agendaNoteRelationship = agendaRelationship
             markRelayedEdit(\.partnerNoteUpdatedAt)
         }
     }
@@ -356,6 +357,14 @@ final class SettingsStore {
     var agendaAccountChanged: Bool {
         didSet { defaults.set(agendaAccountChanged, forKey: "agendaAccountChanged") }
     }
+    // Notes predate per-pairing widget state. Never attach an unbound
+    // note to a different person's Home Screen or accessibility summary.
+    private var agendaNoteRelationship: UUID? {
+        didSet { defaults.set(agendaNoteRelationship?.uuidString, forKey: "agendaNoteRelationship") }
+    }
+    var agendaPartnerNote: String {
+        agendaNoteRelationship == agendaRelationship ? partnerNoteName : ""
+    }
     private(set) var agendaRelationship: UUID {
         didSet { defaults.set(agendaRelationship.uuidString, forKey: "agendaRelationship") }
     }
@@ -367,6 +376,7 @@ final class SettingsStore {
         agendaAccountChanged = defaults.bool(forKey: "agendaAccountChanged")
         let relationship = defaults.string(forKey: "agendaRelationship").flatMap(UUID.init(uuidString:)) ?? UUID()
         agendaRelationship = relationship
+        agendaNoteRelationship = defaults.string(forKey: "agendaNoteRelationship").flatMap(UUID.init(uuidString:))
         defaults.set(relationship.uuidString, forKey: "agendaRelationship")
         calendarDisplay = defaults.data(forKey: Key.calendarDisplay).flatMap {
             try? JSONDecoder().decode(CalendarDisplayPreferences.self, from: $0)
@@ -568,6 +578,8 @@ final class SettingsStore {
            OwnSettingsRelayAdoptionPolicy.adoptsPartnerNote(note, currentPartnerID: partnerShareOwnerID),
            OwnSettingsRelayAdoptionPolicy.shouldAdopt(relayedAt: note.updatedAt, localAt: effectivePartnerNoteUpdatedAt) {
             if partnerNoteName != note.noteName { partnerNoteName = note.noteName }
+            // A newly adopted note can have exactly the same spelling.
+            if agendaNoteRelationship != agendaRelationship { agendaNoteRelationship = agendaRelationship }
             let avatar = MemberAvatarPolicy.normalized(note.avatarOverride)
             if partnerAvatarOverride != avatar { partnerAvatarOverride = avatar }
             partnerNoteUpdatedAt = note.updatedAt

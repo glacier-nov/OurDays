@@ -144,13 +144,29 @@ struct PartnerAgendaCard: View {
         case .unavailable(let reason):
             unavailable(reason)
         case .ready(let agenda):
+            let remaining = showCountdown ? entry.countdown(at: clock.today, language: language) : nil
+            let inlineCountdown = compact && agenda.current != nil && agenda.additionalCount == 0
             VStack(alignment: .leading, spacing: compact ? 3 : (small ? 5 : 8)) {
                 VStack(alignment: .leading, spacing: 2) {
                     if let current = agenda.current {
-                        HStack(spacing: 4) {
-                            title(current)
-                            if agenda.additionalCount > 0 {
-                                Text("+\(agenda.additionalCount)").bold().fixedSize().foregroundStyle(accent)
+                        if inlineCountdown, let remaining {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 4) {
+                                    title(current)
+                                    countdown(remaining)
+                                }
+                                .fixedSize()
+                                VStack(alignment: .leading, spacing: 2) {
+                                    title(current)
+                                    countdown(remaining)
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 4) {
+                                title(current)
+                                if agenda.additionalCount > 0 {
+                                    Text("+\(agenda.additionalCount)").bold().fixedSize().foregroundStyle(accent)
+                                }
                             }
                         }
                         interval(current, clock: clock)
@@ -159,12 +175,8 @@ struct PartnerAgendaCard: View {
                             .font(.subheadline.bold())
                             .lineLimit(1).minimumScaleFactor(0.72)
                     }
-                    if showCountdown, let remaining = entry.countdown(at: clock.today, language: language) {
-                        Text(verbatim: remaining)
-                            .font(.caption2)
-                            .foregroundStyle(accent)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.78)
+                    if !inlineCountdown, let remaining {
+                        countdown(remaining)
                     }
                 }
                 .padding(.horizontal, 7)
@@ -190,6 +202,14 @@ struct PartnerAgendaCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func countdown(_ remaining: String) -> some View {
+        Text(verbatim: remaining)
+            .font(.caption2)
+            .foregroundStyle(accent)
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
     }
 
     private func title(_ item: WidgetAgendaPolicy.Item) -> some View {

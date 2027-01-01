@@ -517,7 +517,12 @@ struct SyncCoordinator {
                 async let outgoingParticipantIDsTask = cloudKit.fetchOutgoingShareParticipantIDs(
                     ownerMemberID: settings.currentMemberID
                 )
-                async let sharedZoneIDsTask = cloudKit.fetchSharedCoupleSpaceZoneIDs()
+                let listingRelationship = settings.agendaRelationship
+                async let sharedZoneIDsTask = LiveAgenda.incomingZones(
+                    syncID, relationship: listingRelationship, host: agenda, settings: settings
+                ) {
+                    try await cloudKit.fetchSharedCoupleSpaceZoneIDs()
+                }
                 let outgoingParticipantIDs = try await outgoingParticipantIDsTask
                 timing.mark("cloudOutgoingParticipantsFetched count=\(outgoingParticipantIDs.count)")
                 let fetchedSharedZoneIDs = try await sharedZoneIDsTask

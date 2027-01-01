@@ -69,7 +69,7 @@ final class LiveAgenda {
             changes = settings.localPairingChangeCount
             language = settings.appLanguage
             zones = settings.calendarDisplayZones(viewer: .current)
-            note = settings.partnerNoteName
+            note = settings.agendaPartnerNote
             syncedName = settings.partnerSyncedDisplayName
         }
     }
@@ -96,6 +96,10 @@ final class LiveAgenda {
 
     func invalidate(_ reason: WidgetAgendaPolicy.Unavailable = .restricted) {
         sync = nil
+        clearPublication(reason)
+    }
+
+    private func clearPublication(_ reason: WidgetAgendaPolicy.Unavailable) {
         latest = nil
         importedIdentity = nil
         observed = nil
@@ -134,6 +138,30 @@ final class LiveAgenda {
     // Observe a rejection inside the child task itself: a different
     // concurrent read can throw before its sibling is awaited. This helper
     // is deliberately not used for requests that also read the private DB.
+    static func incomingZones(
+        _ syncID: UUID?, relationship: UUID, host: LiveAgenda?, settings: SettingsStore,
+        read: () async throws -> [CKRecordZone.ID]
+    ) async throws -> [CKRecordZone.ID] {
+        // Observe the inbound result even if the concurrent outgoing read fails.
+        // Keep this sync alive: it may be about to import a different partner.
+        func clearPrevious() {
+            guard let host, host.isLatest(syncID), settings.agendaRelationship == relationship else { return }
+            host.clearPublication(.restricted)
+        }
+        do {
+            let zones = try await read()
+            if let owner = settings.partnerShareOwnerID, !zones.contains(where: { $0.ownerName == owner }) {
+                clearPrevious()
+            }
+            return zones
+        } catch {
+            if let failure = error as? CKError, failure.code == .permissionFailure {
+                clearPrevious()
+            }
+            throw error
+        }
+    }
+
     static func incoming<T>(
         _ request: UUID?, host: LiveAgenda?, settings: SettingsStore,
         read: () async throws -> T
