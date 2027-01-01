@@ -1074,6 +1074,7 @@ struct SyncCoordinator {
         }
         do {
             let cloud = try await cloudKit.fetchOwnSettings()
+            settings.checkArrivedCalendars(cloudCalendars: cloud?.calendars, calendars: calendars)
             let merged = OwnSettingsRelayMergePolicy.merge(
                 local: settings.relayedSettingsSnapshot(calendars: calendars, cloudCalendars: cloud?.calendars),
                 cloud: cloud
