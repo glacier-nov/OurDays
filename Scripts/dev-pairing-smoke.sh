@@ -345,12 +345,15 @@ for side in owner partner; do
 done
 log "The same record is back on both sides with both comments ✓"
 
-log "Owner: unchecking and removing the second calendar..."
-launch_app "$OWNER_UDID" "owner-calendar-cleanup1" -ShareCalUncheckSmokeCalendar
-wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded selected=false" $DIAG_TIMEOUT "owner unchecks the calendar before removing it" >/dev/null
-launch_app "$OWNER_UDID" "owner-calendar-cleanup2" -ShareCalRemoveSmokeCalendar \
-  -ShareCalDeleteCalendarEventTitled "$CAL_OTHER_TITLE" -ShareCalForceSync
-wait_for_console "$CONSOLE_LOG" "ShareCalDiag removeSmokeCalendar succeeded count=1" $DIAG_TIMEOUT "owner removes the second calendar" >/dev/null
+# A calendar that is gone looks the same whether it was unchecked or its account was removed,
+# so the unchecking must be remembered (pairing-sync-integrity decision 0027).
+log "Owner: unchecking the second calendar and deleting it before the next sync..."
+launch_app "$OWNER_UDID" "owner-calendar-delete" -ShareCalUncheckAndDeleteSmokeCalendar \
+  -ShareCalDeleteCalendarEventTitled "$CAL_OTHER_TITLE"
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded selected=false keptAfterSync=true" $DIAG_TIMEOUT "owner unchecks and deletes the calendar, then syncs" >/dev/null
+assert_record_withdrawn "$(record_probe "$OWNER_UDID" "owner-calendar-record4" "owner reads the event record after the deletion")" "owner after deleting the unchecked calendar"
+assert_record_withdrawn "$(record_probe "$PARTNER_UDID" "partner-calendar-record4" "partner reads the event record after the deletion")" "partner after the owner deleted the unchecked calendar"
+log "Unchecked and deleted at once, the calendar's event is gone from the partner too ✓"
 
 # ---------- 10. Joint event UI: tapping the green block opens the comment thread ----------
 # Steps 8-9 prove the comment DATA pipeline; this proves the partner can actually REACH it
@@ -490,4 +493,4 @@ done
 xcrun simctl terminate "$OWNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
 xcrun simctl terminate "$PARTNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
 
-log "✅ PASS: mutual two-person pairing established, events synced both ways, the partner UI renders the owner's event, a withdrawn invitation reads canceled on the partner's side, a joint event's comment thread is shared symmetrically across both partners, a thread the owner starts on its own event reaches the partner and takes the reply, the joint block opens its comment thread on tap, unchecking a calendar takes its event back from the partner and checking it again restores the event with its comments, and a delete-and-reinstall recovers the pairing from iCloud and tombstones the ghost event."
+log "✅ PASS: mutual two-person pairing established, events synced both ways, the partner UI renders the owner's event, a withdrawn invitation reads canceled on the partner's side, a joint event's comment thread is shared symmetrically across both partners, a thread the owner starts on its own event reaches the partner and takes the reply, the joint block opens its comment thread on tap, unchecking a calendar takes its event back from the partner also when the calendar is deleted right after, and checking it again restores the event with its comments, and a delete-and-reinstall recovers the pairing from iCloud and tombstones the ghost event."

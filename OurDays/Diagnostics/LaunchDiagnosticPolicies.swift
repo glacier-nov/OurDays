@@ -118,6 +118,9 @@ enum ShareCalLaunchDiagnosticPolicy {
     /// Flip the throwaway calendar's switch the way Settings does, then sync.
     static let checkSmokeCalendarArgument = "-ShareCalCheckSmokeCalendar"
     static let uncheckSmokeCalendarArgument = "-ShareCalUncheckSmokeCalendar"
+    /// Uncheck the throwaway calendar and delete it before anything syncs, then sync
+    /// (pairing-sync-integrity decision 0027).
+    static let uncheckAndDeleteSmokeCalendarArgument = "-ShareCalUncheckAndDeleteSmokeCalendar"
     /// Remove the throwaway calendar and its events from this simulator, WITHOUT syncing.
     static let removeSmokeCalendarArgument = "-ShareCalRemoveSmokeCalendar"
     /// Either side: sync, then log what the cloud and this device hold for the record with
@@ -130,6 +133,10 @@ enum ShareCalLaunchDiagnosticPolicy {
     /// Wait until iCloud Calendar has brought the throwaway calendar with the event of this
     /// title to this device, sync, then log whether the calendar is checked here.
     static let probeSmokeCalendarArgument = "-ShareCalProbeSmokeCalendar"
+    /// The same, on a device that got the selection before the calendar: it syncs at once,
+    /// fails if the calendar is here already, and flips another calendar's switch there and
+    /// back before the last sync (pairing-sync-integrity decision 0028).
+    static let probeLateSmokeCalendarArgument = "-ShareCalProbeLateSmokeCalendar"
     /// `-ShareCalTwins <action> <event title>`: one invitation in two calendars of one name
     /// (pairing-sync-integrity decision 0024). Every action but `seed` and `probe-partner`
     /// first waits until this device's calendars are as the step before left them; all of
@@ -388,12 +395,20 @@ enum ShareCalLaunchDiagnosticPolicy {
         return arguments.contains(checkSmokeCalendarArgument) ? true : nil
     }
 
+    static func shouldUncheckAndDeleteSmokeCalendar(arguments: [String]) -> Bool {
+        arguments.contains(uncheckAndDeleteSmokeCalendarArgument)
+    }
+
     static func shouldCheckOnlySmokeCalendar(arguments: [String]) -> Bool {
         arguments.contains(checkOnlySmokeCalendarArgument)
     }
 
     static func probeSmokeCalendarEventTitle(arguments: [String]) -> String? {
         value(after: probeSmokeCalendarArgument, arguments: arguments)
+    }
+
+    static func probeLateSmokeCalendarEventTitle(arguments: [String]) -> String? {
+        value(after: probeLateSmokeCalendarArgument, arguments: arguments)
     }
 
     static func twins(arguments: [String]) -> (action: TwinsAction, title: String)? {

@@ -1,7 +1,7 @@
 # Decision 0013 — 同一 Apple ID 的另一台设备直接接着用：设置跟着人走
 
 - **日期**：2026-11-24　**状态**：Accepted　**PR**：#63
-- **后续**：配对日期也加入了接力（[0014](0014-pairing-day-follows-me.md)、[0021](0021-a-stray-unpair-does-not-end-a-live-pairing.md)）。「只在 Mac 上的日历仍然不能分享」已由 [0017](0017-every-device-uploads-own-events.md) 解决：Mac 自己上传。
+- **后续**：配对日期也加入了接力（[0014](0014-pairing-day-follows-me.md)、[0021](0021-a-stray-unpair-does-not-end-a-live-pairing.md)）。「只在 Mac 上的日历仍然不能分享」已由 [0017](0017-every-device-uploads-own-events.md) 解决：Mac 自己上传。第 5 条补上了日历比勾选晚到的情况（[0028](0028-a-calendar-may-arrive-after-its-selection.md)）。
 
 ## 背景（原本的工作方式）
 配对、双方日程、评论、邀请和自己的昵称头像都在 CloudKit 里，跟着 Apple ID 走。但还有几样只存在本机的 UserDefaults 里：给对方的备注名、给对方设的头像、选了哪些日历、新日程对对方的默认可见程度、手动选的语言、动态已读位置。
