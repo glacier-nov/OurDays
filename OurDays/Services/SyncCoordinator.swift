@@ -857,21 +857,30 @@ struct SyncCoordinator {
                 let ownMirrorsAfterWrites = try await ownMirrorsTask
                 // Only with my other devices' selection taken in: an old one here could take
                 // back, or put back, what I changed there.
-                if let calendars = relayedSettings?.calendars {
+                if let relayedSettings, let calendars = relayedSettings.calendars {
+                    let sharedCalendarIDs = selectedCalendarIDs.union(settings.selectedCalendarIDs)
+                    let unchecked = settings.uncheckedCalendars
                     try await withdrawUncheckedCalendars(
                         CalendarWithdrawalPolicy.plan(
                             cloudOwnMirrors: ownMirrorsAfterWrites,
                             generated: mirrors,
                             currentKeys: currentMirrorKeys,
                             shadows: try modelContext.fetch(FetchDescriptor<LocalEventShadow>()),
-                            sharedCalendarIDs: selectedCalendarIDs.union(settings.selectedCalendarIDs),
+                            sharedCalendarIDs: sharedCalendarIDs,
                             calendars: calendars,
+                            unchecked: unchecked,
                             selectionIsDeliberate: (settings.calendarSelectionUpdatedAt ?? .distantPast) > .distantPast,
                             syncStartedAt: syncedAt
                         ),
                         cloudKit: cloudKit,
                         modelContext: modelContext
                     )
+                    settings.forgetUncheckedCalendars(UncheckedCalendarPolicy.settled(
+                        unchecked,
+                        sharedCalendarIDs: sharedCalendarIDs,
+                        relayedReferences: Set(relayedSettings.settings.calendars?.references ?? []),
+                        calendars: calendars
+                    ))
                     timing.mark("cloudUncheckedCalendarsWithdrawn")
                 }
                 try ShareCalLocalDataCleanupService.purgeForeignPartnerData(

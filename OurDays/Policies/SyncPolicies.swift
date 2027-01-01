@@ -1052,6 +1052,7 @@ enum CalendarWithdrawalPolicy {
     /// - `cloudOwnMirrors`: my whole zone, read after this sync's writes.
     /// - `generated`: the mirrors this sync made; `currentKeys`: their names and the held ones.
     /// - `sharedCalendarIDs`: the checked calendars; `calendars`: every calendar here.
+    /// - `unchecked`: the calendars remembered as unchecked, which may be gone by now.
     /// - `selectionIsDeliberate`: a person made the selection. After a reinstall it may be
     ///   only the automatic ShareCal calendar, which says nothing about records this
     ///   install has no memory of.
@@ -1062,12 +1063,17 @@ enum CalendarWithdrawalPolicy {
         shadows: [LocalEventShadow],
         sharedCalendarIDs: Set<String>,
         calendars: [CalendarDescriptor],
+        unchecked: Set<UncheckedCalendar>,
         selectionIsDeliberate: Bool,
         syncStartedAt: Date
     ) -> Plan {
-        // A calendar gone from this device (its account was removed) wasn't unchecked.
-        let uncheckedCalendarIDs = Set(calendars.map(\.id)).subtracting(sharedCalendarIDs)
+        // A calendar gone from this device wasn't unchecked (its account may have been
+        // removed), unless it is remembered as such (pairing-sync-integrity decision 0027).
+        let presentCalendarIDs = Set(calendars.map(\.id))
+        let goneUnchecked = unchecked.filter { !presentCalendarIDs.contains($0.id) }
+        let uncheckedCalendarIDs = presentCalendarIDs.union(goneUnchecked.map(\.id)).subtracting(sharedCalendarIDs)
         let relayedCalendarIDs = Set(CalendarSelectionRelayPolicy.uniqueCalendars(calendars).values.map(\.id))
+            .union(goneUnchecked.filter { $0.reference != nil }.map(\.id))
         let shadowByKey = Dictionary(shadows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var plan = Plan()
 

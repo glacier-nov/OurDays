@@ -172,16 +172,18 @@ enum CalendarSelectionRelayPolicy {
     }
 
     /// The selection to share with my other devices: what they chose among calendars this
-    /// device can't see is kept; for the ones it can see, this device's choice counts.
+    /// device can't see is kept; for the ones it can see, and the ones unchecked here before
+    /// they were deleted, this device's choice counts.
     static func references(
         relayed: Set<CalendarReference>,
         localSelection: Set<String>,
-        calendars: [CalendarDescriptor]
+        calendars: [CalendarDescriptor],
+        unchecked: Set<UncheckedCalendar> = []
     ) -> Set<CalendarReference> {
         let unique = uniqueCalendars(calendars)
-        let visibleHere = Set(unique.keys)
+        let decidedHere = Set(unique.keys).union(unchecked.compactMap(\.reference))
         let selectedHere = unique.filter { localSelection.contains($0.value.id) }.keys
-        return relayed.subtracting(visibleHere).union(selectedHere)
+        return relayed.subtracting(decidedHere).union(selectedHere)
     }
 
     /// This device's calendar IDs for a relayed selection.
@@ -194,6 +196,49 @@ enum CalendarSelectionRelayPolicy {
     static func unavailable(_ references: Set<CalendarReference>, calendars: [CalendarDescriptor]) -> [CalendarReference] {
         let unique = uniqueCalendars(calendars)
         return references.filter { unique[$0] == nil }.sorted()
+    }
+}
+
+/// A calendar unchecked on this device whose events the cloud may still hold. The calendar
+/// itself can be deleted before the next sync, and one that is gone looks the same whether it
+/// was unchecked or only its account was removed (pairing-sync-integrity decision 0027).
+struct UncheckedCalendar: Codable, Hashable {
+    let id: String
+    /// What my other devices call it; nil when no reference can name it.
+    let reference: CalendarReference?
+
+    init(id: String, calendars: [CalendarDescriptor]) {
+        self.id = id
+        reference = CalendarSelectionRelayPolicy.uniqueCalendars(calendars).first { $0.value.id == id }?.key
+    }
+}
+
+enum UncheckedCalendarPolicy {
+    /// What is left to remember once a newer selection from another device was taken: one
+    /// that still has the calendar overrules the unchecking, as it does for a calendar that
+    /// is still here.
+    static func remaining(
+        _ unchecked: Set<UncheckedCalendar>,
+        afterAdopting references: Set<CalendarReference>
+    ) -> Set<UncheckedCalendar> {
+        unchecked.filter { $0.reference.map { !references.contains($0) } ?? true }
+    }
+
+    /// The ones a sync has dealt with once its withdrawal went through: it didn't share them,
+    /// and the selection it relayed no longer names them (one unchecked while the sync ran
+    /// may still be in there). A name another calendar here has taken over says nothing.
+    static func settled(
+        _ unchecked: Set<UncheckedCalendar>,
+        sharedCalendarIDs: Set<String>,
+        relayedReferences: Set<CalendarReference>,
+        calendars: [CalendarDescriptor]
+    ) -> Set<UncheckedCalendar> {
+        let unique = CalendarSelectionRelayPolicy.uniqueCalendars(calendars)
+        return unchecked.filter { calendar in
+            guard !sharedCalendarIDs.contains(calendar.id) else { return false }
+            guard let reference = calendar.reference, relayedReferences.contains(reference) else { return true }
+            return unique[reference].map { $0.id != calendar.id } ?? false
+        }
     }
 }
 
