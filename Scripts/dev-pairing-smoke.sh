@@ -10,235 +10,21 @@
 #   when that simulator's Apple ID is in the Keychain (AUTO_ICLOUD_RELOGIN=0 disables).
 set -euo pipefail
 
-OWNER_UDID="${OWNER_UDID:-AF9A93BC-6151-4C6D-B5F7-E4F5053351E2}"   # iPhone 17
-PARTNER_UDID="${PARTNER_UDID:-244DFAAC-93A7-4BE7-AEA0-4F0A52ABA7D6}" # iPhone 17 Pro
-BUNDLE_ID="com.leeberty.CoupleCalendar"
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DERIVED="$ROOT_DIR/build/dev-smoke"
-APP_PATH="$DERIVED/Build/Products/Debug-iphonesimulator/OurDays.app"
-
-# Console-wait timeouts (seconds), tunable via env. Defaults are generous because a
-# CKShare between iCloud accounts in DIFFERENT storage regions (e.g. China GCBD ↔
-# US/global) must coordinate across data centers, so share acceptance and the first
-# cross-zone read can take minutes. Bump these (or export them higher) for cross-region
-# accounts; same-region pairs complete much faster.
-SHARE_URL_TIMEOUT="${SHARE_URL_TIMEOUT:-300}"     # create share + log invite URL
-SYNC_TIMEOUT="${SYNC_TIMEOUT:-300}"               # a foreground sync to finish
-ACCEPT_TIMEOUT="${ACCEPT_TIMEOUT:-900}"           # accept a share (cross-region sensitive)
-IMPORT_TIMEOUT="${IMPORT_TIMEOUT:-900}"           # import partner's mirror after accept
-PARTICIPANT_TIMEOUT="${PARTICIPANT_TIMEOUT:-900}" # see partner as accepted participant
-DIAG_TIMEOUT="${DIAG_TIMEOUT:-900}"               # invitation/comment diagnostic round-trip
-
-# Share acceptance is the cross-region-sensitive step. CloudKit can reject the accept
-# with a transient serverRejectedRequest (HTTP 502 ServerHTTPError, CKError code 15)
-# when the request has to hop between storage regions (China GCBD ↔ US/global). That
-# class is retryable, so re-issue the accept a few times before giving up.
-ACCEPT_MAX_ATTEMPTS="${ACCEPT_MAX_ATTEMPTS:-4}"   # total tries per accept (1 + retries)
-ACCEPT_RETRY_BACKOFF="${ACCEPT_RETRY_BACKOFF:-15}" # seconds to wait between attempts
-
-# Every log line carries the time since the script started, so a run's output shows
-# where the minutes went. Both go to stderr: most waits run inside `$(...)`, where a
-# failure message on stdout would be swallowed by the capture.
-elapsed_stamp() { printf '+%dm%02ds' $((SECONDS / 60)) $((SECONDS % 60)); }
-log() { printf '\n\033[1;36m[smoke %s]\033[0m %s\n' "$(elapsed_stamp)" "$*" >&2; }
-fail() { printf '\n\033[1;31m[smoke FAILED %s]\033[0m %s\n' "$(elapsed_stamp)" "$*" >&2; exit 1; }
-
-# A diagnostic that gave up logs one of these and never logs its success marker, so
-# waiting out the full timeout (15 min by default) only delays the failure.
-DIAG_FAILURE_RE='ShareCalDiag [A-Za-z]+ failed|ShareCalDiag acceptInvitation none-pending|ShareCal prepare pairing share probe failed|ShareCal failed to seed calendar event'
-POLL_INTERVAL="${POLL_INTERVAL:-1}"               # seconds between console checks
-
-# CONSOLE_CAPTURE=logstream captures the app's output with `simctl spawn log stream`
-# instead of `simctl launch --console-pty`, for hosts where the pty stays empty.
-CONSOLE_DIR="$DERIVED/console"
-mkdir -p "$CONSOLE_DIR" 2>/dev/null || true
-
-# Launches the app with its stdout captured to a log file. DEBUG builds print
-# every sync/sharing log line, which is far more reliable than `log show`
-# (info-level OSLog lines are not persisted on simulators).
-launch_app() { # launch_app <udid> <console-log-name> [args...]
-  local udid="$1" logname="$2"; shift 2
-  # Seed the profile in the app's OWN UserDefaults so the first-run nickname /
-  # existing-iCloud-data sheets never block automation. (seed_defaults writes the
-  # device-level domain, which iOS does not reliably merge as the app's fallback.)
-  # SMOKE_FRESH_INSTALL=1 skips the seeding: the reinstall step must look exactly like a
-  # user's fresh install so the recovery path has to bring the nickname back itself.
-  local profile_name="SmokeUser"
-  [ "$udid" = "$OWNER_UDID" ] && profile_name="SmokeOwner"
-  [ "$udid" = "$PARTNER_UDID" ] && profile_name="SmokePartner"
-  local seed_args=(-ShareCalSeedProfileName "$profile_name")
-  [ "${SMOKE_FRESH_INSTALL:-0}" = "1" ] && seed_args=()
-  xcrun simctl terminate "$udid" "$BUNDLE_ID" 2>/dev/null || true
-  sleep 1
-  CONSOLE_LOG="$CONSOLE_DIR/$logname.log"
-  : > "$CONSOLE_LOG"
-  if [ "${CONSOLE_CAPTURE:-pty}" = "logstream" ]; then
-    # Some hosts get 0 bytes from --console-pty; stream the app's unified log instead.
-    pkill -f "simctl spawn $udid log stream" 2>/dev/null || true
-    (xcrun simctl spawn "$udid" log stream --level info --style compact \
-       --predicate 'process == "OurDays"' > "$CONSOLE_LOG" 2>&1 &)
-    sleep 2
-    xcrun simctl launch "$udid" "$BUNDLE_ID" \
-      ${seed_args[@]+"${seed_args[@]}"} "$@" >/dev/null 2>&1
-  else
-    (xcrun simctl launch --console-pty "$udid" "$BUNDLE_ID" \
-       ${seed_args[@]+"${seed_args[@]}"} "$@" > "$CONSOLE_LOG" 2>&1 &)
-  fi
-}
-
-wait_for_console() { # wait_for_console <console-log> <pattern> <timeout-seconds> <description>
-  local logfile="$1" pattern="$2" timeout="$3" description="$4"
-  local deadline=$((SECONDS + timeout))
-  until [ "$SECONDS" -ge "$deadline" ]; do
-    if grep -qE "$pattern" "$logfile" 2>/dev/null; then
-      grep -E "$pattern" "$logfile" | tail -2
-      return 0
-    fi
-    if grep -qE "$DIAG_FAILURE_RE" "$logfile" 2>/dev/null; then
-      grep -E "$DIAG_FAILURE_RE" "$logfile" | tail -2 >&2
-      fail "the app reported a failure while waiting for: $description (see $logfile)"
-    fi
-    sleep "$POLL_INTERVAL"
-  done
-  { echo "--- last console lines ($logfile) ---"; tail -5 "$logfile" 2>/dev/null; } >&2
-  fail "timed out waiting for: $description"
-}
-
-# Launches the accept-share diagnostic and waits for `acceptShare succeeded`, retrying
-# the whole launch on a transient CloudKit serverRejectedRequest / 502 ServerHTTPError.
-# A non-transient acceptShare failure (e.g. permissionFailure) fails immediately so we
-# never paper over a real bug. Leaves CONSOLE_LOG pointing at the winning attempt's log
-# so the caller's follow-up wait_for_console (import, participants) reads the right file.
-accept_share_with_retry() { # accept_share_with_retry <udid> <console-log-name> <share-url> <description>
-  local udid="$1" logname="$2" url="$3" description="$4"
-  # Markers that classify a failed accept as a retryable cross-region server hiccup.
-  local transient_re='http status code 5[0-9][0-9]|ServerHTTPError|rawValue: 15|15/2001'
-  # The second marker is the share-metadata fetch failing before the accept even starts.
-  local accept_failure_re='acceptShare failed|ShareCal accept share probe failed'
-  local attempt=1
-  while [ "$attempt" -le "$ACCEPT_MAX_ATTEMPTS" ]; do
-    log "Accepting share (attempt $attempt/$ACCEPT_MAX_ATTEMPTS): $description"
-    launch_app "$udid" "$logname" -ShareCalAcceptShareURL "$url"
-    local logfile="$CONSOLE_LOG" deadline=$((SECONDS + ACCEPT_TIMEOUT))
-    while [ "$SECONDS" -lt "$deadline" ]; do
-      if grep -qE "acceptShare succeeded" "$logfile" 2>/dev/null; then
-        grep -E "acceptShare succeeded" "$logfile" | tail -1
-        return 0
-      fi
-      if grep -qE "$accept_failure_re" "$logfile" 2>/dev/null; then
-        local failline; failline="$(grep -E "$accept_failure_re" "$logfile" | tail -1)"
-        if echo "$failline" | grep -qE "$transient_re"; then
-          echo "--- transient CloudKit error (will retry) ---"; echo "$failline"
-          break # break the poll loop → relaunch and retry
-        fi
-        echo "--- non-transient acceptShare failure ---"; echo "$failline"
-        fail "share acceptance failed with a non-retryable error: $description"
-      fi
-      sleep "$POLL_INTERVAL"
-    done
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      echo "--- attempt $attempt produced no success/failure marker in ${ACCEPT_TIMEOUT}s ---"
-      tail -5 "$logfile" 2>/dev/null
-    fi
-    attempt=$((attempt + 1))
-    [ "$attempt" -le "$ACCEPT_MAX_ATTEMPTS" ] && sleep "$ACCEPT_RETRY_BACKOFF"
-  done
-  echo "--- last console lines ($CONSOLE_LOG) ---"; tail -8 "$CONSOLE_LOG" 2>/dev/null
-  fail "share acceptance did not succeed after $ACCEPT_MAX_ATTEMPTS attempts: $description"
-}
-
-seed_defaults() { # skip first-run sheets that would otherwise block automation
-  local udid="$1" name="$2"
-  xcrun simctl spawn "$udid" defaults write "$BUNDLE_ID" currentDisplayName "$name"
-  xcrun simctl spawn "$udid" defaults write "$BUNDLE_ID" hasCompletedInitialProfilePrompt -bool YES
-  xcrun simctl spawn "$udid" defaults write "$BUNDLE_ID" hasResolvedExistingICloudDataPrompt -bool YES
-}
-
-# Reads from the app container's plist — the authoritative store for values the
-# app wrote. (`simctl spawn defaults read` shows the device-level domain, which
-# is only a fallback layer of the app's UserDefaults search list.)
-read_default() { # read_default <udid> <key>
-  local plist
-  plist="$(xcrun simctl get_app_container "$1" "$BUNDLE_ID" data 2>/dev/null)/Library/Preferences/$BUNDLE_ID.plist"
-  # plutil prints "missing file/key" errors on *stdout*, so test the exit code
-  # instead of relying on `|| echo`.
-  local value
-  if value="$(plutil -extract "$2" raw "$plist" 2>/dev/null)"; then
-    echo "$value"
-  else
-    echo "(none)"
-  fi
-}
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/smoke-common.sh"
 
 # ---------- 0. Build & install ----------
-# The project's Debug configuration is LOCAL_SIGNING (CloudKit disabled), so the
-# smoke build overrides entitlements + compilation conditions on the command
-# line to produce a Development-environment CloudKit build.
-# `build-for-testing` also builds the UI-test runner, so the two XCUITest steps below
-# start straight away (`test-without-building`) instead of each re-running the build.
-# With --skip-build nothing is known about the test products, so those steps fall back
-# to a plain `test`, which builds whatever is missing.
-UI_TEST_ACTION="test"
-if [ "${1:-}" != "--skip-build" ]; then
-  log "Building Debug app and UI tests (Development CloudKit overrides)..."
-  xcodebuild -project "$ROOT_DIR/OurDays.xcodeproj" -scheme OurDays \
-    -configuration Debug -destination "platform=iOS Simulator,id=$OWNER_UDID" \
-    -derivedDataPath "$DERIVED" \
-    CODE_SIGN_ENTITLEMENTS=OurDays/App/OurDays.entitlements \
-    "SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG" \
-    build-for-testing -quiet
-  UI_TEST_ACTION="test-without-building"
-fi
-[ -d "$APP_PATH" ] || fail "app not found at $APP_PATH"
+build_smoke_app "${1:-}"
 
 log "Booting simulators..."
 xcrun simctl bootstatus "$OWNER_UDID" -b >/dev/null
 xcrun simctl bootstatus "$PARTNER_UDID" -b >/dev/null
 
 # ---------- 0b. iCloud token precheck ----------
-# Simulator iCloud sessions expire on their own (Apple-side token policy; nothing
-# local extends them). When that happens cloudd logs `AuthTokenError (2011)` for
-# every CloudKit call and the app never logs a share URL, so the run only fails
-# after the first console-wait timeout (~5-10 min). Look at cloudd's recent log
-# first and fail fast with a re-login hint instead. The check is skipped when
-# cloudd has no recent activity (fresh boot). SKIP_ICLOUD_PRECHECK=1 bypasses it.
-ICLOUD_PRECHECK_WINDOW="${ICLOUD_PRECHECK_WINDOW:-15m}"
-icloud_precheck() { # icloud_precheck <udid> <label> <role>
-  local udid="$1" label="$2" role="$3" last
-  last=$(xcrun simctl spawn "$udid" log show --last "$ICLOUD_PRECHECK_WINDOW" \
-           --style compact --predicate 'process == "cloudd"' 2>/dev/null \
-         | grep -E 'AuthTokenError|Finished' | tail -1 || true)
-  if [ -z "$last" ]; then
-    log "$label: no cloudd activity in the last $ICLOUD_PRECHECK_WINDOW, skipping iCloud token check."
-  elif printf '%s' "$last" | grep -q AuthTokenError; then
-    # With the role's Apple ID stored in the Keychain (Scripts/sim-icloud-relogin.sh
-    # store <role>), sign out and back in through Settings automatically.
-    # AUTO_ICLOUD_RELOGIN=0 turns this off.
-    if [ "${AUTO_ICLOUD_RELOGIN:-1}" = "1" ] \
-       && security find-generic-password -s "OurDays smoke simulator iCloud ($role)" >/dev/null 2>&1; then
-      log "$label simulator's iCloud session has expired (cloudd: AuthTokenError 2011); signing it out and back in..."
-      OWNER_UDID="$OWNER_UDID" PARTNER_UDID="$PARTNER_UDID" SIM_ICLOUD_DERIVED="$DERIVED" \
-        "$ROOT_DIR/Scripts/sim-icloud-relogin.sh" "$role" \
-        || fail "$label simulator: automatic iCloud re-login failed (see above). Sign in by hand in Settings, then rerun."
-    else
-      fail "$label simulator's iCloud session has expired (cloudd: AuthTokenError 2011). Run Scripts/sim-icloud-relogin.sh $role (after a one-time 'Scripts/sim-icloud-relogin.sh store $role'), or sign in again in Settings by hand, then rerun. Last line: $last"
-    fi
-  else
-    log "$label: cloudd completed a CloudKit operation recently, iCloud token looks valid."
-  fi
-}
 if [ "${SKIP_ICLOUD_PRECHECK:-0}" != "1" ]; then
   log "Checking simulators' iCloud tokens (cloudd log, last $ICLOUD_PRECHECK_WINDOW)..."
   icloud_precheck "$OWNER_UDID" "Owner" owner
   icloud_precheck "$PARTNER_UDID" "Partner" partner
 fi
-
-# The app's success markers are info-level Logger lines; without this they are
-# memory-only and invisible to `log show`.
-for udid in "$OWNER_UDID" "$PARTNER_UDID"; do
-  xcrun simctl spawn "$udid" log config --mode "level:info,persist:info" \
-    --subsystem com.leeberty.CoupleCalendar 2>/dev/null || true
-done
 
 # ---------- 0c. Clear what earlier runs left behind ----------
 # Both test accounts are reused by every run, and their iCloud data survives the
@@ -248,89 +34,13 @@ done
 # invitation records in its own private zone, which is where both partners' writes on
 # its events live, plus the leftover events. It runs before the reset so the pairing
 # flow starts from a fresh install that never saw the old records.
-purge_test_data() { # purge_test_data <udid> <console-log-name> <label>
-  xcrun simctl install "$1" "$APP_PATH"
-  xcrun simctl privacy "$1" grant calendar "$BUNDLE_ID" 2>/dev/null || true
-  launch_app "$1" "$2" -ShareCalPurgeSmokeTestData
-  local purged
-  purged=$(wait_for_console "$CONSOLE_LOG" "ShareCalDiag purgeSmokeTestData succeeded" $SYNC_TIMEOUT "$3 clears earlier runs' test data")
-  log "$3: ${purged##*purgeSmokeTestData succeeded }"
-  xcrun simctl terminate "$1" "$BUNDLE_ID" 2>/dev/null || true
-}
 log "Clearing comments, invitations and leftover events from earlier runs..."
 purge_test_data "$OWNER_UDID" "owner-purge" "Owner"
 purge_test_data "$PARTNER_UDID" "partner-purge" "Partner"
 
-log "Resetting app state on both simulators (uninstall + reinstall)..."
-xcrun simctl uninstall "$OWNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
-xcrun simctl uninstall "$PARTNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
-xcrun simctl install "$OWNER_UDID" "$APP_PATH"
-xcrun simctl install "$PARTNER_UDID" "$APP_PATH"
-xcrun simctl privacy "$OWNER_UDID" grant calendar "$BUNDLE_ID" 2>/dev/null || true
-xcrun simctl privacy "$PARTNER_UDID" grant calendar "$BUNDLE_ID" 2>/dev/null || true
-seed_defaults "$OWNER_UDID" "SmokeOwner"
-seed_defaults "$PARTNER_UDID" "SmokePartner"
-
-# ---------- 1. Owner: seed event + create share, capture invite URL ----------
-log "Owner: seeding test event and preparing pairing share..."
-launch_app "$OWNER_UDID" "owner-prepare" -ShareCalSeedCalendarEvent -ShareCalPreparePairingShare
-URL_LINE=$(wait_for_console "$CONSOLE_LOG" "ShareCalPairingShareURL:" $SHARE_URL_TIMEOUT "owner share URL")
-SHARE_URL=$(echo "$URL_LINE" | grep -oE 'https://[^" ]+' | tail -1)
-[ -n "$SHARE_URL" ] && [ "$SHARE_URL" != "missing" ] || fail "no share URL captured"
-log "Share URL: $SHARE_URL"
-
-# The first automatic sync ran before pairing state existed, so force one more
-# sync to upload the seeded event mirror before the partner looks for it.
-log "Owner: syncing to upload the seeded event mirror..."
-launch_app "$OWNER_UDID" "owner-upload" -ShareCalForceSync
-wait_for_console "$CONSOLE_LOG" "foregroundSync finished" $SYNC_TIMEOUT "owner mirror upload sync"
-
-# ---------- 2. Partner: accept share via URL (no system prompt) ----------
-log "Partner: accepting owner's share..."
-accept_share_with_retry "$PARTNER_UDID" "partner-accept" "$SHARE_URL" "partner share acceptance"
-wait_for_console "$CONSOLE_LOG" "fetchSharedEventMirrors fetched records=[1-9]" $IMPORT_TIMEOUT \
-  "partner importing owner's event mirror"
-
-# ---------- 3. Partner: share back ----------
-log "Partner: preparing reverse share..."
-launch_app "$PARTNER_UDID" "partner-prepare" \
-  -ShareCalSeedCalendarEvent -ShareCalSeedCalendarEventTitle "Partner Smoke Event" \
-  -ShareCalPreparePairingShare
-URL_LINE2=$(wait_for_console "$CONSOLE_LOG" "ShareCalPairingShareURL:" $SHARE_URL_TIMEOUT "partner share URL")
-SHARE_URL2=$(echo "$URL_LINE2" | grep -oE 'https://[^" ]+' | tail -1)
-[ -n "$SHARE_URL2" ] && [ "$SHARE_URL2" != "missing" ] || fail "no reverse share URL captured"
-log "Reverse share URL: $SHARE_URL2"
-
-log "Partner: syncing to upload its event mirror..."
-launch_app "$PARTNER_UDID" "partner-upload" -ShareCalForceSync
-wait_for_console "$CONSOLE_LOG" "foregroundSync finished" $SYNC_TIMEOUT "partner mirror upload sync"
-
-# ---------- 4. Owner: accept reverse share, verify mutual pairing ----------
-log "Owner: accepting partner's share..."
-accept_share_with_retry "$OWNER_UDID" "owner-accept" "$SHARE_URL2" "owner share acceptance"
-wait_for_console "$CONSOLE_LOG" "fetchSharedEventMirrors fetched records=[1-9]" $IMPORT_TIMEOUT \
-  "owner importing partner's event mirror"
-wait_for_console "$CONSOLE_LOG" "fetchOutgoingShareParticipantIDs succeeded count=1" $PARTICIPANT_TIMEOUT \
-  "owner sees partner as accepted participant (userRecordID available)"
-
-# ---------- 5. Partner: one more sync so it sees the owner joined its share ----------
-log "Partner: final sync to confirm mutual state..."
-launch_app "$PARTNER_UDID" "partner-final" -ShareCalForceSync
-wait_for_console "$CONSOLE_LOG" "fetchOutgoingShareParticipantIDs succeeded count=1" $PARTICIPANT_TIMEOUT \
-  "partner sees owner as accepted participant"
-xcrun simctl terminate "$OWNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
-xcrun simctl terminate "$PARTNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
-
-# ---------- 6. Verify stored pairing identities ----------
-log "Verifying stored pairing state..."
-OWNER_ID=$(read_default "$OWNER_UDID" currentMemberID)
-OWNER_PARTNER=$(read_default "$OWNER_UDID" partnerShareOwnerID)
-PARTNER_ID=$(read_default "$PARTNER_UDID" currentMemberID)
-PARTNER_PARTNER=$(read_default "$PARTNER_UDID" partnerShareOwnerID)
-echo "Owner   memberID=$OWNER_ID partner=$OWNER_PARTNER"
-echo "Partner memberID=$PARTNER_ID partner=$PARTNER_PARTNER"
-[ "$OWNER_PARTNER" = "$PARTNER_ID" ] || fail "owner's partner ID != partner's member ID"
-[ "$PARTNER_PARTNER" = "$OWNER_ID" ] || fail "partner's partner ID != owner's member ID"
+# ---------- 1-6. Pair the two, both ways ----------
+log_app_info
+pair_devices
 
 # ---------- 7. Verify the partner's calendar UI renders the owner's event ----------
 # The checks above prove the pairing/sync STATE is correct (stored fields + log lines).
@@ -340,17 +50,8 @@ echo "Partner memberID=$PARTNER_ID partner=$PARTNER_PARTNER"
 # by SHARECAL_SMOKE_UI so the ordinary UI suite stays green on an unpaired simulator.
 log "Partner: verifying calendar UI renders owner's synced event (XCUITest)..."
 UI_RESULT="$DERIVED/ui-verify.xcresult"
-rm -rf "$UI_RESULT"
-TEST_RUNNER_SHARECAL_SMOKE_UI=1 xcodebuild "$UI_TEST_ACTION" \
-  -project "$ROOT_DIR/OurDays.xcodeproj" -scheme OurDays \
-  -configuration Debug -destination "platform=iOS Simulator,id=$PARTNER_UDID" \
-  -parallel-testing-enabled NO \
-  -derivedDataPath "$DERIVED" \
-  -resultBundlePath "$UI_RESULT" \
-  -only-testing:OurDaysUITests/OurDaysUITests/testPairedPartnerCalendarShowsOwnerEvent \
-  CODE_SIGN_ENTITLEMENTS=OurDays/App/OurDays.entitlements \
-  "SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG" \
-  -quiet || fail "partner calendar UI did not render the owner's synced event (see $UI_RESULT)"
+TEST_RUNNER_SHARECAL_SMOKE_UI=1 run_ui_test "$PARTNER_UDID" testPairedPartnerCalendarShowsOwnerEvent "$UI_RESULT" \
+  || fail "partner calendar UI did not render the owner's synced event (see $UI_RESULT)"
 log "Partner calendar UI rendered the owner's synced event (screenshot in $UI_RESULT)."
 
 # ---------- 8. Joint event: owner invites, partner accepts ----------
@@ -595,23 +296,70 @@ launch_app "$OWNER_UDID" "owner-series-cleanup" -ShareCalDeleteSeriesTitled "$SE
 wait_for_console "$CONSOLE_LOG" "ShareCalDiag deleteSeries succeeded title=.* count=[1-9]" $DIAG_TIMEOUT \
   "owner deletes the series" >/dev/null
 
+# ---------- 9e. Unchecking a calendar takes its uploaded events back ----------
+# A second calendar on the owner, checked in Settings, with one event (title, location,
+# notes) and a comment from each side. Unchecking it must clear the event from the cloud
+# and from the partner, leave the still-checked ShareCal calendar alone, and checking it
+# again must bring the same record back with both comments (pairing-sync-integrity decision 0026).
+CAL_TITLE="Unchecked Calendar Event $RANDOM"
+CAL_COMMENT="owner-on-unchecked-$RANDOM"
+CAL_REPLY="partner-on-unchecked-$RANDOM"
+# In the ShareCal calendar. The partner has events of its own called "ShareCal E2E Smoke
+# Test", so looking for that title would prove nothing.
+CAL_OTHER_TITLE="Own Comment Event $RANDOM$RANDOM"
+log "Owner: creating a second calendar, checking it, and commenting on its event..."
+launch_app "$OWNER_UDID" "owner-calendar-seed" \
+  -ShareCalSeedSmokeCalendarEvent "$CAL_TITLE" \
+  -ShareCalSeedCalendarEvent -ShareCalSeedCalendarEventTitle "$CAL_OTHER_TITLE" \
+  -ShareCalAddEventComment "$CAL_COMMENT" -ShareCalEventCommentTitle "$CAL_TITLE"
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag addEventComment succeeded" $DIAG_TIMEOUT "owner comments on the second calendar's event" >/dev/null
+event_comments "$PARTNER_UDID" "partner-calendar-import" "$CAL_TITLE" "partner imports the second calendar's event" >/dev/null
+launch_app "$PARTNER_UDID" "partner-calendar-reply" -ShareCalAddEventComment "$CAL_REPLY" -ShareCalEventCommentTitle "$CAL_TITLE"
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag addEventComment succeeded" $DIAG_TIMEOUT "partner replies on the second calendar's event" >/dev/null
+CAL_KEY=$(event_comments "$PARTNER_UDID" "partner-calendar-before" "$CAL_TITLE" "partner reads the thread before the unchecking" | sed -n 's/.* key=//p')
+[ -n "$CAL_KEY" ] || fail "the second calendar's event has no record on the partner"
+assert_record_shared "$(record_probe "$PARTNER_UDID" "partner-calendar-record1" "partner reads the event record before the unchecking")" "partner before the unchecking"
+log "Partner sees the event with its title, location and notes ✓"
+
+log "Owner: unchecking the second calendar..."
+launch_app "$OWNER_UDID" "owner-calendar-uncheck" -ShareCalUncheckSmokeCalendar
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded selected=false keptAfterSync=true" $DIAG_TIMEOUT "owner unchecks the calendar and syncs" >/dev/null
+assert_record_withdrawn "$(record_probe "$OWNER_UDID" "owner-calendar-record2" "owner reads the event record after the unchecking")" "owner after the unchecking"
+assert_record_withdrawn "$(record_probe "$PARTNER_UDID" "partner-calendar-record2" "partner reads the event record after the unchecking")" "partner after the unchecking"
+CAL_GONE=$(event_comments "$PARTNER_UDID" "partner-calendar-gone" "$CAL_TITLE" "partner looks for the event after the unchecking")
+echo "$CAL_GONE" | grep -q "count=0 (no persisted mirror)" || fail "partner still finds the event by its title. Probe: $CAL_GONE"
+CAL_OTHER=$(event_comments "$PARTNER_UDID" "partner-calendar-other" "$CAL_OTHER_TITLE" "partner looks for the still-checked calendar's event")
+echo "$CAL_OTHER" | grep -q " key=" || fail "unchecking one calendar took another calendar's event away. Probe: $CAL_OTHER"
+log "The event is gone from the partner and its content from the cloud; the other calendar stays ✓"
+
+log "Owner: checking the second calendar again..."
+launch_app "$OWNER_UDID" "owner-calendar-recheck" -ShareCalCheckSmokeCalendar
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded selected=true keptAfterSync=true" $DIAG_TIMEOUT "owner checks the calendar again and syncs" >/dev/null
+assert_record_shared "$(record_probe "$PARTNER_UDID" "partner-calendar-record3" "partner reads the event record after the rechecking")" "partner after the rechecking"
+for side in owner partner; do
+  [ "$side" = owner ] && udid="$OWNER_UDID" || udid="$PARTNER_UDID"
+  CAL_BACK=$(event_comments "$udid" "$side-calendar-back" "$CAL_TITLE" "$side reads the thread after the rechecking")
+  echo "$CAL_BACK" | grep -qF "key=$CAL_KEY" || fail "$side: the event came back under another record. Probe: $CAL_BACK"
+  echo "$CAL_BACK" | grep -q "$CAL_COMMENT" && echo "$CAL_BACK" | grep -q "$CAL_REPLY" \
+    || fail "$side: comments did not come back with the event. Probe: $CAL_BACK"
+done
+log "The same record is back on both sides with both comments ✓"
+
+log "Owner: unchecking and removing the second calendar..."
+launch_app "$OWNER_UDID" "owner-calendar-cleanup1" -ShareCalUncheckSmokeCalendar
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag selectSmokeCalendar succeeded selected=false" $DIAG_TIMEOUT "owner unchecks the calendar before removing it" >/dev/null
+launch_app "$OWNER_UDID" "owner-calendar-cleanup2" -ShareCalRemoveSmokeCalendar \
+  -ShareCalDeleteCalendarEventTitled "$CAL_OTHER_TITLE" -ShareCalForceSync
+wait_for_console "$CONSOLE_LOG" "ShareCalDiag removeSmokeCalendar succeeded count=1" $DIAG_TIMEOUT "owner removes the second calendar" >/dev/null
+
 # ---------- 10. Joint event UI: tapping the green block opens the comment thread ----------
 # Steps 8-9 prove the comment DATA pipeline; this proves the partner can actually REACH it
 # from the calendar UI — the green joint block must be tappable and open the comment thread
 # (regression guard for making the block a Button instead of an offset .onTapGesture).
 log "Partner: verifying the joint event opens its comment thread on tap (XCUITest)..."
 JOINT_UI_RESULT="$DERIVED/joint-comment-ui.xcresult"
-rm -rf "$JOINT_UI_RESULT"
-TEST_RUNNER_SHARECAL_SMOKE_UI=1 xcodebuild "$UI_TEST_ACTION" \
-  -project "$ROOT_DIR/OurDays.xcodeproj" -scheme OurDays \
-  -configuration Debug -destination "platform=iOS Simulator,id=$PARTNER_UDID" \
-  -parallel-testing-enabled NO \
-  -derivedDataPath "$DERIVED" \
-  -resultBundlePath "$JOINT_UI_RESULT" \
-  -only-testing:OurDaysUITests/OurDaysUITests/testPairedPartnerCanOpenJointEventCommentThread \
-  CODE_SIGN_ENTITLEMENTS=OurDays/App/OurDays.entitlements \
-  "SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG" \
-  -quiet || fail "partner could not open the joint event's comment thread from the UI (see $JOINT_UI_RESULT)"
+TEST_RUNNER_SHARECAL_SMOKE_UI=1 run_ui_test "$PARTNER_UDID" testPairedPartnerCanOpenJointEventCommentThread "$JOINT_UI_RESULT" \
+  || fail "partner could not open the joint event's comment thread from the UI (see $JOINT_UI_RESULT)"
 log "Partner opened the joint event comment thread from the UI (screenshot in $JOINT_UI_RESULT)."
 
 # ---------- 11. Withdraw: owner invites again → partner sees pending → owner withdraws → partner sees canceled ----------
@@ -742,4 +490,4 @@ done
 xcrun simctl terminate "$OWNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
 xcrun simctl terminate "$PARTNER_UDID" "$BUNDLE_ID" 2>/dev/null || true
 
-log "✅ PASS: mutual two-person pairing established, events synced both ways, the partner UI renders the owner's event, a withdrawn invitation reads canceled on the partner's side, a joint event's comment thread is shared symmetrically across both partners, a thread the owner starts on its own event reaches the partner and takes the reply, the joint block opens its comment thread on tap, and a delete-and-reinstall recovers the pairing from iCloud and tombstones the ghost event."
+log "✅ PASS: mutual two-person pairing established, events synced both ways, the partner UI renders the owner's event, a withdrawn invitation reads canceled on the partner's side, a joint event's comment thread is shared symmetrically across both partners, a thread the owner starts on its own event reaches the partner and takes the reply, the joint block opens its comment thread on tap, unchecking a calendar takes its event back from the partner and checking it again restores the event with its comments, and a delete-and-reinstall recovers the pairing from iCloud and tombstones the ghost event."

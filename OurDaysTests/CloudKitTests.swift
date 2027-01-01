@@ -180,6 +180,116 @@ final class CloudKitRecordMappingTests: XCTestCase {
         XCTAssertEqual(decoded.cloudKitRecordName, "invite-record")
     }
 
+    func testEventInvitationOmitsCreatedLocalEventIDFromCloudKitAndDecodesNil() throws {
+        let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
+        let invitation = EventInvitation(
+            id: "invite-local-id",
+            creatorMemberID: "_me",
+            inviteeMemberID: "_partner",
+            title: "Dinner",
+            startDate: Date(timeIntervalSince1970: 10_000),
+            endDate: Date(timeIntervalSince1970: 12_000),
+            isAllDay: false,
+            location: nil,
+            notes: nil,
+            statusRawValue: InvitationStatus.accepted.rawValue,
+            createdAt: Date(timeIntervalSince1970: 9_000),
+            updatedAt: Date(timeIntervalSince1970: 9_100),
+            createdLocalEventID: "device-private-event-id",
+            cloudKitRecordName: "invite-local-id"
+        )
+
+        let record = InvitationRecordMapper.record(from: invitation, zoneID: zoneID)
+        XCTAssertNil(record["createdLocalEventID"], "local EventKit ID must stay strictly device-local")
+
+        // Even if an older app wrote `createdLocalEventID`, decoding ignores it.
+        record["createdLocalEventID"] = "partner-device-event-id" as CKRecordValue
+        let decoded = try InvitationRecordMapper.invitation(from: record)
+        XCTAssertNil(decoded.createdLocalEventID)
+    }
+
+    func testEventMirrorRecordMapperSanitizesInvalidRecordNames() {
+        let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
+        let badName = "_bad:" + String(repeating: "中文", count: 150)
+        let mirror = EventMirror(
+            ownerMemberID: "_me",
+            mirrorKey: badName,
+            sourceCalendarID: "work",
+            sourceCalendarTitle: "Work",
+            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
+            startDate: Date(timeIntervalSince1970: 1_800),
+            endDate: Date(timeIntervalSince1970: 3_600),
+            isAllDay: false,
+            timeZoneIdentifier: "UTC",
+            title: "Planning",
+            location: nil,
+            notes: nil,
+            urlString: nil,
+            calendarColorHex: "#3A86FF",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil,
+            cloudKitRecordName: badName
+        )
+
+        let record = EventMirrorRecordMapper.record(from: mirror, zoneID: zoneID)
+        XCTAssertTrue(record.recordID.recordName.hasPrefix(EventMirrorKeyPolicy.fallbackOpaquePrefix))
+        XCTAssertTrue(EventMirrorKeyPolicy.isValidCloudKitRecordName(record.recordID.recordName))
+        XCTAssertEqual(
+            CloudKitBatchUpsertPolicy.recordIDs(forMirrors: [mirror], zoneID: zoneID).map(\.recordName),
+            [record.recordID.recordName]
+        )
+    }
+
+    func testSharedDatabaseImportPolicyExcludesOwnMirrorKeys() {
+        let colliding = EventMirror(
+            id: "k-collide",
+            ownerMemberID: "_partner",
+            mirrorKey: "k-collide",
+            sourceCalendarID: "cal",
+            sourceCalendarTitle: "Holidays",
+            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
+            startDate: Date(timeIntervalSince1970: 1_800),
+            endDate: Date(timeIntervalSince1970: 3_600),
+            isAllDay: false,
+            timeZoneIdentifier: "UTC",
+            title: "Holiday",
+            location: nil,
+            notes: nil,
+            urlString: nil,
+            calendarColorHex: "#3A86FF",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil,
+            cloudKitRecordName: "k-collide"
+        )
+        let partnerOnly = EventMirror(
+            id: "k-partner",
+            ownerMemberID: "_partner",
+            mirrorKey: "k-partner",
+            sourceCalendarID: "cal",
+            sourceCalendarTitle: "Work",
+            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
+            startDate: Date(timeIntervalSince1970: 1_800),
+            endDate: Date(timeIntervalSince1970: 3_600),
+            isAllDay: false,
+            timeZoneIdentifier: "UTC",
+            title: "Standup",
+            location: nil,
+            notes: nil,
+            urlString: nil,
+            calendarColorHex: "#3A86FF",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil,
+            cloudKitRecordName: "k-partner"
+        )
+
+        let importable = CloudKitSharedDatabaseImportPolicy.importableMirrors(
+            [colliding, partnerOnly],
+            currentMemberID: "_me",
+            excludingMirrorKeys: ["k-collide"]
+        )
+        XCTAssertEqual(importable.map(\.mirrorKey), ["k-partner"])
+    }
+
     func testCalendarAccessRequestRoundTripsThroughCloudKitRecord() throws {
         let zoneID = CKRecordZone.ID(zoneName: "CoupleSpace")
         let request = CalendarAccessRequest(
@@ -859,6 +969,84 @@ final class MemberProfileRecordMapperTests: XCTestCase {
         ))
     }
 
+    func testZoneReportIsWrittenOnlyWhenItChangesAndLeavesTheEditTime() throws {
+        let edited = Date(timeIntervalSince1970: 1_800)
+        let profile = CloudKitMemberProfile(ownerMemberID: "_me", displayName: "Manu", updatedAt: edited)
+        let record = MemberProfileRecordMapper.record(from: profile, zoneID: CKRecordZone.ID(zoneName: "CoupleSpace"))
+        XCTAssertNil(MemberProfileRecordMapper.zoneReport(from: record))
+        XCTAssertNil(try MemberProfileRecordMapper.memberProfile(from: record).zoneReport)
+
+        let before = Dictionary(uniqueKeysWithValues: record.allKeys().map { ($0, "\(record[$0]!)") })
+        let report = ZoneReport(identifier: "Asia/Tokyo", reportedAt: Date(timeIntervalSince1970: 9_000))
+        XCTAssertTrue(MemberProfileRecordMapper.applyZoneReport(report, to: record))
+        XCTAssertEqual(MemberProfileRecordMapper.zoneReport(from: record), report)
+        XCTAssertEqual(try MemberProfileRecordMapper.memberProfile(from: record).zoneReport, report)
+        XCTAssertEqual(Set(record.allKeys()).subtracting(before.keys), Set(MemberProfileRecordMapper.Key.zoneKeys))
+        for (key, value) in before { XCTAssertEqual("\(record[key]!)", value, key) }
+
+        XCTAssertFalse(MemberProfileRecordMapper.applyZoneReport(report, to: record))
+        XCTAssertTrue(MemberProfileRecordMapper.applyZoneReport(
+            ZoneReport(identifier: report.identifier, reportedAt: Date(timeIntervalSince1970: 10_000)), to: record
+        ))
+        XCTAssertTrue(MemberProfileRecordMapper.applyZoneReport(.stopped(report.identifier), to: record))
+        XCTAssertEqual(MemberProfileRecordMapper.zoneReport(from: record), .stopped(report.identifier))
+    }
+
+    func testClearingTheZoneTouchesOnlyTheZoneKeysThatHoldSomething() {
+        let keys = MemberProfileRecordMapper.Key.zoneKeys
+        for filled in [keys, [keys[0]], [keys[1]], []] {
+            let profile = CloudKitMemberProfile(
+                ownerMemberID: "_me", displayName: "Manu", updatedAt: Date(timeIntervalSince1970: 1_800),
+                avatar: MemberAvatar(text: "M")
+            )
+            let record = MemberProfileRecordMapper.record(from: profile, zoneID: CKRecordZone.ID(zoneName: "CoupleSpace"))
+            let others = Dictionary(uniqueKeysWithValues: record.allKeys().map { ($0, "\(record[$0]!)") })
+            if filled.contains(keys[0]) { record[keys[0]] = "Asia/Tokyo" as CKRecordValue }
+            if filled.contains(keys[1]) { record[keys[1]] = Date(timeIntervalSince1970: 9_000) as CKRecordValue }
+            let changedBefore = Set(record.changedKeys())
+
+            XCTAssertEqual(MemberProfileRecordMapper.clearZoneReport(on: record), !filled.isEmpty)
+            for key in keys { XCTAssertNil(record[key]) }
+            XCTAssertEqual(Set(record.changedKeys()).subtracting(changedBefore), [])
+            for key in keys where !filled.contains(key) { XCTAssertFalse(record.changedKeys().contains(key), key) }
+            XCTAssertFalse(MemberProfileRecordMapper.clearZoneReport(on: record))
+            for (key, value) in others { XCTAssertEqual("\(record[key]!)", value, key) }
+        }
+    }
+
+    func testSavingTheNicknameNeitherClearsNorTouchesTheZone() {
+        let report = ZoneReport(identifier: "Asia/Tokyo", reportedAt: Date(timeIntervalSince1970: 9_000))
+        let old = CloudKitMemberProfile(ownerMemberID: "_me", displayName: "Manu", updatedAt: Date(timeIntervalSince1970: 1))
+        let record = MemberProfileRecordMapper.record(from: old, zoneID: CKRecordZone.ID(zoneName: "CoupleSpace"))
+        MemberProfileRecordMapper.applyZoneReport(report, to: record)
+        let new = CloudKitMemberProfile(
+            ownerMemberID: "_me", displayName: "Lee", updatedAt: Date(timeIntervalSince1970: 2),
+            zoneReport: ZoneReport(identifier: "Europe/Paris", reportedAt: Date(timeIntervalSince1970: 20_000))
+        )
+        XCTAssertTrue(MemberProfileRecordMapper.apply(new, to: record))
+        XCTAssertEqual(MemberProfileRecordMapper.zoneReport(from: record), report)
+        XCTAssertFalse(MemberProfileRecordMapper.apply(new, to: record))
+    }
+
+    func testPicksThePartnersLatestConfirmedZone() {
+        func profile(_ owner: String, updatedAt: TimeInterval, zone: String?, at reportedAt: TimeInterval = 0) -> CloudKitMemberProfile {
+            CloudKitMemberProfile(
+                ownerMemberID: owner, displayName: owner, updatedAt: Date(timeIntervalSince1970: updatedAt),
+                zoneReport: zone.map { ZoneReport(identifier: $0, reportedAt: Date(timeIntervalSince1970: reportedAt)) }
+            )
+        }
+        let profiles = [
+            profile("_partner", updatedAt: 1, zone: "Asia/Tokyo", at: 200),
+            profile("_partner", updatedAt: 2, zone: "Europe/Paris", at: 100),
+            profile("_partner", updatedAt: 3, zone: nil),
+            profile("_me", updatedAt: 4, zone: "Asia/Shanghai", at: 300)
+        ]
+        XCTAssertEqual(MemberProfileDisplayPolicy.partnerZoneReport(from: profiles, partnerID: "_partner")?.identifier, "Asia/Tokyo")
+        XCTAssertNil(MemberProfileDisplayPolicy.partnerZoneReport(from: profiles, partnerID: "_someone"))
+        XCTAssertNil(MemberProfileDisplayPolicy.partnerZoneReport(from: profiles, partnerID: nil))
+        XCTAssertNil(MemberProfileDisplayPolicy.partnerZoneReport(from: [profiles[2]], partnerID: "_partner"))
+    }
+
     func testSelectsNewestPartnerDisplayNameByOwnerID() {
         let mine = CloudKitMemberProfile(
             ownerMemberID: "_me",
@@ -1317,6 +1505,48 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
         XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.isLeftoverSmokeEvent(title: nil))
     }
 
+    func testParsesSmokeCalendarArguments() {
+        let arguments = ["ShareCal", "-ShareCalSeedSmokeCalendarEvent", "Trip", "-ShareCalProbeEventRecord", "a:b:1"]
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.seedSmokeCalendarEventTitle(arguments: arguments), "Trip")
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.probeEventRecordKey(arguments: arguments), "a:b:1")
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: arguments))
+        XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.shouldRemoveSmokeCalendar(arguments: arguments))
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalCheckSmokeCalendar"]), true)
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalUncheckSmokeCalendar"]), false)
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldRemoveSmokeCalendar(arguments: ["-ShareCalRemoveSmokeCalendar"]))
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldCheckOnlySmokeCalendar(arguments: ["-ShareCalCheckOnlySmokeCalendar"]))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: ["-ShareCalCheckOnlySmokeCalendar"]))
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.probeSmokeCalendarEventTitle(arguments: ["-ShareCalProbeSmokeCalendar", "Trip"]), "Trip")
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.probeSmokeCalendarEventTitle(arguments: arguments))
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldReportMemberIDAndExit(arguments: ["-ShareCalReportMemberIDAndExit"]))
+        XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.shouldReportMemberIDAndExit(arguments: arguments))
+        XCTAssertTrue(ShareCalLaunchDiagnosticPolicy.shouldAwaitShareCalCalendarAndExit(arguments: ["-ShareCalAwaitShareCalCalendarAndExit"]))
+        XCTAssertFalse(ShareCalLaunchDiagnosticPolicy.shouldAwaitShareCalCalendarAndExit(arguments: arguments))
+    }
+
+    /// The two-devices smoke fails on a twin: a second live record of one event, which the
+    /// partner would see twice.
+    func testLiveTwinsAreOtherLiveRecordsOfTheSameEvent() {
+        func record(_ key: String, stableKey: String?, isDeleted: Bool = false) -> EventMirror {
+            EventMirror(
+                ownerMemberID: "_me", mirrorKey: key, sourceCalendarID: "smoke", sourceCalendarTitle: "Smoke",
+                occurrenceStartDate: .distantPast, startDate: .distantPast, endDate: .distantPast, isAllDay: false,
+                timeZoneIdentifier: "Asia/Shanghai", title: "Trip", location: nil, notes: nil, urlString: nil,
+                calendarColorHex: "#FF2D55", visibilityRawValue: EventVisibility.fullDetails.rawValue,
+                deletedAt: isDeleted ? .distantPast : nil, cloudKitRecordName: key, stableKey: stableKey
+            )
+        }
+        let records = [
+            record("a", stableKey: "s1:x", isDeleted: true), record("b", stableKey: "s1:x"),
+            record("c", stableKey: "s1:x", isDeleted: true), record("d", stableKey: "s1:y"),
+            record("e", stableKey: nil), record("f", stableKey: ""), record("g", stableKey: "")
+        ]
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: "a", in: records), 1)
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: "b", in: records), 0)
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: "f", in: records), 0, "an empty key says nothing")
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: "missing", in: records), 0)
+    }
+
     func testParsesSeriesSmokeArguments() {
         let arguments = [
             "ShareCal", "-ShareCalSeedDailySeriesTitled", "Series", "-ShareCalMoveSeriesTitled", "Series",
@@ -1346,12 +1576,48 @@ final class ShareCalLaunchDiagnosticPolicyTests: XCTestCase {
             ("-ShareCalSeedCalendarEvent", ShareCalLaunchDiagnosticPolicy.shouldSeedCalendarEvent(arguments:)),
             ("-ShareCalStopICloudSharing", ShareCalLaunchDiagnosticPolicy.shouldRunStopSharingProbe(arguments:)),
             ("-ShareCalSharedReadProbe", ShareCalLaunchDiagnosticPolicy.shouldRunSharedReadProbe(arguments:)),
+            ("-ShareCalDeleteICloudData", ShareCalLaunchDiagnosticPolicy.shouldDeleteICloudData(arguments:)),
+            ("-ShareCalWatchOwnZone", ShareCalLaunchDiagnosticPolicy.shouldWatchOwnZone(arguments:)),
+            ("-ShareCalProbeOwnZone", ShareCalLaunchDiagnosticPolicy.shouldProbeOwnZone(arguments:)),
         ]
 
         for row in rows {
             XCTAssertTrue(row.isOn(["ShareCal", row.flag]), row.flag)
             XCTAssertFalse(row.isOn(["ShareCal"] + rows.map(\.flag).filter { $0 != row.flag }), row.flag)
         }
+    }
+
+    func testParsesTwinsActionAndSmokeUID() {
+        let twins = ShareCalLaunchDiagnosticPolicy.twins(arguments: ["ShareCal", "-ShareCalTwins", "probe-pair", "Trip"])
+        XCTAssertEqual(twins?.action, .probePair)
+        XCTAssertEqual(twins?.title, "Trip")
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.twins(arguments: ["-ShareCalTwins", "probe-pair"]))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.twins(arguments: ["-ShareCalTwins", "unknown", "Trip"]))
+        XCTAssertEqual(ShareCalLaunchDiagnosticPolicy.smokeUID(inNotes: "Bring tickets\nSmoke UID: A-1"), "A-1")
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeUID(inNotes: "My Smoke UID: A-1"))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.smokeUID(inNotes: nil))
+    }
+
+    func testParsesDeviceMove() {
+        func move(_ values: String...) -> (moment: ShareCalLaunchDiagnosticPolicy.MoveMoment, zone: String)? {
+            ShareCalLaunchDiagnosticPolicy.deviceMove(arguments: ["ShareCal", "-ShareCalMoveDevice"] + values)
+        }
+        XCTAssertEqual(move("background", "Europe/London")?.moment, .background)
+        XCTAssertEqual(move("foreground", "Europe/London")?.zone, "Europe/London")
+        XCTAssertNil(move("sometime", "Europe/London"))
+        XCTAssertNil(move("foreground", "Nowhere/Land"))
+        XCTAssertNil(move("foreground"))
+    }
+
+    func testParsesOwnZoneModeToSet() {
+        func mode(_ value: String) -> OwnZoneReportPolicy.Mode? {
+            ShareCalLaunchDiagnosticPolicy.ownZoneMode(arguments: ["ShareCal", "-ShareCalSetOwnZone", value])
+        }
+        XCTAssertEqual(mode("following"), .following)
+        XCTAssertEqual(mode("off"), .off)
+        XCTAssertEqual(mode("Europe/London"), .pinned("Europe/London"))
+        XCTAssertNil(mode("Nowhere/Land"))
+        XCTAssertNil(ShareCalLaunchDiagnosticPolicy.ownZoneMode(arguments: ["ShareCal", "-ShareCalSetOwnZone"]))
     }
 
     func testParsesAcceptShareURLArgumentValue() {
@@ -1501,7 +1767,9 @@ final class CloudKitBatchUpsertPolicyTests: XCTestCase {
             InvitationRecordMapper.recordType: Set(InvitationRecordMapper.record(from: invitation, zoneID: zoneID).allKeys()),
             CommentRecordMapper.recordType: Set(CommentRecordMapper.record(from: comment, zoneID: zoneID).allKeys()),
             MemberProfileRecordMapper.recordType: Set(profiles.flatMap {
-                MemberProfileRecordMapper.record(from: $0, zoneID: zoneID).allKeys()
+                let record = MemberProfileRecordMapper.record(from: $0, zoneID: zoneID)
+                MemberProfileRecordMapper.applyZoneReport(ZoneReport(identifier: "Asia/Singapore", reportedAt: date), to: record)
+                return record.allKeys()
             })
         ]
 
@@ -1705,6 +1973,18 @@ final class MemberProfileAvatarRecordTests: XCTestCase {
         XCTAssertTrue(MemberProfileAvatarSchemaFallbackPolicy.shouldRetryWithoutAvatar(error: partial, profile: withAvatar))
         XCTAssertFalse(MemberProfileAvatarSchemaFallbackPolicy.shouldRetryWithoutAvatar(error: invalid, profile: withoutAvatar))
         XCTAssertFalse(MemberProfileAvatarSchemaFallbackPolicy.shouldRetryWithoutAvatar(error: CKError(.networkUnavailable), profile: withAvatar))
+    }
+}
+
+final class CloudKitErrorCodePolicyTests: XCTestCase {
+    func testFindsACodeForTheRequestOrForOneRecord() {
+        let partial = CKError(.partialFailure, userInfo: [
+            CKPartialErrorsByItemIDKey: [CKRecord.ID(recordName: "nudge"): CKError(.serverRecordChanged)]
+        ])
+        XCTAssertTrue(CloudKitErrorCodePolicy.contains(.serverRecordChanged, in: CKError(.serverRecordChanged)))
+        XCTAssertTrue(CloudKitErrorCodePolicy.contains(.serverRecordChanged, in: partial))
+        XCTAssertFalse(CloudKitErrorCodePolicy.contains(.invalidArguments, in: partial))
+        XCTAssertFalse(CloudKitErrorCodePolicy.contains(.serverRecordChanged, in: CKError(.networkUnavailable)))
     }
 }
 
@@ -2172,76 +2452,5 @@ final class CloudKitShareAccessRequestPolicyTests: XCTestCase {
             "count=1 requesters=[name=true email=false phone=true userRecordID=true]"
         )
         XCTAssertEqual(CloudKitShareAccessRequestPolicy.logDescription([]), "count=0 requesters=[]")
-    }
-}
-
-final class WidgetAgendaCloudTests: XCTestCase {
-    typealias Batch = WidgetZoneBatch
-    let now = Date(timeIntervalSince1970: 1_800_000_000)
-    let own = CKRecordZone.ID(zoneName: "CoupleSpace")
-    let other = CKRecordZone.ID(zoneName: "CoupleSpace", ownerName: "_other")
-
-    private func pair() -> Batch.Scope {
-        .init(viewer: "_me", partner: "_other",
-              outgoingParticipants: ["_other"], incomingOwners: ["_other"], hasConflict: false,
-              calendars: ["work"], occurrenceWindows: [now.addingTimeInterval(-3600)..<now.addingTimeInterval(7200)])
-    }
-
-    private func read(_ zone: CKRecordZone.ID, _ records: [CKRecord] = [], account: String = "_me",
-                      failures: Int = 0, end: Bool = true) -> ZoneChangeFeed.Read {
-        .init(zoneID: zone, records: records, quality: .init(
-            accountID: account, source: zone == own ? .personal : .shared(owner: zone.ownerName),
-            failedRecordCount: failures, reachedEnd: end
-        ))
-    }
-
-    private func invite(creator: String = "_me", recipient: String = "_other") -> CKRecord {
-        let value = EventInvitation(
-            id: "invite", creatorMemberID: creator, inviteeMemberID: recipient, title: "Call",
-            startDate: now, endDate: now.addingTimeInterval(600), location: nil, notes: nil,
-            statusRawValue: InvitationStatus.accepted.rawValue
-        )
-        return InvitationRecordMapper.record(from: value, zoneID: own)
-    }
-
-    func testRejectsPartialAndMisdirectedReadsEvenWhenEmpty() {
-        let scope = pair()
-        for invalid in [read(own, failures: 1), read(own, end: false), read(own, account: "_old")] {
-            XCTAssertThrowsError(try Batch(scope: scope, personal: invalid, shared: read(other)))
-        }
-        for invalid in [read(other, failures: 1), read(other, end: false), read(other, account: "_old"),
-                        read(.init(zoneName: "Other", ownerName: "_other")),
-                        read(.init(zoneName: "CoupleSpace", ownerName: "_old")), read(other, [invite()])] {
-            XCTAssertThrowsError(try Batch(scope: scope, personal: read(own), shared: invalid))
-        }
-    }
-
-    func testRejectsUnboundParticipantsAndLocalCancellation() throws {
-        for record in [invite(creator: "local-user", recipient: "partner"),
-                       invite(recipient: "_old"), invite(creator: "_other", recipient: "_me")] {
-            let batch = try Batch(scope: pair(), personal: read(own, [record]), shared: read(other))
-            let local = try InvitationRecordMapper.invitation(from: record)
-            XCTAssertThrowsError(try batch.checkedInvitations(local: [local]))
-        }
-        let record = invite()
-        let transport = CKRecord(recordType: "EventInvitation",
-                                 recordID: .init(recordName: "history-access-request:1", zoneID: other))
-        let batch = try Batch(scope: pair(), personal: read(own, [record]), shared: read(other, [transport]))
-        let local = try InvitationRecordMapper.invitation(from: record)
-        XCTAssertEqual(try batch.checkedInvitations(local: [local]).count, 1)
-        local.status = .canceled
-        XCTAssertThrowsError(try batch.checkedInvitations(local: [local]))
-    }
-
-    func testConcurrentWritesInvalidateTheGenerationEvenAfterFinishing() throws {
-        let writes = WidgetWriteFence()
-        let before = try XCTUnwrap(writes.idleGeneration)
-        writes.begin()
-        writes.begin()
-        XCTAssertNil(writes.idleGeneration)
-        writes.end()
-        XCTAssertNil(writes.idleGeneration)
-        writes.end()
-        XCTAssertNotEqual(try XCTUnwrap(writes.idleGeneration), before)
     }
 }

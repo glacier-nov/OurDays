@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/42fc867b-9cdc-41ec-a2e4-041bf91b71c9
 
 ## Highlights
 
-- **Strictly two-person by design**: side-by-side two-lane day timeline ("Me" and "Partner"), full-width joint blocks for accepted invitations, "Day N together", third-party pairing conflict warnings, and clean two-sided unpairing that purges ex-partner data.
+- **Strictly two-person by design**: side-by-side two-lane day timeline ("Me" and "Partner"), full-width joint blocks for accepted invitations, **both local times on one screen when you're in different time zones**, "Day N together", third-party pairing conflict warnings, and clean two-sided unpairing that purges ex-partner data.
 - **Zero servers, zero accounts, 100% your own iCloud**: no backend, no ads, no subscriptions, and no third-party SDKs — built directly on Apple CloudKit private zones and `CKShare`, open source and free forever.
 - **Works with every calendar already on your device**: mirrors iCloud, Google, Outlook, and local calendars through EventKit without uploading any credentials; provides a **global** 4-level sharing visibility setting (full details / title + location / busy only / hidden) and shares events from the pairing day onward by default (pre-pairing history requires partner approval).
 - **Built-in invitations, comments & instant server-free push**: tap "+" to create an event and invite your partner in one step (accepted invites write into their system calendar); comment on events with avatars and an Activity feed (even before your own event finishes syncing); receive instant visible iCloud pushes in seconds via `CKQuerySubscription` + `PartnerNudge`.
@@ -40,10 +40,10 @@ https://github.com/user-attachments/assets/42fc867b-9cdc-41ec-a2e4-041bf91b71c9
 
 Four standard tabs:
 
-- **Calendar**: day / week two-lane timeline with side-by-side overlap layout, full-width joint events, and "+" quick create & invite.
+- **Calendar**: day / week two-lane timeline with side-by-side overlap layout, full-width joint events, a separate all-day row, dual time scales when your partner's zone is known and differs, and "+" quick create & invite.
 - **Activity**: cross-event comment feed grouped by event, newest first, with unread count on the tab badge.
 - **Invites**: to-do queue for incoming invitations and pre-pairing history requests; handled and expired items sink to the bottom.
-- **Us**: four-step pairing guide / Day N together, nicknames & avatars, EN/ZH language toggle, shared calendars & visibility, plus data recovery and full wipe.
+- **Us**: four-step pairing guide / Day N together, nicknames & avatars, EN/ZH language toggle, shared calendars & visibility, dual time zones & time zone sync (nothing is sent by default), plus data recovery and full wipe.
 
 ## How It Works (At a Glance)
 
@@ -76,7 +76,7 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDays \
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
-# Or run all 491 unit tests directly on Mac Catalyst (no simulator needed; matches PR CI)
+# Or run all 592 unit tests directly on Mac Catalyst (no simulator needed; matches PR CI)
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=macOS,variant=Mac Catalyst' test
 ```

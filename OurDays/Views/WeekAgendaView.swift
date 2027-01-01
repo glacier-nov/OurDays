@@ -45,7 +45,7 @@ struct WeekAgendaDaySection: View {
                 Text(day.date.formatted(.dateTime.weekday(.abbreviated).locale(settings.appLanguage.locale)))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(OurDaysTheme.secondaryInk)
-                Text(day.date.formatted(.dateTime.day()))
+                Text(CalendarDateNavigationPolicy.dayText(for: day.date))
                     .font(OurDaysTheme.displayFont(24))
                     .foregroundStyle(isToday ? OurDaysTheme.onInkFill : OurDaysTheme.ink)
                     .frame(width: 40, height: 40)
@@ -116,6 +116,7 @@ struct WeekAgendaDaySection: View {
 
 struct WeekAgendaItemCard: View {
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.timeZone) private var timeZone
     let item: WeekAgendaItem
     var hasComments: Bool = false
 
@@ -189,9 +190,9 @@ struct WeekAgendaItemCard: View {
     }
 
     private var timeText: String {
-        if item.isAllDay {
-            return settings.strings.allDay
-        }
-        return "\(item.startDate.formatted(date: .omitted, time: .shortened)) - \(item.endDate.formatted(date: .omitted, time: .shortened))"
+        EventTimeRangeTextPolicy.text(
+            startDate: item.startDate, endDate: item.endDate, isAllDay: item.isAllDay,
+            strings: settings.strings, timeZone: timeZone
+        )
     }
 }

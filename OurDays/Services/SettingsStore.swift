@@ -6,8 +6,10 @@ final class SettingsStore {
     var currentMemberID: String {
         didSet {
             if currentMemberID != oldValue {
+                agendaRelationship = UUID()
                 calendarDisplayRevision += 1
                 calendarDisplay = CalendarDisplayPreferences()
+                resetOwnZone()
             }
             defaults.set(currentMemberID, forKey: Key.currentMemberID)
         }
@@ -24,12 +26,18 @@ final class SettingsStore {
     var partnerNoteName: String {
         didSet {
             defaults.set(partnerNoteName, forKey: Key.partnerNoteName)
+            agendaNoteRelationship = agendaRelationship
             markRelayedEdit(\.partnerNoteUpdatedAt)
         }
     }
     var partnerShareOwnerID: String? {
         didSet {
-            if partnerShareOwnerID != oldValue { clearPartnerDisplay() }
+            if partnerShareOwnerID != oldValue {
+                agendaRelationship = UUID()
+                clearPartnerDisplay()
+                // What the last partner saw; the next sync reads what is there now.
+                if ownZoneReportState.reportedIdentifier != nil { ownZoneReportState.reportedIdentifier = nil }
+            }
             saveOptionalString(partnerShareOwnerID, forKey: Key.partnerShareOwnerID)
         }
     }
@@ -145,10 +153,104 @@ final class SettingsStore {
     private func clearPartnerDisplay() {
         calendarDisplayRevision += 1
         calendarDisplay.clearPartner()
+        zoneSyncReminderSentAt = nil
     }
 
     func calendarDisplayZones(viewer: TimeZone) -> CalendarDisplayZones? {
         calendarDisplay.zones(viewer: viewer, locale: appLanguage.locale)
+    }
+
+    // MARK: The zone my partner sees (calendar-ux-fixes decision 0008)
+
+    /// Whether my partner sees this device's zone; off until I turn it on. Relayed to my
+    /// other devices with the fixed zone. A person's change goes through `setOwnZoneMode`;
+    /// assigning these only stores them. What applies now is `ownZoneMode`.
+    private var ownZoneFollowsDevice: Bool {
+        didSet { defaults.set(ownZoneFollowsDevice, forKey: Key.ownZoneFollowsDevice) }
+    }
+    /// The zone I fixed for my partner; always nil while following.
+    private var ownZonePin: String? {
+        didSet { saveOptionalString(ownZonePin, forKey: Key.ownZonePin) }
+    }
+    /// The partner I set them for. Unpairing keeps it, so the setting is there again when
+    /// we pair again, and never applies to someone new.
+    private var ownZonePartnerID: String? {
+        didSet { saveOptionalString(ownZonePartnerID, forKey: Key.ownZonePartnerID) }
+    }
+    /// When I last changed any of them.
+    private(set) var ownZonePinUpdatedAt: Date? {
+        didSet { saveOptionalDate(ownZonePinUpdatedAt, forKey: Key.ownZonePinUpdatedAt) }
+    }
+    /// Counts the syncs asked for here since launch: RootView syncs on each one, and a sync
+    /// already under way sees that what it judged is out of date.
+    private(set) var ownZoneSyncRequestCount = 0
+    /// What `OwnZoneReportPolicy` remembers between syncs. This device only.
+    var ownZoneReportState: OwnZoneReportPolicy.LocalState {
+        didSet {
+            saveOptionalString(ownZoneReportState.lastSeenDevice, forKey: Key.lastSeenDeviceZoneIdentifier)
+            defaults.set(ownZoneReportState.reportRequested, forKey: Key.ownZoneReportRequested)
+            saveOptionalDate(ownZoneReportState.foregroundClaimAt, forKey: Key.ownZoneForegroundClaimAt)
+            saveOptionalString(ownZoneReportState.reportedIdentifier, forKey: Key.ownReportedZoneIdentifier)
+        }
+    }
+    /// When I last asked the partner to sync their zone.
+    var zoneSyncReminderSentAt: Date? {
+        didSet { saveOptionalDate(zoneSyncReminderSentAt, forKey: Key.zoneSyncReminderSentAt) }
+    }
+
+    private var ownZoneReader: String? {
+        OwnZoneReportPolicy.reader(partnerID: partnerShareOwnerID, acceptedParticipantIDs: outgoingShareParticipantIDs)
+    }
+
+    /// Whether there is someone I can share my zone with.
+    var hasOwnZoneReader: Bool { ownZoneReader != nil }
+
+    private var storedOwnZoneMode: OwnZoneReportPolicy.Mode {
+        .init(followsDevice: ownZoneFollowsDevice, pinnedIdentifier: ownZonePin)
+    }
+
+    /// What applies to the person who can read my zone now; nil when nothing I set does.
+    var ownZoneMode: OwnZoneReportPolicy.Mode? {
+        OwnZoneReportPolicy.effectiveMode(stored: storedOwnZoneMode, grantedTo: ownZonePartnerID, reader: ownZoneReader)
+    }
+
+    /// The setting as I made it, whoever it was for: what my devices relay and compare.
+    private var storedOwnZone: OwnRelayedSettings.OwnZone? {
+        ownZonePinUpdatedAt.map { .init(mode: storedOwnZoneMode, partnerID: ownZonePartnerID, updatedAt: $0) }
+    }
+
+    private func storeOwnZone(_ mode: OwnZoneReportPolicy.Mode, partnerID: String?) {
+        ownZoneFollowsDevice = mode.followsDevice
+        ownZonePin = mode.pinnedIdentifier
+        ownZonePartnerID = partnerID
+    }
+
+    /// My own change, for the partner I have now. Following reports this device's zone on
+    /// the next sync; off leaves what my partner sees as it is.
+    func setOwnZoneMode(_ mode: OwnZoneReportPolicy.Mode, at date: Date = .now) {
+        guard let reader = ownZoneReader else { return }
+        storeOwnZone(mode, partnerID: reader)
+        // Edit times are whole seconds and a tie keeps the cloud copy, so a second change
+        // within one second must still count as the later one.
+        let stamp = OwnSettingsRelayClock.stamp(date)
+        ownZonePinUpdatedAt = ownZonePinUpdatedAt.map { max(stamp, $0.addingTimeInterval(1)) } ?? stamp
+        ownZoneReportState.reportRequested = mode == .following
+        requestOwnZoneSync()
+    }
+
+    /// Has RootView sync once, now or after the sync under way: who can read my zone may
+    /// have changed, though my setting didn't.
+    func requestOwnZoneSync() {
+        ownZoneSyncRequestCount += 1
+    }
+
+    /// Another account: nothing of this one's zone may be reported or relayed there, and
+    /// no edit time is made up that could beat that account's own setting.
+    private func resetOwnZone() {
+        storeOwnZone(.off, partnerID: nil)
+        ownZonePinUpdatedAt = nil
+        ownZoneReportState = .initial
+        zoneSyncReminderSentAt = nil
     }
 
     var appLanguage: AppLanguage {
@@ -174,7 +276,11 @@ final class SettingsStore {
     /// The calendar selection of all my devices, by account and title. Holds the
     /// calendars this device doesn't have, so its own edits don't drop them.
     var relayedCalendarReferences: Set<CalendarReference> {
-        didSet { saveCalendarReferences() }
+        didSet { saveCalendarReferences(relayedCalendarReferences, forKey: Key.relayedCalendarReferences) }
+    }
+    /// What the cloud held after this device's last relay, its own selection included.
+    private var lastRelayedCalendarReferences: Set<CalendarReference> {
+        didSet { saveCalendarReferences(lastRelayedCalendarReferences, forKey: Key.lastRelayedCalendarReferences) }
     }
     /// True while a copy from another device is being applied: those writes are not
     /// this device's edits and must not get a new edit time.
@@ -246,10 +352,32 @@ final class SettingsStore {
     /// its stale view of the pairing back (`SyncCoordinator`).
     var localPairingChangeCount = 0
 
+    // The same two people can leave and rejoin. A previous home screen
+    // snapshot must never be restored for a different relationship.
+    var agendaAccountChanged: Bool {
+        didSet { defaults.set(agendaAccountChanged, forKey: "agendaAccountChanged") }
+    }
+    // Notes predate per-pairing widget state. Never attach an unbound
+    // note to a different person's Home Screen or accessibility summary.
+    private var agendaNoteRelationship: UUID? {
+        didSet { defaults.set(agendaNoteRelationship?.uuidString, forKey: "agendaNoteRelationship") }
+    }
+    var agendaPartnerNote: String {
+        agendaNoteRelationship == agendaRelationship ? partnerNoteName : ""
+    }
+    private(set) var agendaRelationship: UUID {
+        didSet { defaults.set(agendaRelationship.uuidString, forKey: "agendaRelationship") }
+    }
+
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        agendaAccountChanged = defaults.bool(forKey: "agendaAccountChanged")
+        let relationship = defaults.string(forKey: "agendaRelationship").flatMap(UUID.init(uuidString:)) ?? UUID()
+        agendaRelationship = relationship
+        agendaNoteRelationship = defaults.string(forKey: "agendaNoteRelationship").flatMap(UUID.init(uuidString:))
+        defaults.set(relationship.uuidString, forKey: "agendaRelationship")
         calendarDisplay = defaults.data(forKey: Key.calendarDisplay).flatMap {
             try? JSONDecoder().decode(CalendarDisplayPreferences.self, from: $0)
         } ?? CalendarDisplayPreferences()
@@ -292,15 +420,27 @@ final class SettingsStore {
         selectedCalendarIDs = Set(defaults.stringArray(forKey: Key.selectedCalendarIDs) ?? [])
         defaultVisibility = EventVisibility(rawValue: defaults.string(forKey: Key.defaultVisibility) ?? "") ?? .fullDetails
         appLanguage = AppLanguagePreference.read(from: defaults)
+        let storedOwnZoneMode = OwnZoneReportPolicy.Mode(
+            followsDevice: defaults.bool(forKey: Key.ownZoneFollowsDevice),
+            pinnedIdentifier: defaults.string(forKey: Key.ownZonePin)
+        )
+        ownZoneFollowsDevice = storedOwnZoneMode.followsDevice
+        ownZonePin = storedOwnZoneMode.pinnedIdentifier
+        ownZonePartnerID = defaults.string(forKey: Key.ownZonePartnerID)
+        ownZonePinUpdatedAt = defaults.object(forKey: Key.ownZonePinUpdatedAt) as? Date
+        ownZoneReportState = OwnZoneReportPolicy.LocalState(
+            lastSeenDevice: defaults.string(forKey: Key.lastSeenDeviceZoneIdentifier),
+            reportRequested: defaults.bool(forKey: Key.ownZoneReportRequested),
+            foregroundClaimAt: defaults.object(forKey: Key.ownZoneForegroundClaimAt) as? Date,
+            reportedIdentifier: defaults.string(forKey: Key.ownReportedZoneIdentifier)
+        )
+        zoneSyncReminderSentAt = defaults.object(forKey: Key.zoneSyncReminderSentAt) as? Date
         partnerNoteUpdatedAt = defaults.object(forKey: Key.partnerNoteUpdatedAt) as? Date
         calendarSelectionUpdatedAt = defaults.object(forKey: Key.calendarSelectionUpdatedAt) as? Date
         defaultVisibilityUpdatedAt = defaults.object(forKey: Key.defaultVisibilityUpdatedAt) as? Date
         appLanguageUpdatedAt = defaults.object(forKey: Key.appLanguageUpdatedAt) as? Date
-        relayedCalendarReferences = Set(
-            (defaults.data(forKey: Key.relayedCalendarReferences)).flatMap {
-                try? JSONDecoder().decode([CalendarReference].self, from: $0)
-            } ?? []
-        )
+        relayedCalendarReferences = Self.calendarReferences(in: defaults, forKey: Key.relayedCalendarReferences)
+        lastRelayedCalendarReferences = Self.calendarReferences(in: defaults, forKey: Key.lastRelayedCalendarReferences)
         lastSyncAt = defaults.object(forKey: Key.lastSyncAt) as? Date
         lastSeenActivityAt = defaults.object(forKey: Key.lastSeenActivityAt) as? Date
         macUploadsOwnEventsAt = defaults.object(forKey: Key.macUploadsOwnEventsAt) as? Date
@@ -340,10 +480,14 @@ final class SettingsStore {
         self[keyPath: stamp] = OwnSettingsRelayClock.stamp()
     }
 
-    private func saveCalendarReferences() {
-        if let data = try? JSONEncoder().encode(relayedCalendarReferences.sorted()) {
-            defaults.set(data, forKey: Key.relayedCalendarReferences)
+    private func saveCalendarReferences(_ references: Set<CalendarReference>, forKey key: String) {
+        if let data = try? JSONEncoder().encode(references.sorted()) {
+            defaults.set(data, forKey: key)
         }
+    }
+
+    private static func calendarReferences(in defaults: UserDefaults, forKey key: String) -> Set<CalendarReference> {
+        Set(defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([CalendarReference].self, from: $0) } ?? [])
     }
 
     // MARK: Settings that follow me to my other devices (pairing-sync-integrity 0013)
@@ -370,7 +514,14 @@ final class SettingsStore {
 
     /// This device's copy of the relayed settings. `calendars` is nil without calendar
     /// access; the selection then travels as last relayed.
-    func relayedSettingsSnapshot(calendars: [CalendarDescriptor]?) -> OwnRelayedSettings {
+    ///
+    /// `cloudCalendars` is the selection the cloud holds now. It names the calendars only my
+    /// other devices have, and an empty selection is sent only to clear it: without that,
+    /// unchecking the last calendar would never reach them, and they would share it again.
+    func relayedSettingsSnapshot(
+        calendars: [CalendarDescriptor]?,
+        cloudCalendars: OwnRelayedSettings.Calendars? = nil
+    ) -> OwnRelayedSettings {
         var snapshot = OwnRelayedSettings()
         if hasPromptedPartnerNoteForCurrentPairing,
            let partnerID = MemberIDPolicy.normalized(partnerShareOwnerID),
@@ -384,12 +535,13 @@ final class SettingsStore {
         }
         let references = calendars.map {
             CalendarSelectionRelayPolicy.references(
-                relayed: relayedCalendarReferences,
+                relayed: cloudCalendars.map { Set($0.references) } ?? relayedCalendarReferences,
                 localSelection: selectedCalendarIDs,
                 calendars: $0
             )
         } ?? relayedCalendarReferences
-        if !references.isEmpty, let updatedAt = effectiveCalendarSelectionUpdatedAt {
+        let clearsCloudSelection = calendars != nil && cloudCalendars?.references.isEmpty == false
+        if !references.isEmpty || clearsCloudSelection, let updatedAt = effectiveCalendarSelectionUpdatedAt {
             snapshot.calendars = OwnRelayedSettings.Calendars(references: references.sorted(), updatedAt: updatedAt)
         }
         if let updatedAt = effectiveDefaultVisibilityUpdatedAt {
@@ -404,7 +556,15 @@ final class SettingsStore {
         }
         snapshot.pairingClearedAt = pairingClearedAt
         snapshot.macUploadsOwnEventsAt = macUploadsOwnEventsAt
+        snapshot.ownZone = storedOwnZone
         return snapshot
+    }
+
+    /// Call once the cloud holds `relayed`. The device that made a selection never adopts
+    /// it, so this is how it later tells "unchecked on my other device" from "never relayed".
+    func rememberRelayedCalendars(_ relayed: OwnRelayedSettings, calendars: [CalendarDescriptor]?) {
+        guard calendars != nil, let references = relayed.calendars.map({ Set($0.references) }) else { return }
+        if lastRelayedCalendarReferences != references { lastRelayedCalendarReferences = references }
     }
 
     /// Takes each part of `relayed` that is newer than this device's own edit. Safe to
@@ -418,6 +578,8 @@ final class SettingsStore {
            OwnSettingsRelayAdoptionPolicy.adoptsPartnerNote(note, currentPartnerID: partnerShareOwnerID),
            OwnSettingsRelayAdoptionPolicy.shouldAdopt(relayedAt: note.updatedAt, localAt: effectivePartnerNoteUpdatedAt) {
             if partnerNoteName != note.noteName { partnerNoteName = note.noteName }
+            // A newly adopted note can have exactly the same spelling.
+            if agendaNoteRelationship != agendaRelationship { agendaNoteRelationship = agendaRelationship }
             let avatar = MemberAvatarPolicy.normalized(note.avatarOverride)
             if partnerAvatarOverride != avatar { partnerAvatarOverride = avatar }
             partnerNoteUpdatedAt = note.updatedAt
@@ -431,7 +593,12 @@ final class SettingsStore {
                relayedAt: relayedCalendars.updatedAt,
                localAt: effectiveCalendarSelectionUpdatedAt
            ) {
-            if let ids = OwnSettingsRelayAdoptionPolicy.calendarSelection(relayed: relayedCalendars, calendars: calendars),
+            if let ids = OwnSettingsRelayAdoptionPolicy.calendarSelection(
+                relayed: relayedCalendars,
+                calendars: calendars,
+                localSelection: selectedCalendarIDs,
+                previousReferences: relayedCalendarReferences.union(lastRelayedCalendarReferences)
+            ),
                ids != selectedCalendarIDs {
                 selectedCalendarIDs = ids
             }
@@ -450,6 +617,13 @@ final class SettingsStore {
            OwnSettingsRelayAdoptionPolicy.shouldAdopt(relayedAt: language.updatedAt, localAt: effectiveAppLanguageUpdatedAt) {
             if appLanguage != value { appLanguage = value }
             appLanguageUpdatedAt = language.updatedAt
+        }
+        if let zone = relayed.ownZone,
+           OwnSettingsRelayAdoptionPolicy.adoptsOwnZone(relayed: zone, local: storedOwnZone) {
+            storeOwnZone(zone.mode, partnerID: zone.partnerID)
+            ownZonePinUpdatedAt = zone.updatedAt
+            // An older request to report this device's zone is overruled by that change.
+            ownZoneReportState.reportRequested = false
         }
         if let seen = relayed.lastSeenActivityAt, seen > (lastSeenActivityAt ?? .distantPast) {
             lastSeenActivityAt = seen
@@ -496,6 +670,7 @@ final class SettingsStore {
     /// halves of the pairing. Used when I unpair and when the partner unpairs me.
     func clearPairingState() {
         localPairingChangeCount += 1
+        agendaRelationship = UUID()
         clearPartnerDisplay()
         iCloudSharingEnabled = false
         hasStartedPairing = false
@@ -589,6 +764,15 @@ final class SettingsStore {
     private enum Key {
         static let currentMemberID = "currentMemberID"
         static let calendarDisplay = "calendarDisplay"
+        static let ownZoneFollowsDevice = "ownZoneFollowsDevice"
+        static let ownZonePin = "ownZonePin"
+        static let ownZonePartnerID = "ownZonePartnerID"
+        static let ownZonePinUpdatedAt = "ownZonePinUpdatedAt"
+        static let lastSeenDeviceZoneIdentifier = "lastSeenDeviceZoneIdentifier"
+        static let ownZoneReportRequested = "ownZoneReportRequested"
+        static let ownZoneForegroundClaimAt = "ownZoneForegroundClaimAt"
+        static let ownReportedZoneIdentifier = "ownReportedZoneIdentifier"
+        static let zoneSyncReminderSentAt = "zoneSyncReminderSentAt"
         static let currentDisplayName = "currentDisplayName"
         static let currentICloudEmailAddress = "currentICloudEmailAddress"
         static let partnerNoteName = "partnerNoteName"
@@ -627,6 +811,7 @@ final class SettingsStore {
         static let defaultVisibilityUpdatedAt = "defaultVisibilityUpdatedAt"
         static let appLanguageUpdatedAt = "appLanguageUpdatedAt"
         static let relayedCalendarReferences = "relayedCalendarReferences"
+        static let lastRelayedCalendarReferences = "lastRelayedCalendarReferences"
         static let pairingDateIsRecovered = "pairingDateIsRecovered"
         static let pairingClearedAt = "pairingClearedAt"
         static let pairingConfirmedAt = "pairingConfirmedAt"

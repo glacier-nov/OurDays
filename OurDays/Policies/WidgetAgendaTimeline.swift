@@ -150,15 +150,14 @@ struct WidgetAgendaTimeline {
         return Entry(date: instant, state: entry.state, header: entry.header)
     }
 
-    /// The caller must revalidate identity independently of event freshness.
-    /// Never infer the current partner from an old or expired event snapshot.
+    /// Reserve structural entries independently of clock ticks. Only the
+    /// store's current authorized publication may supply a name.
     static func plan(
         for input: WidgetAgendaPolicy.Input, at now: Date, viewerZone: TimeZone,
-        activePartnerZone: TimeZone?, partnerCity: String?, verifiedName: String? = nil,
-        limit: Int = 64, publication: UUID? = nil
+        activePartnerZone: TimeZone?, partnerCity: String?,
+        limit: Int = 96, publication: UUID? = nil
     ) -> WidgetAgendaTimeline {
-        func header(_ name: String?) -> Header? {
-            guard let name else { return nil }
+        func header(_ name: String) -> Header {
             let city = activePartnerZone.map { zone in
                 let custom = partnerCity?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 return custom.isEmpty ? String(zone.identifier.split(separator: "/").last ?? "")
@@ -173,9 +172,8 @@ struct WidgetAgendaTimeline {
                 for: input, at: date, viewerZone: viewerZone, activePartnerZone: activePartnerZone
             )
             switch state {
-            case .unavailable(let reason):
-                let hide = reason == .unpaired || reason == .restricted
-                entries.append(Entry(date: date, state: state, header: hide ? nil : header(verifiedName)))
+            case .unavailable:
+                entries.append(Entry(date: date, state: state, header: nil))
                 return WidgetAgendaTimeline(entries: entries, reloadAfter: nil)
             case .ready(let agenda):
                 guard agenda.nextChange > date else { break }
@@ -185,9 +183,19 @@ struct WidgetAgendaTimeline {
             }
             break
         }
-        // A reload is not guaranteed. End on a neutral entry if it is delayed.
-        let reload = entries.last?.date ?? now
-        entries.append(Entry(date: date, state: .unavailable(.waiting), header: nil))
+        // A missed reload cannot leave an old meeting running indefinitely.
+        // Use the next real change as a safe stop only for a visible item.
+        // An empty calendar does not acquire an artificial expiration date.
+        let span = date.timeIntervalSince(now)
+        let reload = date.addingTimeInterval(-min(600, span / 2))
+        if case .ready(let last) = entries.last?.state,
+           last.countdownTarget != nil || last.previous != nil {
+            entries.append(Entry(date: date, state: .unavailable(.waiting), header: nil))
+        } else if case .unavailable = WidgetAgendaPolicy.state(
+            for: input, at: date, viewerZone: viewerZone, activePartnerZone: activePartnerZone
+        ) {
+            entries.append(Entry(date: date, state: .unavailable(.waiting), header: nil))
+        }
         return WidgetAgendaTimeline(entries: entries, reloadAfter: reload)
     }
 }
@@ -199,7 +207,6 @@ extension WidgetAgendaPolicy.Unavailable {
         case .unpaired: return strings.agendaUnpaired
         case .restricted: return strings.agendaRestricted
         case .waiting: return strings.agendaWaiting
-        case .missingCoverage, .expired: return strings.agendaUpdate
         }
     }
 }

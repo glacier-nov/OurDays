@@ -1,5 +1,61 @@
 import XCTest
 
+final class AgendaWidgetPresentationTests: XCTestCase {
+    private func unexpectedRead() -> WidgetAgendaStore? {
+        XCTFail("Gallery and placeholder snapshots must not access the App Group")
+        return nil
+    }
+
+    func testAvatarUsesTheAppInitialForDisplayNamesAndNotes() {
+        for (language, name, initial) in [
+            (AppLanguage.english, "  sam (Sunny)", "S"),
+            (.chinese, " 小雨（晴晴）", "小"),
+            (.english, "   ", "Partner"),
+            (.chinese, "\n", "对方")
+        ] {
+            let fallback = ShareCalStrings(language: language).partnerTitle
+            XCTAssertEqual(MemberAvatarPolicy.initials(from: name, fallback: fallback), initial)
+        }
+    }
+
+    func testGalleryIsLocalizedAndNeverOpensTheSharedStore() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Kathmandu"))
+        for language in AppLanguage.allCases {
+            let sample = AgendaWidgetEntry.snapshot(isPreview: true, at: now)
+            let value = sample.resolve(in: unexpectedRead(), renderedAt: now.addingTimeInterval(86400),
+                                       viewer: zone, fallback: language)
+            let referenceDate = try XCTUnwrap(value.referenceDate)
+            XCTAssertTrue(value.entry.isCurrent(at: referenceDate))
+            XCTAssertEqual(value.language, language)
+            XCTAssertEqual(value.entry.header?.name, language == .chinese ? "示例" : "Demo")
+            XCTAssertNil(value.entry.header?.publication)
+            guard case .ready(let agenda) = value.entry.state,
+                  case .event(let next) = agenda.upcoming else {
+                return XCTFail("Gallery should show both current and upcoming events")
+            }
+            XCTAssertEqual(agenda.current?.title, language == .chinese ? "绘画课" : "Art class")
+            XCTAssertEqual(agenda.remainingMinutes(at: referenceDate), 30)
+            XCTAssertEqual(next.title, language == .chinese ? "午餐" : "Lunch")
+        }
+    }
+
+    func testNonGallerySnapshotStaysNeutralIncludingVoiceOver() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let snapshot = AgendaWidgetEntry.snapshot(isPreview: false, at: now)
+        for language in AppLanguage.allCases {
+            let value = snapshot.resolve(in: unexpectedRead(), renderedAt: now, viewer: .current, fallback: language)
+            XCTAssertNil(value.referenceDate)
+            XCTAssertNil(value.entry.header)
+            XCTAssertEqual(value.entry.state, .unavailable(.waiting))
+            for previous in [true, false] {
+                let summary = value.entry.spokenSummary(at: now, language: language, includePrevious: previous)
+                XCTAssertEqual(summary, ShareCalStrings(language: language).agendaWaiting)
+            }
+        }
+    }
+}
+
 final class DayTimelineLayoutPolicyTests: XCTestCase {
     func testProvidesTwentyFourAlignedHourMarks() {
         let marks = DayTimelineLayoutPolicy.hourMarks(hourHeight: 60)
@@ -349,6 +405,18 @@ final class CalendarDateNavigationPolicyTests: XCTestCase {
         XCTAssertEqual(dayTitle, "Sep 25")
         XCTAssertEqual(weekTitle, "Sep 21-27")
     }
+
+    func testDayTextIsTheBareNumberInTheCalendarsZone() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "zh_CN")
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        // 1:30 on the 30th in Shanghai is still the 29th in New York.
+        let date = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 1, minute: 30)))
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+
+        XCTAssertEqual(CalendarDateNavigationPolicy.dayText(for: date, calendar: calendar), "30")
+        XCTAssertEqual(CalendarDateNavigationPolicy.dayText(for: date, calendar: calendar.inZone(newYork)), "29")
+    }
 }
 
 final class CalendarSwipeNavigationPolicyTests: XCTestCase {
@@ -599,6 +667,30 @@ final class EventTimeRangeTextPolicyTests: XCTestCase {
         XCTAssertEqual(
             EventTimeRangeTextPolicy.text(startDate: start, endDate: end, isAllDay: false, strings: strings),
             "\(start.formatted(date: .omitted, time: .shortened)) - \(end.formatted(date: .omitted, time: .shortened))"
+        )
+    }
+
+    func testTimesFollowTheZoneTheyAreShownIn() {
+        let strings = ShareCalStrings(language: .english)
+        let event = JointScheduleEvent(
+            id: "joint", title: "Dinner",
+            startDate: Date(timeIntervalSince1970: 1_798_565_400), endDate: Date(timeIntervalSince1970: 1_798_569_000),
+            isAllDay: false, location: nil, notes: nil
+        )
+        func shown(_ zone: String) -> String {
+            EventTimeRangeTextPolicy.text(for: event, strings: strings, timeZone: TimeZone(identifier: zone)!)
+        }
+        func expected(_ zone: String) -> String {
+            var style = Date.FormatStyle(date: .omitted, time: .shortened)
+            style.timeZone = TimeZone(identifier: zone)!
+            return "\(event.startDate.formatted(style)) - \(event.endDate.formatted(style))"
+        }
+        XCTAssertEqual(shown("Asia/Shanghai"), expected("Asia/Shanghai"))
+        XCTAssertEqual(shown("America/New_York"), expected("America/New_York"))
+        XCTAssertNotEqual(shown("Asia/Shanghai"), shown("America/New_York"))
+        XCTAssertNotEqual(
+            strings.shortTimeText(event.startDate, timeZone: TimeZone(identifier: "Asia/Shanghai")!),
+            strings.shortTimeText(event.startDate, timeZone: TimeZone(identifier: "America/New_York")!)
         )
     }
 }
@@ -854,7 +946,22 @@ final class ZonedDayScaleTests: XCTestCase {
         }
         let winter = try scale(partner: "Atlantic/Reykjavik")
         XCTAssertFalse(winter.hasRightRail)
-        XCTAssertFalse(winter.zones.usesOriginalDay(on: day, device: zone))
+        XCTAssertTrue(winter.zones.usesOriginalDay(on: day, device: zone))
+        // An hour apart in summer, and for part of the day the clocks change.
+        for apart in ["2026-07-13T12:00:00Z", "2026-03-29T12:00:00Z", "2026-10-25T12:00:00Z"] {
+            XCTAssertFalse(winter.zones.usesOriginalDay(on: try instant(apart), device: zone))
+        }
+        // The grid is drawn in device hours, so another viewer zone never uses it.
+        XCTAssertFalse(winter.zones.usesOriginalDay(on: day, device: winter.zones.partner))
+    }
+
+    func testDifferentlyNamedZonesWithoutADifferenceKeepTheOriginalDayAllYear() throws {
+        let device = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let zones = try scale(viewer: "Asia/Shanghai", partner: "Asia/Hong_Kong").zones
+        for date in ["2026-01-13T12:00:00Z", "2026-07-13T12:00:00Z"] {
+            XCTAssertTrue(zones.usesOriginalDay(on: try instant(date), device: device))
+        }
+        XCTAssertTrue(zones.showsCities)
     }
 
     func testMergedScaleAndCitiesAreIndependent() throws {

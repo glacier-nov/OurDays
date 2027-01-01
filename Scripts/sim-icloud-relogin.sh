@@ -90,7 +90,7 @@ BUILD_FLAGS=(
   -project "$ROOT_DIR/OurDays.xcodeproj" -scheme OurDays
   -configuration Debug -destination "platform=iOS Simulator,id=$udid"
   -derivedDataPath "$DERIVED"
-  CODE_SIGN_ENTITLEMENTS=OurDays/App/OurDays.entitlements
+  OURDAYS_APP_ENTITLEMENTS=OurDays/App/OurDays.entitlements
   "SWIFT_ACTIVE_COMPILATION_CONDITIONS=DEBUG"
 )
 if ! ls "$DERIVED"/Build/Products/*.xctestrun >/dev/null 2>&1; then

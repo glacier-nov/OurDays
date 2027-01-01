@@ -95,7 +95,7 @@ struct HierarchicalDatePickerSheet: View {
                     Button {
                         selectDay(day.date)
                     } label: {
-                        Text(day.date, format: .dateTime.day())
+                        Text(CalendarDateNavigationPolicy.dayText(for: day.date))
                             .font(.subheadline.weight(isSelected ? .bold : .regular))
                             .foregroundStyle(dayTextColor(day: day, isSelected: isSelected))
                             .frame(maxWidth: .infinity, minHeight: 38)

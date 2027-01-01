@@ -335,6 +335,8 @@ final class EventComment: Identifiable {
 /// Insert-or-update an `EventMirror` by its `mirrorKey`. Mirrors are derived data
 /// rebuilt every sync, so an existing row is overwritten field by field rather than
 /// replaced (keeps the SwiftData identity stable for views holding a reference).
+/// Never lets a record from another real member overwrite an existing row with the same
+/// key (cross-owner collision defense; `"local-user"` upgrading to a real ID still updates).
 enum EventMirrorStore {
     static func upsert(_ mirror: EventMirror, modelContext: ModelContext) throws {
         let mirrorKey = mirror.mirrorKey
@@ -342,7 +344,14 @@ enum EventMirrorStore {
             predicate: #Predicate { $0.mirrorKey == mirrorKey }
         )
         if let existing = try modelContext.fetch(descriptor).first {
-            existing.ownerMemberID = mirror.ownerMemberID
+            let existingOwner = existing.ownerMemberID
+            let incomingOwner = mirror.ownerMemberID
+            if existingOwner != incomingOwner,
+               existingOwner != MemberIDPolicy.unsyncedMemberID,
+               incomingOwner != MemberIDPolicy.unsyncedMemberID {
+                return
+            }
+            existing.ownerMemberID = incomingOwner
             existing.sourceCalendarID = mirror.sourceCalendarID
             existing.sourceCalendarTitle = mirror.sourceCalendarTitle
             existing.occurrenceStartDate = mirror.occurrenceStartDate

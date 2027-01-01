@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		FACE00000000000000000028 /* MemberIdentityPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BA69D6F08AF3455E74A215 /* MemberIdentityPolicies.swift */; };
+		FACE00000000000000000029 /* AgendaWidgetEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACE00000000000000000036 /* AgendaWidgetEntry.swift */; };
+		FACE0000000000000000002A /* AgendaWidgetEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACE00000000000000000036 /* AgendaWidgetEntry.swift */; };
 FACE00000000000000000002 = {isa = PBXBuildFile; fileRef = FACE00000000000000000001; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 FACE00000000000000000027 = {isa = PBXBuildFile; fileRef = 11BAAB5D97FEB71F0922BC71; };
 FACE00000000000000000026 = {isa = PBXBuildFile; fileRef = 7E452DCF35D24BCC8A0BE063; };
@@ -28,6 +31,9 @@ FACE000000000000000001F4 = {isa = PBXBuildFile; fileRef = FACE000000000000000000
 		11A000010000000000000001 /* OurDaysApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A000020000000000000001 /* OurDaysApp.swift */; };
 		11E1A0020000000000000001 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 11E1A0010000000000000001 /* InfoPlist.xcstrings */; };
 		11A000030000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 11A000040000000000000001 /* Assets.xcassets */; };
+		204551D529CEA221887C6D3D /* ZoneCities-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 48645E59205CB3658770E3D9 /* ZoneCities-LICENSE.txt */; };
+		6BC6F2EB85FBEDCDBD82C5BC /* ZoneCities.tsv in Resources */ = {isa = PBXBuildFile; fileRef = DC7481B316D99D89BFCE238C /* ZoneCities.tsv */; };
+		374F5F48AD9B0B082AFC9A3D /* ZoneCities.tsv in Resources */ = {isa = PBXBuildFile; fileRef = DC7481B316D99D89BFCE238C /* ZoneCities.tsv */; };
 		11A000070000000000000001 /* OurDaysUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A000080000000000000001 /* OurDaysUITests.swift */; };
 		11A0000E0000000000000099 /* SimulatorICloudSignInTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A0000F0000000000000099 /* SimulatorICloudSignInTests.swift */; };
 		11A000490000000000000001 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11A000480000000000000001 /* Models.swift */; };
@@ -83,7 +89,9 @@ FACE000000000000000001F4 = {isa = PBXBuildFile; fileRef = FACE000000000000000000
 		5AC44A18CE6F4DA5B07F1011 /* ZonedDayTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */; };
 		5AC44A18CE6F4DA5B07F1031 /* DayTimelineScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */; };
 		5AC44A18CE6F4DA5B07F1032 /* DayTimelineScale.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */; };
+		519C9B19A03A0F40DFC7F6C9 /* ZoneSearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4869DE64419E6B837F6BA17 /* ZoneSearchIndex.swift */; };
 		0B1ED204302BB849A2018D11 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
+		BDC7999F6440FB0BC8F888DD /* ZoneSearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4869DE64419E6B837F6BA17 /* ZoneSearchIndex.swift */; };
 		0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */; };
 		7E452DCF35D24BCC8A0BE011 /* WidgetAgendaPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E452DCF35D24BCC8A0BE013 /* WidgetAgendaPolicy.swift */; };
 		F41A83D2B5CE4C319EE50F11 /* WidgetAgendaFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = F41A83D2B5CE4C319EE50F13 /* WidgetAgendaFeed.swift */; };
@@ -111,6 +119,8 @@ FACE000000000000000001F4 = {isa = PBXBuildFile; fileRef = FACE000000000000000000
 		11BAAB3F34B0B4796E52B1AA /* CalendarMirrorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B78456CF0F93A015DB4958 /* CalendarMirrorTests.swift */; };
 		11B91A89FBF07E983A4EB166 /* CloudKitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */; };
 		11B24719CE453569DF127ED6 /* CommentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B3677793920C4187367FED /* CommentTests.swift */; };
+		3D56B3ABD0504407D492E6FF /* ZoneSearchIndexTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */; };
+		D578055CD00FE2A9C0BAB84B /* PartnerZoneSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48441173EE93A825D1F38C37 /* PartnerZoneSyncTests.swift */; };
 		11B1BB95DF50A1C4ED0D6BDE /* DayTimelineAndNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */; };
 		7E452DCF35D24BCC8A0BE031 /* WidgetAgendaPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E452DCF35D24BCC8A0BE033 /* WidgetAgendaPolicyTests.swift */; };
 		F41A83D2B5CE4C319EE50F31 /* WidgetAgendaFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F41A83D2B5CE4C319EE50F33 /* WidgetAgendaFeedTests.swift */; };
@@ -132,8 +142,10 @@ FACE000000000000000001F4 = {isa = PBXBuildFile; fileRef = FACE000000000000000000
 		11BDC81D4E60B21BB1002ECC /* SyncCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B276FF0E19D22E500E7DAC /* SyncCoordinator.swift */; };
 		11B8E3DF7D3EDB1C327072C7 /* AgendaPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B234E0B58F23EDF1395C86 /* AgendaPolicies.swift */; };
 		8738B81A82D8C0D201C8E7EE /* OwnSettingsRelayPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = D633CE453722FC327988B7D2 /* OwnSettingsRelayPolicies.swift */; };
+		C9BCA3AD58C5D7EB46DC7B8D /* OwnZoneReportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0EF542077B391F493A2961 /* OwnZoneReportPolicy.swift */; };
 		11BF5D5B0460BCC31799D5F1 /* AgendaPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B234E0B58F23EDF1395C86 /* AgendaPolicies.swift */; };
 		1F8018F1C6A754A6D4C8409A /* OwnSettingsRelayPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = D633CE453722FC327988B7D2 /* OwnSettingsRelayPolicies.swift */; };
+		9D82812423863829DF361FE0 /* OwnZoneReportPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0EF542077B391F493A2961 /* OwnZoneReportPolicy.swift */; };
 		11BC3CC426E32618D0FCAD7E /* LaunchDiagnosticPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BF767E188FCE27310D2D8F /* LaunchDiagnosticPolicies.swift */; };
 		11B755414965A4AF0B5A08B1 /* LaunchDiagnosticPolicies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11BF767E188FCE27310D2D8F /* LaunchDiagnosticPolicies.swift */; };
 		11BBC1B26A10734A765C071A /* LaunchDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B540D5E5331C01BDC7310C /* LaunchDiagnostics.swift */; };
@@ -158,6 +170,7 @@ FACE00000000000000000007 = {
 };
 
 /* Begin PBXFileReference section */
+		FACE00000000000000000036 /* AgendaWidgetEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysAgenda/AgendaWidgetEntry.swift; sourceTree = SOURCE_ROOT; };
 FACE00000000000000000001 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OurDaysAgendaWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 FACE00000000000000000035 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysTests/LiveAgendaTests.swift; sourceTree = SOURCE_ROOT; };
 FACE00000000000000000034 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysAgenda/AgendaWidget.swift; sourceTree = SOURCE_ROOT; };
@@ -166,6 +179,8 @@ FACE00000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		11A000020000000000000001 /* OurDaysApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysApp.swift; sourceTree = "<group>"; };
 		11E1A0010000000000000001 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		11A000040000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		48645E59205CB3658770E3D9 /* ZoneCities-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = ZoneCities-LICENSE.txt; sourceTree = "<group>"; };
+		DC7481B316D99D89BFCE238C /* ZoneCities.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = ZoneCities.tsv; sourceTree = "<group>"; };
 		11A000080000000000000001 /* OurDaysUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OurDaysUITests.swift; sourceTree = "<group>"; };
 		11A0000F0000000000000099 /* SimulatorICloudSignInTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatorICloudSignInTests.swift; sourceTree = "<group>"; };
 		11A000130000000000000001 /* OurDays.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OurDays.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -214,6 +229,7 @@ FACE00000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelinePolicies.swift; sourceTree = "<group>"; };
 		5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZonedDayTimeline.swift; sourceTree = "<group>"; };
 		5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelineScale.swift; sourceTree = "<group>"; };
+		D4869DE64419E6B837F6BA17 /* ZoneSearchIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneSearchIndex.swift; sourceTree = "<group>"; };
 		0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarDisplayPreferences.swift; sourceTree = "<group>"; };
 		7E452DCF35D24BCC8A0BE013 /* WidgetAgendaPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaPolicy.swift; sourceTree = "<group>"; };
 		F41A83D2B5CE4C319EE50F13 /* WidgetAgendaFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaFeed.swift; sourceTree = "<group>"; };
@@ -229,6 +245,8 @@ FACE00000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		11B78456CF0F93A015DB4958 /* CalendarMirrorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarMirrorTests.swift; sourceTree = "<group>"; };
 		11B76C2644F58B26BDCC19C6 /* CloudKitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitTests.swift; sourceTree = "<group>"; };
 		11B3677793920C4187367FED /* CommentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentTests.swift; sourceTree = "<group>"; };
+		ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoneSearchIndexTests.swift; sourceTree = "<group>"; };
+		48441173EE93A825D1F38C37 /* PartnerZoneSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PartnerZoneSyncTests.swift; sourceTree = "<group>"; };
 		11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayTimelineAndNavigationTests.swift; sourceTree = "<group>"; };
 		7E452DCF35D24BCC8A0BE033 /* WidgetAgendaPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaPolicyTests.swift; sourceTree = "<group>"; };
 		F41A83D2B5CE4C319EE50F33 /* WidgetAgendaFeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetAgendaFeedTests.swift; sourceTree = "<group>"; };
@@ -246,6 +264,7 @@ FACE00000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourceco
 		11B276FF0E19D22E500E7DAC /* SyncCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncCoordinator.swift; sourceTree = "<group>"; };
 		11B234E0B58F23EDF1395C86 /* AgendaPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgendaPolicies.swift; sourceTree = "<group>"; };
 		D633CE453722FC327988B7D2 /* OwnSettingsRelayPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnSettingsRelayPolicies.swift; sourceTree = "<group>"; };
+		6C0EF542077B391F493A2961 /* OwnZoneReportPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnZoneReportPolicy.swift; sourceTree = "<group>"; };
 		11BF767E188FCE27310D2D8F /* LaunchDiagnosticPolicies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchDiagnosticPolicies.swift; sourceTree = "<group>"; };
 		11B540D5E5331C01BDC7310C /* LaunchDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchDiagnostics.swift; sourceTree = "<group>"; };
 		11BFB729526A91E9F55245D2 /* CloudKitDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudKitDiagnostics.swift; sourceTree = "<group>"; };
@@ -277,7 +296,7 @@ FACE00000000000000000032 = {isa = PBXFileReference; lastKnownFileType = sourceco
 
 /* Begin PBXGroup section */
 FACE0000000000000000000B = {
-    isa = PBXGroup; children = (FACE00000000000000000034, FACE00000000000000000035,);
+    isa = PBXGroup; children = (FACE00000000000000000034, FACE00000000000000000036, FACE00000000000000000035,);
     name = OurDaysAgenda; sourceTree = "<group>";
 };
 		11A000210000000000000001 = {
@@ -312,6 +331,8 @@ FACE0000000000000000000B,
 				11B140A0665519028BFA9BC4 /* SettingsAndStringsTests.swift */,
 				11BC1E0EA9E517ABD7A697E4 /* PairingTests.swift */,
 				11BA265DF8D89C90E563178C /* InvitationAndAccessRequestTests.swift */,
+				ED52B20EF6E249F391CE4BC7 /* ZoneSearchIndexTests.swift */,
+				48441173EE93A825D1F38C37 /* PartnerZoneSyncTests.swift */,
 				11B0452E55B493448822E99B /* DayTimelineAndNavigationTests.swift */,
 				7E452DCF35D24BCC8A0BE033 /* WidgetAgendaPolicyTests.swift */,
 				F41A83D2B5CE4C319EE50F33 /* WidgetAgendaFeedTests.swift */,
@@ -445,6 +466,8 @@ FACE00000000000000000001,
 			isa = PBXGroup;
 			children = (
 				11A000040000000000000001 /* Assets.xcassets */,
+				48645E59205CB3658770E3D9 /* ZoneCities-LICENSE.txt */,
+				DC7481B316D99D89BFCE238C /* ZoneCities.tsv */,
 				11E1A0010000000000000001 /* InfoPlist.xcstrings */,
 				11B762A754D40721B13B3DD2 /* ShareCalStrings.swift */,
 			);
@@ -456,6 +479,7 @@ FACE00000000000000000001,
 			children = (
 				11B234E0B58F23EDF1395C86 /* AgendaPolicies.swift */,
 				D633CE453722FC327988B7D2 /* OwnSettingsRelayPolicies.swift */,
+				6C0EF542077B391F493A2961 /* OwnZoneReportPolicy.swift */,
 				11B79D609684453E26B2F62C /* CloudKitPolicies.swift */,
 				11BAA229790393A28A8DB3A4 /* SyncPolicies.swift */,
 				11D0D15700000000000000A1 /* DirectDistributionPolicies.swift */,
@@ -465,6 +489,7 @@ FACE00000000000000000001,
 				11BD0C9960B1D0E2C4538F0F /* DayTimelinePolicies.swift */,
 				5AC44A18CE6F4DA5B07F1013 /* ZonedDayTimeline.swift */,
 				5AC44A18CE6F4DA5B07F1033 /* DayTimelineScale.swift */,
+				D4869DE64419E6B837F6BA17 /* ZoneSearchIndex.swift */,
 				0B1ED204302BB849A2018D13 /* CalendarDisplayPreferences.swift */,
 				7E452DCF35D24BCC8A0BE013 /* WidgetAgendaPolicy.swift */,
 				7E452DCF35D24BCC8A0BE043 /* WidgetAgendaTimeline.swift */,
@@ -599,6 +624,8 @@ FACE00000000000000000004,
 			buildActionMask = 2147483647;
 			files = (
 				11A000030000000000000001 /* Assets.xcassets in Resources */,
+				204551D529CEA221887C6D3D /* ZoneCities-LICENSE.txt in Resources */,
+				374F5F48AD9B0B082AFC9A3D /* ZoneCities.tsv in Resources */,
 				11E1A0020000000000000001 /* InfoPlist.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -607,6 +634,7 @@ FACE00000000000000000004,
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6BC6F2EB85FBEDCDBD82C5BC /* ZoneCities.tsv in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -620,7 +648,21 @@ FACE00000000000000000004,
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-FACE00000000000000000006 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (FACE000000000000000001F6, FACE0000000000000000020A, FACE0000000000000000001E, FACE0000000000000000001F, FACE00000000000000000020, FACE00000000000000000021, FACE00000000000000000022, FACE00000000000000000023, FACE00000000000000000024, FACE00000000000000000025, FACE00000000000000000026, FACE00000000000000000027,); runOnlyForDeploymentPostprocessing = 0; };
+FACE00000000000000000006 = {
+    isa = PBXSourcesBuildPhase;
+    buildActionMask = 2147483647;
+    files = (
+        FACE000000000000000001F6, FACE0000000000000000020A,
+        FACE0000000000000000001E, FACE0000000000000000001F,
+        FACE00000000000000000020, FACE00000000000000000021,
+        FACE00000000000000000022, FACE00000000000000000023,
+        FACE00000000000000000024, FACE00000000000000000025,
+        FACE00000000000000000026, FACE00000000000000000027,
+        FACE00000000000000000028 /* MemberIdentityPolicies.swift in Sources */,
+        FACE00000000000000000029 /* AgendaWidgetEntry.swift in Sources */,
+    );
+    runOnlyForDeploymentPostprocessing = 0;
+};
 		11A000270000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -634,6 +676,7 @@ FACE000000000000000001F4, FACE000000000000000001FE,
 				11BC3CC426E32618D0FCAD7E /* LaunchDiagnosticPolicies.swift in Sources */,
 				11B8E3DF7D3EDB1C327072C7 /* AgendaPolicies.swift in Sources */,
 				8738B81A82D8C0D201C8E7EE /* OwnSettingsRelayPolicies.swift in Sources */,
+				C9BCA3AD58C5D7EB46DC7B8D /* OwnZoneReportPolicy.swift in Sources */,
 				11B2A1361D837BF44D9FC5BA /* SyncCoordinator.swift in Sources */,
 				11B1C3DEC9A5F096BE6DD665 /* SettingsStore.swift in Sources */,
 				11BB740084CB539F183DB621 /* CloudSharingController.swift in Sources */,
@@ -650,6 +693,7 @@ FACE000000000000000001F4, FACE000000000000000001FE,
 				11BA95A1D3A55E38692E1F29 /* DayTimelinePolicies.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1011 /* ZonedDayTimeline.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1031 /* DayTimelineScale.swift in Sources */,
+				519C9B19A03A0F40DFC7F6C9 /* ZoneSearchIndex.swift in Sources */,
 				0B1ED204302BB849A2018D11 /* CalendarDisplayPreferences.swift in Sources */,
 				7E452DCF35D24BCC8A0BE011 /* WidgetAgendaPolicy.swift in Sources */,
 				F41A83D2B5CE4C319EE50F11 /* WidgetAgendaFeed.swift in Sources */,
@@ -696,11 +740,13 @@ FACE000000000000000001F4, FACE000000000000000001FE,
 			buildActionMask = 2147483647;
 			files = (
 FACE000000000000000001F5, FACE000000000000000001FF, FACE00000000000000000213,
+				FACE0000000000000000002A /* AgendaWidgetEntry.swift in Sources */,
 				11D0D15700000000000000A3 /* DirectDistributionPolicies.swift in Sources */,
 				11BDA7551046B3BAB240F2BF /* CloudKitDiagnostics.swift in Sources */,
 				11B755414965A4AF0B5A08B1 /* LaunchDiagnosticPolicies.swift in Sources */,
 				11BF5D5B0460BCC31799D5F1 /* AgendaPolicies.swift in Sources */,
 				1F8018F1C6A754A6D4C8409A /* OwnSettingsRelayPolicies.swift in Sources */,
+				9D82812423863829DF361FE0 /* OwnZoneReportPolicy.swift in Sources */,
 				11BDC81D4E60B21BB1002ECC /* SyncCoordinator.swift in Sources */,
 				11BC90359E3B587847206909 /* SettingsStore.swift in Sources */,
 				11B8EC6648A651EB1072445D /* ShareCalSceneDelegate.swift in Sources */,
@@ -709,6 +755,8 @@ FACE000000000000000001F5, FACE000000000000000001FF, FACE00000000000000000213,
 				11BAAB3F34B0B4796E52B1AA /* CalendarMirrorTests.swift in Sources */,
 				11B91A89FBF07E983A4EB166 /* CloudKitTests.swift in Sources */,
 				11B24719CE453569DF127ED6 /* CommentTests.swift in Sources */,
+				3D56B3ABD0504407D492E6FF /* ZoneSearchIndexTests.swift in Sources */,
+				D578055CD00FE2A9C0BAB84B /* PartnerZoneSyncTests.swift in Sources */,
 				11B1BB95DF50A1C4ED0D6BDE /* DayTimelineAndNavigationTests.swift in Sources */,
 				7E452DCF35D24BCC8A0BE031 /* WidgetAgendaPolicyTests.swift in Sources */,
 				F41A83D2B5CE4C319EE50F31 /* WidgetAgendaFeedTests.swift in Sources */,
@@ -729,6 +777,7 @@ FACE000000000000000001F5, FACE000000000000000001FF, FACE00000000000000000213,
 				11B878A014AAEA2ABE2F5638 /* DayTimelinePolicies.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1012 /* ZonedDayTimeline.swift in Sources */,
 				5AC44A18CE6F4DA5B07F1032 /* DayTimelineScale.swift in Sources */,
+				BDC7999F6440FB0BC8F888DD /* ZoneSearchIndex.swift in Sources */,
 				0B1ED204302BB849A2018D12 /* CalendarDisplayPreferences.swift in Sources */,
 				7E452DCF35D24BCC8A0BE012 /* WidgetAgendaPolicy.swift in Sources */,
 				F41A83D2B5CE4C319EE50F12 /* WidgetAgendaFeed.swift in Sources */,
@@ -772,11 +821,13 @@ FACE0000000000000000000A = {
         isa = XCBuildConfiguration; name = Release; buildSettings = {
             APPLICATION_EXTENSION_API_ONLY = YES;
             OTHER_SWIFT_FLAGS = "$(inherited) -DAGENDA_EXTENSION";
-            CURRENT_PROJECT_VERSION = 41; MARKETING_VERSION = 2.1;
+            CODE_SIGN_ENTITLEMENTS = "$(OURDAYS_WIDGET_ENTITLEMENTS)";
+            CODE_SIGN_STYLE = Automatic;
+            DEVELOPMENT_TEAM = "$(OURDAYS_TEAM)";
             ENABLE_DEBUG_DYLIB = NO; GENERATE_INFOPLIST_FILE = NO;
             INFOPLIST_FILE = OurDaysAgenda/Info.plist;
             LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
-            PRODUCT_BUNDLE_IDENTIFIER = com.leeberty.CoupleCalendar.agenda;
+            PRODUCT_BUNDLE_IDENTIFIER = "$(OURDAYS_BUNDLE_ID).agenda";
             PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES;
             SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; TARGETED_DEVICE_FAMILY = "1,2";
         };
@@ -787,11 +838,13 @@ FACE00000000000000000009 = {
             /* The pairing scripts override active conditions for all targets. */
             OTHER_SWIFT_FLAGS = "$(inherited) -DAGENDA_EXTENSION";
             SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LOCAL_SIGNING";
-            CURRENT_PROJECT_VERSION = 41; MARKETING_VERSION = 2.1;
+            CODE_SIGN_ENTITLEMENTS = "$(OURDAYS_WIDGET_ENTITLEMENTS)";
+            CODE_SIGN_STYLE = Automatic;
+            DEVELOPMENT_TEAM = "$(OURDAYS_TEAM)";
             ENABLE_DEBUG_DYLIB = NO; GENERATE_INFOPLIST_FILE = NO;
             INFOPLIST_FILE = OurDaysAgenda/Info.plist;
             LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
-            PRODUCT_BUNDLE_IDENTIFIER = com.leeberty.CoupleCalendar.agenda;
+            PRODUCT_BUNDLE_IDENTIFIER = "$(OURDAYS_BUNDLE_ID).agenda";
             PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES;
             SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; TARGETED_DEVICE_FAMILY = "1,2";
         };
@@ -800,6 +853,13 @@ FACE00000000000000000009 = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				CURRENT_PROJECT_VERSION = 43;
+				MARKETING_VERSION = 2.2;
+				OURDAYS_APP_ENTITLEMENTS = OurDays/App/OurDaysLocal.entitlements;
+				OURDAYS_BUNDLE_ID = com.leeberty.CoupleCalendar;
+				OURDAYS_TEAM = 3SF92B92JF;
+				OURDAYS_WIDGET_ENTITLEMENTS = "";
+				OURDAYS_WIDGET_GROUP = "";
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
@@ -864,6 +924,13 @@ FACE00000000000000000009 = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
+				CURRENT_PROJECT_VERSION = 43;
+				MARKETING_VERSION = 2.2;
+				OURDAYS_APP_ENTITLEMENTS = OurDays/App/OurDaysProduction.entitlements;
+				OURDAYS_BUNDLE_ID = com.leeberty.CoupleCalendar;
+				OURDAYS_TEAM = 3SF92B92JF;
+				OURDAYS_WIDGET_ENTITLEMENTS = "";
+				OURDAYS_WIDGET_GROUP = "";
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
@@ -923,13 +990,12 @@ FACE00000000000000000009 = {
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = OurDays/App/OurDaysLocal.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(OURDAYS_APP_ENTITLEMENTS)";
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = OurDays/App/OurDaysMacLocal.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
-				CURRENT_PROJECT_VERSION = 41;
 				DEVELOPMENT_ASSET_PATHS = "";
-				DEVELOPMENT_TEAM = 3SF92B92JF;
+				DEVELOPMENT_TEAM = "$(OURDAYS_TEAM)";
 				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = OurDays/App/Info.plist;
@@ -938,8 +1004,7 @@ FACE00000000000000000009 = {
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.leeberty.CoupleCalendar;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(OURDAYS_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = YES;
@@ -956,13 +1021,12 @@ FACE00000000000000000009 = {
 			buildSettings = {
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = OurDays/App/OurDaysProduction.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(OURDAYS_APP_ENTITLEMENTS)";
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = OurDays/App/OurDaysMacProduction.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER = NO;
-				CURRENT_PROJECT_VERSION = 41;
 				DEVELOPMENT_ASSET_PATHS = "";
-				DEVELOPMENT_TEAM = 3SF92B92JF;
+				DEVELOPMENT_TEAM = "$(OURDAYS_TEAM)";
 				ENABLE_DEBUG_DYLIB = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = OurDays/App/Info.plist;
@@ -971,8 +1035,7 @@ FACE00000000000000000009 = {
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.1;
-				PRODUCT_BUNDLE_IDENTIFIER = com.leeberty.CoupleCalendar;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(OURDAYS_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = YES;

@@ -1,11 +1,11 @@
 {
-  "version": "2.1",
-  "build": 41,
-  "downloadURL": "https://ourdays.cn/mac/OurDays-2.1.dmg",
-  "releaseNotesURL": "https://github.com/siliconhiker/OurDays/releases/tag/v2.1",
-  "notesZh": null,
-  "notesEn": null,
+  "version": "2.2",
+  "build": 43,
+  "downloadURL": "https://ourdays.cn/mac/OurDays-2.2.dmg",
+  "releaseNotesURL": "https://github.com/siliconhiker/OurDays/releases/tag/v2.2",
+  "notesZh": "支持双时区：两个人在不同时区时，日视图同时显示两边的当地时间；跨午夜和全天日程显示更准确，并修复了取消共享日历、同名日历和换时区后的显示问题。",
+  "notesEn": "Dual time zones: when you’re in different places, the day view shows both local times. Overnight and all-day events appear on the right days, plus fixes for unshared calendars, same-named calendars and time zone changes.",
   "minimumSystemVersion": "15.0",
-  "sha256": "faa710611d8f89f87bcf16cd6218a80b14ad5896c965a8a91df57355f927f7bc",
-  "size": 4025835
+  "sha256": "474702ac3f086f38ecfe83fe4a480964751c0d12e278c082b754426df80665f5",
+  "size": 4809296
 }

@@ -7,16 +7,26 @@ struct EventMirrorService {
         ownerMemberID: String,
         visibility: EventVisibility,
         sharingWindows: [DateInterval]? = nil,
-        keptKeys: [String: String] = [:]
+        keptKeys: [String: String] = [:],
+        defaultRecordNames: [String: String]? = nil
     ) -> [EventMirror] {
         guard visibility != .hidden else { return [] }
 
         let shared = Self.sharedEvents(events, selectedCalendarIDs: selectedCalendarIDs, sharingWindows: sharingWindows)
+        let defaults = defaultRecordNames ?? EventMirrorKeyPolicy.defaultRecordNames(
+            for: shared,
+            ownerMemberID: ownerMemberID
+        )
         let stableKeys = EventStableKeyPolicy.stableKeys(for: shared)
         return shared
             .map { event in
-                let derivedKey = EventMirrorKeyPolicy.makeMirrorKey(for: event)
-                let mirrorKey = keptKeys[derivedKey] ?? derivedKey
+                let localKey = EventMirrorKeyPolicy.makeMirrorKey(for: event)
+                let mirrorKey = EventMirrorKeyPolicy.mirrorKey(
+                    for: event,
+                    ownerMemberID: ownerMemberID,
+                    keptKeys: keptKeys,
+                    defaultRecordNames: defaults
+                )
                 let visibleFields = Self.visibleFields(for: event, visibility: visibility)
 
                 return EventMirror(
@@ -38,7 +48,7 @@ struct EventMirrorService {
                     visibilityRawValue: visibility.rawValue,
                     deletedAt: nil,
                     cloudKitRecordName: mirrorKey,
-                    stableKey: stableKeys[derivedKey] ?? ""
+                    stableKey: stableKeys[localKey] ?? ""
                 )
             }
     }
@@ -60,19 +70,29 @@ struct EventMirrorService {
     func makeShadows(
         from events: [CalendarSourceEvent],
         selectedCalendarIDs: Set<String>,
+        ownerMemberID: String,
+        visibility: EventVisibility = .fullDetails,
         uploadedAt: Date?,
         sharingWindows: [DateInterval]? = nil,
-        keptKeys: [String: String] = [:]
+        keptKeys: [String: String] = [:],
+        defaultRecordNames: [String: String]? = nil
     ) -> [LocalEventShadow] {
-        events
-            .filter { selectedCalendarIDs.contains($0.calendarIdentifier) }
-            .filter { event in
-                guard let sharingWindows else { return true }
-                return Self.isEvent(event, inside: sharingWindows)
-            }
+        guard visibility != .hidden else { return [] }
+
+        let shared = Self.sharedEvents(events, selectedCalendarIDs: selectedCalendarIDs, sharingWindows: sharingWindows)
+        let defaults = defaultRecordNames ?? EventMirrorKeyPolicy.defaultRecordNames(
+            for: shared,
+            ownerMemberID: ownerMemberID
+        )
+        return shared
             .map { event in
                 let fingerprint = EventMirrorKeyPolicy.fingerprint(for: event)
-                let mirrorKey = EventMirrorKeyPolicy.mirrorKey(for: event, keptKeys: keptKeys)
+                let mirrorKey = EventMirrorKeyPolicy.mirrorKey(
+                    for: event,
+                    ownerMemberID: ownerMemberID,
+                    keptKeys: keptKeys,
+                    defaultRecordNames: defaults
+                )
                 return LocalEventShadow(
                     id: mirrorKey,
                     localEventIdentifier: event.eventIdentifier,
@@ -118,7 +138,10 @@ struct EventMirrorService {
         existingMirrors: [EventMirror],
         deletedAt: Date
     ) -> [EventMirror] {
-        let existingMirrorByKey = Dictionary(uniqueKeysWithValues: existingMirrors.map { ($0.mirrorKey, $0) })
+        let existingMirrorByKey = Dictionary(
+            existingMirrors.map { ($0.mirrorKey, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         return deletedShadows.compactMap { shadow in
             guard let mirror = existingMirrorByKey[shadow.mirrorKey] else { return nil }
             return Self.deletedMirror(from: mirror, deletedAt: deletedAt, fallbackRecordName: shadow.cloudKitRecordName)
@@ -181,20 +204,17 @@ struct EventMirrorService {
         )
     }
 
-    private static func visibleFields(
+    static func visibleFields(
         for event: CalendarSourceEvent,
         visibility: EventVisibility
     ) -> (title: String, location: String?, notes: String?, urlString: String?) {
-        switch visibility {
-        case .busyOnly:
-            return ("Busy", nil, nil, nil)
-        case .titleAndLocation:
-            return (event.title, event.location, nil, nil)
-        case .fullDetails:
-            return (event.title, event.location, event.notes, event.url?.absoluteString)
-        case .hidden:
-            return ("", nil, nil, nil)
-        }
+        EventVisibilityRedactionPolicy.visibleFields(
+            title: event.title,
+            location: event.location,
+            notes: event.notes,
+            urlString: event.url?.absoluteString,
+            visibility: visibility
+        )
     }
 
     private static func isEvent(_ event: CalendarSourceEvent, inside sharingWindows: [DateInterval]) -> Bool {

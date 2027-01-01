@@ -6,10 +6,10 @@ extension CalendarDisplayZones {
     // City names affect the header only. The original folded grid assumes
     // device-local hours and a 24-hour day, including on an otherwise empty page.
     func usesOriginalDay(on date: Date, device: TimeZone = .current) -> Bool {
-        guard viewer.identifier == device.identifier, viewer.identifier == partner.identifier,
+        guard viewer.identifier == device.identifier,
               let day = ZonedDayTimeline(containing: date, viewer: viewer, partner: partner)
         else { return false }
-        return day.duration == 24 * 3600
+        return day.sharesScale && day.duration == 24 * 3600
     }
 }
 

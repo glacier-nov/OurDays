@@ -8,11 +8,6 @@ DEFINE SCHEMA
         pairingID STRING
     );
 
-    RECORD TYPE AgendaCoverage (
-        "___recordID" REFERENCE QUERYABLE,
-        payload BYTES
-    );
-
     RECORD TYPE EventMirror (
         "___recordID" REFERENCE QUERYABLE,
         ownerMemberID STRING,
@@ -42,7 +37,9 @@ DEFINE SCHEMA
         updatedAt TIMESTAMP QUERYABLE SORTABLE,
         avatarImage BYTES,
         avatarText STRING,
-        avatarBackground STRING
+        avatarBackground STRING,
+        timeZoneIdentifier STRING,
+        timeZoneReportedAt TIMESTAMP
     );
 
     RECORD TYPE EventInvitation (

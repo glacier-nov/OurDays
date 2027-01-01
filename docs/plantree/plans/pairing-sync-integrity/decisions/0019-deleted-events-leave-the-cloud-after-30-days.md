@@ -1,7 +1,7 @@
 # Decision 0019 — 删除的日程 30 天后从云端真正删掉
 
 - **日期**：2026-11-25　**状态**：Accepted，部分已改（见后续）　**PR**：#75
-- **后续**：[0017](0017-every-device-uploads-own-events.md) 之后每台设备都上传，也各自清理自己管的墓碑（0017 第 6 条）。「影响」里「不上传自己日程的设备（0010 的 Mac）不清理」不再适用。
+- **后续**：[0017](0017-every-device-uploads-own-events.md) 之后每台设备都上传，也各自清理自己管的墓碑（0017 第 6 条）；[0025](0025-opaque-event-ids-and-symmetric-own-zone-sync.md) 起全设备借助增量同步对称读取云端全量，有全量云端视图时任意设备均可清理满 30 天且不再存活的墓碑，不再受 `sourceCalendarID` 限制。「影响」里「不上传自己日程的设备（0010 的 Mac）不清理」不再适用。
 
 ## 背景（原本的工作方式）
 在系统日历里删掉一条日程后，同步并不删它的 `EventMirror` 记录，而是把整条记录原样再存一次，只多填 `deletedAt`（墓碑）。之后没有任何地方清它：超出分享范围的硬删除（`mirrorsOutsideSharingWindows`）特意跳过墓碑，本机的 `EventMirror` 墓碑行和 `LocalEventShadow.isTombstone` 行也一直留着。结果是每条删掉的日程的标题、备注、地点永远留在共享 zone 里，每次全量读取都要带上它们。

@@ -43,7 +43,9 @@ final class EventMirrorServiceTests: XCTestCase {
 
         XCTAssertEqual(mirrors.count, 1)
         XCTAssertEqual(mirrors[0].ownerMemberID, "me")
-        XCTAssertEqual(mirrors[0].mirrorKey, "work:event-1:1800")
+        let expectedKey = EventMirrorKeyPolicy.defaultRecordName(for: occurrence, ownerMemberID: "me")
+        XCTAssertEqual(mirrors[0].mirrorKey, expectedKey)
+        XCTAssertTrue(mirrors[0].mirrorKey.hasPrefix(EventMirrorKeyPolicy.localOpaquePrefix))
         XCTAssertEqual(mirrors[0].title, "Planning")
         XCTAssertEqual(mirrors[0].location, "Cafe")
         XCTAssertEqual(mirrors[0].notes, "Bring notes")
@@ -119,13 +121,15 @@ final class EventMirrorServiceTests: XCTestCase {
         let shadows = EventMirrorService().makeShadows(
             from: [event],
             selectedCalendarIDs: ["work"],
+            ownerMemberID: "me",
             uploadedAt: Date(timeIntervalSince1970: 5_000)
         )
 
+        let expectedKey = EventMirrorKeyPolicy.defaultRecordName(for: event, ownerMemberID: "me")
         XCTAssertEqual(shadows.count, 1)
-        XCTAssertEqual(shadows[0].id, "work:event-1:1800")
-        XCTAssertEqual(shadows[0].mirrorKey, "work:event-1:1800")
-        XCTAssertEqual(shadows[0].cloudKitRecordName, "work:event-1:1800")
+        XCTAssertEqual(shadows[0].id, expectedKey)
+        XCTAssertEqual(shadows[0].mirrorKey, expectedKey)
+        XCTAssertEqual(shadows[0].cloudKitRecordName, expectedKey)
         XCTAssertEqual(shadows[0].lastUploadedAt, Date(timeIntervalSince1970: 5_000))
         XCTAssertFalse(shadows[0].isTombstone)
     }
@@ -193,6 +197,7 @@ final class EventMirrorServiceTests: XCTestCase {
         let shadows = EventMirrorService().makeShadows(
             from: [oldEvent, pairedDayEvent, futureEvent],
             selectedCalendarIDs: ["work"],
+            ownerMemberID: "me",
             uploadedAt: pairingDate,
             sharingWindows: [window]
         )
@@ -225,6 +230,42 @@ final class EventMirrorServiceTests: XCTestCase {
         XCTAssertEqual(stale.map(\.cloudKitRecordName), ["old-record"])
         XCTAssertNil(stale[0].deletedAt)
         XCTAssertEqual(stale[0].title, "old")
+    }
+
+    func testHiddenVisibilityProducesNoShadows() {
+        let event = calendarEvent(id: "secret", startDate: Date(timeIntervalSince1970: 1_800))
+        let shadows = EventMirrorService().makeShadows(
+            from: [event],
+            selectedCalendarIDs: ["work"],
+            ownerMemberID: "_me",
+            visibility: .hidden,
+            uploadedAt: Date(timeIntervalSince1970: 2_000)
+        )
+        XCTAssertTrue(shadows.isEmpty)
+    }
+
+    func testDeletedMirrorTombstonesHandlesDuplicateMirrorKeysWithoutCrashing() {
+        let deletedAt = Date(timeIntervalSince1970: 6_000)
+        let first = eventMirror(id: "dup", ownerMemberID: "_me", startDate: Date(timeIntervalSince1970: 1_800), cloudKitRecordName: "dup")
+        let second = eventMirror(id: "dup", ownerMemberID: "_me", startDate: Date(timeIntervalSince1970: 1_800), cloudKitRecordName: "dup")
+        let shadow = LocalEventShadow(
+            id: "dup",
+            localEventIdentifier: "event-1",
+            calendarIdentifier: "work",
+            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
+            fingerprint: "old",
+            cloudKitRecordName: "dup",
+            lastUploadedAt: Date(timeIntervalSince1970: 5_000),
+            isTombstone: true
+        )
+
+        let tombstones = EventMirrorService().deletedMirrorTombstones(
+            for: [shadow],
+            existingMirrors: [first, second],
+            deletedAt: deletedAt
+        )
+        XCTAssertEqual(tombstones.map(\.mirrorKey), ["dup"])
+        XCTAssertEqual(tombstones.first?.deletedAt, deletedAt)
     }
 
     private func calendarEvent(id: String, startDate: Date) -> CalendarSourceEvent {
@@ -816,10 +857,38 @@ final class EventMirrorStoreTests: XCTestCase {
         XCTAssertEqual(mirrors.first { $0.mirrorKey == "k" }?.title, "Second")
     }
 
-    private func mirror(key: String, title: String) -> EventMirror {
+    @MainActor
+    func testUpsertProtectsCrossOwnerCollisionAndAllowsUnsyncedUpgrade() throws {
+        let container = try ShareCalModelContainer.make(isStoredInMemoryOnly: true)
+        let context = ModelContext(container)
+
+        try EventMirrorStore.upsert(mirror(key: "shared-key", owner: "_me", title: "Mine"), modelContext: context)
+        // A different real owner must never overwrite my row on a colliding key.
+        try EventMirrorStore.upsert(mirror(key: "shared-key", owner: "_partner", title: "Theirs"), modelContext: context)
+        try context.save()
+
+        let afterCollision = try context.fetch(FetchDescriptor<EventMirror>())
+        XCTAssertEqual(afterCollision.count, 1)
+        XCTAssertEqual(afterCollision[0].ownerMemberID, "_me")
+        XCTAssertEqual(afterCollision[0].title, "Mine")
+
+        // Pre-pairing "local-user" row may still upgrade to a real member ID.
+        try EventMirrorStore.upsert(
+            mirror(key: "pre-pair", owner: MemberIDPolicy.unsyncedMemberID, title: "Local"),
+            modelContext: context
+        )
+        try EventMirrorStore.upsert(mirror(key: "pre-pair", owner: "_me", title: "Synced"), modelContext: context)
+        try context.save()
+
+        let upgraded = try context.fetch(FetchDescriptor<EventMirror>()).first { $0.mirrorKey == "pre-pair" }
+        XCTAssertEqual(upgraded?.ownerMemberID, "_me")
+        XCTAssertEqual(upgraded?.title, "Synced")
+    }
+
+    private func mirror(key: String, owner: String = "me", title: String) -> EventMirror {
         EventMirror(
             id: key,
-            ownerMemberID: "me",
+            ownerMemberID: owner,
             mirrorKey: key,
             sourceCalendarID: "calendar",
             sourceCalendarTitle: "Calendar",
@@ -944,6 +1013,7 @@ final class RescheduledEventKeyTests: XCTestCase {
         let shadows = service.makeShadows(
             from: [moved],
             selectedCalendarIDs: ["work"],
+            ownerMemberID: "_me",
             uploadedAt: nil,
             keptKeys: kept
         )
@@ -1070,18 +1140,15 @@ final class MovedSeriesKeyTests: XCTestCase {
     func testWholeSeriesMovedAnHourKeepsEveryRecord() {
         let before = series(weeks: 0..<4)
         let old = uploaded(before)
+        let oldKeys = old.mirrors.map(\.mirrorKey)
         let after = series(weeks: 0..<4, shift: hour)
 
-        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-            after,
-            existingShadows: old.shadows,
-            existingMirrors: old.mirrors
-        )
+        let kept = keptKeys(for: after, existingShadows: old.shadows, existingMirrors: old.mirrors)
 
-        XCTAssertEqual(kept, Dictionary(uniqueKeysWithValues: zip(after.map(key), before.map(key))))
+        XCTAssertEqual(kept, Dictionary(uniqueKeysWithValues: zip(after.map(key), oldKeys)))
 
         let new = uploaded(after, keptKeys: kept)
-        XCTAssertEqual(new.mirrors.map(\.mirrorKey), before.map(key))
+        XCTAssertEqual(new.mirrors.map(\.mirrorKey), oldKeys)
         XCTAssertEqual(new.mirrors.map(\.occurrenceStartDate), after.map(\.occurrenceStartDate))
         XCTAssertTrue(
             service.deletedShadows(existingEventKeys: Set(new.mirrors.map(\.mirrorKey)), shadows: old.shadows).isEmpty
@@ -1094,19 +1161,32 @@ final class MovedSeriesKeyTests: XCTestCase {
                 existingShadows: old.shadows,
                 existingLocalMirrors: old.mirrors
             ).map(\.mirrorKey),
-            before.map(key)
+            oldKeys
         )
         // Later syncs read the names back from the name book.
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(after, existingShadows: new.shadows, existingMirrors: new.mirrors),
+            keptKeys(for: after, existingShadows: new.shadows, existingMirrors: new.mirrors),
             kept
         )
-        // Also from the mirrors alone, and from one week of the calendar.
+        // Also from one week of the calendar using shadows.
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                [after[2]],
-                existingShadows: [],
+            keptKeys(
+                for: [after[2]],
+                existingShadows: new.shadows,
                 existingMirrors: new.mirrors,
+                matchesMovedSeries: false
+            ),
+            [key(after[2]): oldKeys[2]]
+        )
+        // Legacy `cal:ev:epoch` mirrors (and `mac:` prefixed ones) are still recovered from
+        // mirrors alone on a reinstall's first sync without shadows.
+        let legacyKept = Dictionary(uniqueKeysWithValues: zip(after.map(key), before.map(key)))
+        let legacyMirrors = uploaded(after, keptKeys: legacyKept).mirrors
+        XCTAssertEqual(
+            keptKeys(
+                for: [after[2]],
+                existingShadows: [],
+                existingMirrors: legacyMirrors,
                 matchesMovedSeries: false
             ),
             [key(after[2]): key(before[2])]
@@ -1118,9 +1198,9 @@ final class MovedSeriesKeyTests: XCTestCase {
         let old = uploaded(before)
         let after = series(weeks: 0..<4, shift: 2 * 24 * hour)
 
-        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(after, existingShadows: old.shadows, existingMirrors: old.mirrors)
+        let kept = keptKeys(for: after, existingShadows: old.shadows, existingMirrors: old.mirrors)
 
-        XCTAssertEqual(kept, Dictionary(uniqueKeysWithValues: zip(after.map(key), before.map(key))))
+        XCTAssertEqual(kept, Dictionary(uniqueKeysWithValues: zip(after.map(key), old.mirrors.map(\.mirrorKey))))
     }
 
     // "All future events" from the third week: EventKit ends the old series there and
@@ -1128,33 +1208,45 @@ final class MovedSeriesKeyTests: XCTestCase {
     func testAllFutureEventsMovedIntoANewSeriesKeepTheirRecords() {
         let before = series(weeks: 0..<4)
         let old = uploaded(before)
+        let oldKeys = old.mirrors.map(\.mirrorKey)
         let moved = series(id: "series-2", weeks: 2..<4, shift: hour)
         let after = series(weeks: 0..<2) + moved
 
-        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(after, existingShadows: old.shadows, existingMirrors: old.mirrors)
+        let kept = keptKeys(for: after, existingShadows: old.shadows, existingMirrors: old.mirrors)
 
-        XCTAssertEqual(kept, [key(moved[0]): key(before[2]), key(moved[1]): key(before[3])])
+        XCTAssertEqual(kept, [key(moved[0]): oldKeys[2], key(moved[1]): oldKeys[3]])
 
         // The name book now files the old names under the new series.
         let new = uploaded(after, keptKeys: kept)
-        XCTAssertEqual(new.shadows.map(\.id), before.map(key))
+        XCTAssertEqual(new.shadows.map(\.id), oldKeys)
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(after, existingShadows: new.shadows, existingMirrors: new.mirrors),
+            keptKeys(for: after, existingShadows: new.shadows, existingMirrors: new.mirrors),
             kept
         )
-        // A reinstall's first sync has only the cloud copies, named after the old series.
+        // A reinstall's first sync with legacy mirrors named after the old series still
+        // pairs them from the mirrors alone.
+        let legacyKept = [key(moved[0]): key(before[2]), key(moved[1]): key(before[3])]
+        let legacyMirrors = uploaded(
+            after,
+            keptKeys: [
+                key(before[0]): key(before[0]),
+                key(before[1]): key(before[1]),
+                key(moved[0]): key(before[2]),
+                key(moved[1]): key(before[3])
+            ]
+        ).mirrors
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(after, existingShadows: [], existingMirrors: new.mirrors),
-            kept
+            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(after, existingShadows: [], existingMirrors: legacyMirrors),
+            legacyKept
         )
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                [moved[1]],
+            keptKeys(
+                for: [moved[1]],
                 existingShadows: new.shadows,
                 existingMirrors: new.mirrors,
                 matchesMovedSeries: false
             ),
-            [key(moved[1]): key(before[3])]
+            [key(moved[1]): oldKeys[3]]
         )
     }
 
@@ -1164,8 +1256,8 @@ final class MovedSeriesKeyTests: XCTestCase {
         // Another title: a different series, not the old one continued.
         let renamed = series(id: "series-2", weeks: 2..<4, shift: hour, title: "Gym")
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                series(weeks: 0..<2) + renamed,
+            keptKeys(
+                for: series(weeks: 0..<2) + renamed,
                 existingShadows: old.shadows,
                 existingMirrors: old.mirrors
             ),
@@ -1174,8 +1266,8 @@ final class MovedSeriesKeyTests: XCTestCase {
         // Two ended series with this content: no way to tell which one it continues.
         let twin = uploaded(series(id: "series-3", weeks: 2..<4, shift: 2 * hour))
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                series(weeks: 0..<2) + series(id: "series-2", weeks: 2..<4, shift: hour),
+            keptKeys(
+                for: series(weeks: 0..<2) + series(id: "series-2", weeks: 2..<4, shift: hour),
                 existingShadows: old.shadows + twin.shadows,
                 existingMirrors: old.mirrors + twin.mirrors
             ),
@@ -1183,8 +1275,8 @@ final class MovedSeriesKeyTests: XCTestCase {
         )
         // Another calendar is never searched.
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                series(weeks: 0..<2) + series(id: "series-2", calendar: "home", weeks: 2..<4, shift: hour),
+            keptKeys(
+                for: series(weeks: 0..<2) + series(id: "series-2", calendar: "home", weeks: 2..<4, shift: hour),
                 existingShadows: old.shadows,
                 existingMirrors: old.mirrors
             ),
@@ -1196,8 +1288,8 @@ final class MovedSeriesKeyTests: XCTestCase {
         let old = uploaded(series(weeks: 0..<4))
         // Week 2 deleted and week 4 new: two weeks apart, further than the series' spacing.
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                series(weeks: 0..<2) + series(weeks: 3..<5),
+            keptKeys(
+                for: series(weeks: 0..<2) + series(weeks: 3..<5),
                 existingShadows: old.shadows,
                 existingMirrors: old.mirrors
             ),
@@ -1205,8 +1297,8 @@ final class MovedSeriesKeyTests: XCTestCase {
         )
         // The last one deleted and the next one new: exactly the spacing apart.
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                series(weeks: 0..<3) + series(weeks: 4..<5),
+            keptKeys(
+                for: series(weeks: 0..<3) + series(weeks: 4..<5),
                 existingShadows: old.shadows,
                 existingMirrors: old.mirrors
             ),
@@ -1214,8 +1306,8 @@ final class MovedSeriesKeyTests: XCTestCase {
         )
         // More occurrences of an unmoved series are simply new.
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                series(weeks: 0..<8),
+            keptKeys(
+                for: series(weeks: 0..<8),
                 existingShadows: old.shadows,
                 existingMirrors: old.mirrors
             ),
@@ -1227,17 +1319,17 @@ final class MovedSeriesKeyTests: XCTestCase {
         let before = series(weeks: 0..<4)
         let old = uploaded(before)
         let shifted = series(weeks: 0..<4, shift: hour)
-        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(shifted, existingShadows: old.shadows, existingMirrors: old.mirrors)
+        let kept = keptKeys(for: shifted, existingShadows: old.shadows, existingMirrors: old.mirrors)
         let moved = uploaded(shifted, keptKeys: kept)
 
-        let keptAfterMovingBack = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-            before,
+        let keptAfterMovingBack = keptKeys(
+            for: before,
             existingShadows: moved.shadows,
             existingMirrors: moved.mirrors
         )
 
         XCTAssertEqual(keptAfterMovingBack, [:])
-        XCTAssertEqual(uploaded(before, keptKeys: keptAfterMovingBack).mirrors.map(\.mirrorKey), before.map(key))
+        XCTAssertEqual(uploaded(before, keptKeys: keptAfterMovingBack).mirrors.map(\.mirrorKey), old.mirrors.map(\.mirrorKey))
     }
 
     // The new series took over the old names; then the old series runs again at its old
@@ -1246,15 +1338,23 @@ final class MovedSeriesKeyTests: XCTestCase {
         let before = series(weeks: 0..<2)
         let old = uploaded(before)
         let moved = series(id: "series-2", weeks: 0..<2, shift: hour)
-        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(moved, existingShadows: old.shadows, existingMirrors: old.mirrors)
+        let kept = keptKeys(for: moved, existingShadows: old.shadows, existingMirrors: old.mirrors)
         XCTAssertEqual(kept.count, 2)
         let new = uploaded(moved, keptKeys: kept)
 
         let both = before + moved
-        let keptWithBoth = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(both, existingShadows: new.shadows, existingMirrors: new.mirrors)
+        let bothDefaults = EventMirrorKeyPolicy.defaultRecordNames(for: both, ownerMemberID: "_me")
+        let keptWithBoth = keptKeys(for: both, existingShadows: new.shadows, existingMirrors: new.mirrors)
 
         XCTAssertEqual(keptWithBoth, [:])
-        let keys = both.map { EventMirrorKeyPolicy.mirrorKey(for: $0, keptKeys: keptWithBoth) }
+        let keys = both.map {
+            EventMirrorKeyPolicy.mirrorKey(
+                for: $0,
+                ownerMemberID: "_me",
+                keptKeys: keptWithBoth,
+                defaultRecordNames: bothDefaults
+            )
+        }
         XCTAssertEqual(Set(keys).count, both.count)
     }
 
@@ -1262,8 +1362,8 @@ final class MovedSeriesKeyTests: XCTestCase {
         let old = uploaded(series(weeks: 0..<4))
 
         XCTAssertEqual(
-            EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
-                series(weeks: 1..<2, shift: hour),
+            keptKeys(
+                for: series(weeks: 1..<2, shift: hour),
                 existingShadows: old.shadows,
                 existingMirrors: old.mirrors,
                 matchesMovedSeries: false
@@ -1309,6 +1409,21 @@ final class MovedSeriesKeyTests: XCTestCase {
         EventMirrorKeyPolicy.makeMirrorKey(for: event)
     }
 
+    private func keptKeys(
+        for events: [CalendarSourceEvent],
+        existingShadows: [LocalEventShadow],
+        existingMirrors: [EventMirror],
+        matchesMovedSeries: Bool = true
+    ) -> [String: String] {
+        EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
+            events,
+            existingShadows: existingShadows,
+            existingMirrors: existingMirrors,
+            defaultRecordNames: EventMirrorKeyPolicy.defaultRecordNames(for: events, ownerMemberID: "_me"),
+            matchesMovedSeries: matchesMovedSeries
+        )
+    }
+
     /// The shadows and own mirrors a sync leaves behind for these events.
     private func uploaded(
         _ events: [CalendarSourceEvent],
@@ -1319,6 +1434,7 @@ final class MovedSeriesKeyTests: XCTestCase {
             service.makeShadows(
                 from: events,
                 selectedCalendarIDs: calendars,
+                ownerMemberID: "_me",
                 uploadedAt: Date(timeIntervalSince1970: 2_000),
                 keptKeys: keptKeys
             ),
@@ -1446,12 +1562,23 @@ final class EventStableKeyPolicyTests: XCTestCase {
         XCTAssertEqual(key(event(external: "  ")), "")
     }
 
-    func testSameInvitationInTwoCalendarsIsToldApartByCalendarTitle() {
+    func testSameInvitationInTwoCalendarsKeepsPureStableKeyAndDistinctDefaultRecordNames() {
         let home = event(id: "a", calendar: "c1", calendarTitle: "Home")
         let work = event(id: "b", calendar: "c2", calendarTitle: "Work")
         let keys = EventStableKeyPolicy.stableKeys(for: [home, work])
-        XCTAssertNotEqual(keys[EventMirrorKeyPolicy.makeMirrorKey(for: home)], keys[EventMirrorKeyPolicy.makeMirrorKey(for: work)])
-        XCTAssertNotEqual(key(home, among: [work]), key(home))
+        let homeKey = EventMirrorKeyPolicy.makeMirrorKey(for: home)
+        let workKey = EventMirrorKeyPolicy.makeMirrorKey(for: work)
+        // Pure single-event stableKey: invariant whether the other calendar is selected.
+        XCTAssertEqual(keys[homeKey], keys[workKey])
+        XCTAssertEqual(key(home, among: [work]), key(home))
+        // Pre-0025 titled keys remain available as read-time fallbacks.
+        XCTAssertNotEqual(
+            EventStableKeyPolicy.legacyDisambiguatedStableKey(for: home),
+            EventStableKeyPolicy.legacyDisambiguatedStableKey(for: work)
+        )
+        // Default opaque record names stay unique across calendars sharing a UID.
+        let defaults = EventMirrorKeyPolicy.defaultRecordNames(for: [home, work], ownerMemberID: "_me")
+        XCTAssertNotEqual(defaults[homeKey], defaults[workKey])
     }
 
     func testMirrorsAndDisplayMirrorsCarryTheKey() {
@@ -1486,6 +1613,7 @@ final class EventStableKeyPolicyTests: XCTestCase {
         let shadows = EventMirrorService().makeShadows(
             from: [source],
             selectedCalendarIDs: ["phone-cal"],
+            ownerMemberID: "_me",
             uploadedAt: Date(timeIntervalSince1970: 2_000)
         )
         let before = EventMirrorService().makeMirrors(
@@ -1588,5 +1716,186 @@ final class EventIdentifierDumpTests: XCTestCase {
         XCTAssertEqual(lines.count, 1)
         XCTAssertTrue(lines[0].contains("external=UID-1"))
         XCTAssertTrue(lines[0].contains("stableKey=s1:"))
+    }
+}
+
+final class OpaqueEventMirrorKeyPolicyTests: XCTestCase {
+    private func makeEvent(
+        id: String = "event-1",
+        calendar: String = "cal-1",
+        calendarTitle: String = "Work",
+        external: String? = nil,
+        start: TimeInterval = 1_800,
+        title: String = "Meeting",
+        notes: String? = nil
+    ) -> CalendarSourceEvent {
+        CalendarSourceEvent(
+            eventIdentifier: id,
+            calendarIdentifier: calendar,
+            calendarTitle: calendarTitle,
+            calendarColorHex: "#3A86FF",
+            startDate: Date(timeIntervalSince1970: start),
+            endDate: Date(timeIntervalSince1970: start + 3_600),
+            occurrenceStartDate: Date(timeIntervalSince1970: start),
+            isAllDay: false,
+            timeZoneIdentifier: "Asia/Shanghai",
+            title: title,
+            location: nil,
+            notes: notes,
+            url: nil,
+            externalIdentifier: external
+        )
+    }
+
+    func testLongAndNonASCIIIdentifiersProduceValidOpaqueCloudKitRecordNamesWithoutPIILeak() {
+        let longID = String(repeating: "A", count: 320)
+        let longEvent = makeEvent(id: longID, external: String(repeating: "UID-", count: 100))
+        let longName = EventMirrorKeyPolicy.defaultRecordName(for: longEvent, ownerMemberID: "_me")
+        XCTAssertTrue(longName.hasPrefix(EventMirrorKeyPolicy.externalOpaquePrefix))
+        XCTAssertTrue(EventMirrorKeyPolicy.isValidCloudKitRecordName(longName))
+        XCTAssertEqual(longName.utf8.count, 35)
+
+        // Empty eventIdentifier with sensitive Chinese title/notes under busyOnly:
+        // record name must be ASCII <= 255 bytes and contain zero plaintext PII.
+        let sensitive = makeEvent(
+            id: "",
+            external: nil,
+            title: "秘密体检医院",
+            notes: "病历号998877"
+        )
+        let mirror = EventMirrorService().makeMirrors(
+            from: [sensitive],
+            selectedCalendarIDs: ["cal-1"],
+            ownerMemberID: "_me",
+            visibility: .busyOnly
+        )[0]
+        XCTAssertTrue(mirror.mirrorKey.hasPrefix(EventMirrorKeyPolicy.localOpaquePrefix))
+        XCTAssertTrue(EventMirrorKeyPolicy.isValidCloudKitRecordName(mirror.mirrorKey))
+        XCTAssertFalse(mirror.mirrorKey.contains("秘密"))
+        XCTAssertFalse(mirror.mirrorKey.contains("998877"))
+        XCTAssertEqual(mirror.title, "Busy")
+    }
+
+    func testSanitizedRecordNamePreservesValidLegacyNamesAndHashesInvalidOnes() {
+        XCTAssertEqual(
+            EventMirrorKeyPolicy.sanitizedRecordName("work:event-1:1800", ownerMemberID: "_me"),
+            "work:event-1:1800"
+        )
+        XCTAssertEqual(
+            EventMirrorKeyPolicy.sanitizedRecordName("mac:work:event-1:1800", ownerMemberID: "_me"),
+            "mac:work:event-1:1800"
+        )
+
+        let invalidNames = [
+            "_leading-underscore",
+            "cal:中文事件:1800",
+            String(repeating: "x", count: 256),
+            ""
+        ]
+        for bad in invalidNames {
+            let safe = EventMirrorKeyPolicy.sanitizedRecordName(bad, ownerMemberID: "_me")
+            XCTAssertTrue(safe.hasPrefix(EventMirrorKeyPolicy.fallbackOpaquePrefix), bad)
+            XCTAssertTrue(EventMirrorKeyPolicy.isValidCloudKitRecordName(safe), bad)
+        }
+    }
+
+    func testSameExternalIDMatchesAcrossOwnDevicesAndIsolatesPartner() {
+        let onPhone = makeEvent(id: "phone-ev", calendar: "phone-cal", external: "HOLIDAY-2026")
+        let onMac = makeEvent(id: "mac-ev", calendar: "mac-cal", external: "HOLIDAY-2026")
+        let partnerCopy = makeEvent(id: "partner-ev", calendar: "partner-cal", external: "HOLIDAY-2026")
+
+        let phoneName = EventMirrorKeyPolicy.defaultRecordName(for: onPhone, ownerMemberID: "_me")
+        let macName = EventMirrorKeyPolicy.defaultRecordName(for: onMac, ownerMemberID: "_me")
+        let partnerName = EventMirrorKeyPolicy.defaultRecordName(for: partnerCopy, ownerMemberID: "_partner")
+
+        XCTAssertEqual(phoneName, macName)
+        XCTAssertNotEqual(phoneName, partnerName)
+    }
+
+    func testDefaultRecordNamesPreservesExistingShadowPrimaryOwnerWhenEarlierCalendarAdded() {
+        let work = makeEvent(id: "w1", calendar: "work-cal", calendarTitle: "Work", external: "UID-1")
+        let family = makeEvent(id: "f1", calendar: "family-cal", calendarTitle: "Family", external: "UID-1")
+        let primary = EventMirrorKeyPolicy.defaultRecordName(for: work, ownerMemberID: "_me")
+        let existingWorkShadow = LocalEventShadow(
+            id: primary,
+            localEventIdentifier: work.eventIdentifier,
+            calendarIdentifier: work.calendarIdentifier,
+            occurrenceStartDate: work.occurrenceStartDate,
+            fingerprint: EventMirrorKeyPolicy.fingerprint(for: work),
+            cloudKitRecordName: primary,
+            lastUploadedAt: Date(timeIntervalSince1970: 2_000),
+            isTombstone: false
+        )
+
+        let defaults = EventMirrorKeyPolicy.defaultRecordNames(
+            for: [family, work],
+            ownerMemberID: "_me",
+            existingShadows: [existingWorkShadow]
+        )
+
+        XCTAssertEqual(defaults[EventMirrorKeyPolicy.makeMirrorKey(for: work)], primary)
+        let familyDefault = defaults[EventMirrorKeyPolicy.makeMirrorKey(for: family)]
+        XCTAssertNotEqual(familyDefault, primary)
+        XCTAssertTrue(familyDefault?.hasPrefix(EventMirrorKeyPolicy.localOpaquePrefix) == true)
+    }
+
+    func testLegacyMacPrefixedMirrorRecoveredFromNameBookWithoutShadows() {
+        let moved = makeEvent(id: "ev-1", calendar: "mac-cal", start: 5_400)
+        let legacyMacKey = "mac:mac-cal:ev-1:1800"
+        let legacyMirror = EventMirror(
+            id: legacyMacKey,
+            ownerMemberID: "_me",
+            mirrorKey: legacyMacKey,
+            sourceCalendarID: "mac-cal",
+            sourceCalendarTitle: "Work",
+            occurrenceStartDate: Date(timeIntervalSince1970: 1_800),
+            startDate: Date(timeIntervalSince1970: 1_800),
+            endDate: Date(timeIntervalSince1970: 5_400),
+            isAllDay: false,
+            timeZoneIdentifier: "Asia/Shanghai",
+            title: "Meeting",
+            location: nil,
+            notes: nil,
+            urlString: nil,
+            calendarColorHex: "#3A86FF",
+            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            deletedAt: nil,
+            cloudKitRecordName: legacyMacKey
+        )
+        let defaults = EventMirrorKeyPolicy.defaultRecordNames(for: [moved], ownerMemberID: "_me")
+        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
+            [moved],
+            existingShadows: [],
+            existingMirrors: [legacyMirror],
+            defaultRecordNames: defaults
+        )
+        XCTAssertEqual(kept[EventMirrorKeyPolicy.makeMirrorKey(for: moved)], legacyMacKey)
+    }
+
+    func testExactOccurrenceLocalOnlyLegacyTombstoneRevivesOnUnhideOrUndoDelete() {
+        let localOnly = makeEvent(id: "local-1", calendar: "on-my-iphone", external: nil, start: 1_800)
+        let legacyKey = EventMirrorKeyPolicy.makeMirrorKey(for: localOnly)
+        let tombstoneShadow = LocalEventShadow(
+            id: legacyKey,
+            localEventIdentifier: localOnly.eventIdentifier,
+            calendarIdentifier: localOnly.calendarIdentifier,
+            occurrenceStartDate: localOnly.occurrenceStartDate,
+            fingerprint: EventMirrorKeyPolicy.fingerprint(for: localOnly),
+            cloudKitRecordName: legacyKey,
+            lastUploadedAt: Date(timeIntervalSince1970: 2_000),
+            isTombstone: true
+        )
+        let defaults = EventMirrorKeyPolicy.defaultRecordNames(
+            for: [localOnly],
+            ownerMemberID: "_me",
+            existingShadows: [tombstoneShadow]
+        )
+        let kept = EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
+            [localOnly],
+            existingShadows: [tombstoneShadow],
+            existingMirrors: [],
+            defaultRecordNames: defaults
+        )
+        XCTAssertEqual(kept[legacyKey], legacyKey)
     }
 }

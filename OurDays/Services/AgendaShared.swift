@@ -23,46 +23,29 @@ enum AgendaShared {
         #endif
     }
 
-    // Pre-render local clock ticks for one hour. Keep event boundaries and
-    // terminate with a hidden entry even if WidgetKit misses the reload.
+    /// Request more local clock ticks after 50 minutes. Even if the system
+    /// delays that request, retain the separately planned event boundaries.
     static func schedule(_ plan: WidgetAgendaStore.Plan) -> (frames: [WidgetAgendaStore.Frame], reload: Date?) {
         let boundaries = plan.frames
-        guard let start = boundaries.first?.date, plan.publication != nil else {
+        guard let start = boundaries.first?.date, let publication = plan.publication else {
             return (boundaries, plan.timeline.reloadAfter)
         }
-        let horizon = start.addingTimeInterval(3600)
-        // A timeline can end earlier when it exhausts its entry budget or the
-        // source expires. Keep that terminal state even exactly at the horizon.
-        let terminal: WidgetAgendaStore.Frame? = boundaries.last.flatMap { frame in
-            frame.publication == nil && frame.date <= horizon ? frame : nil
-        }
-        let cutoff = terminal?.date ?? horizon
+        // Keep a bounded number of minute and sub-minute ticks. They may
+        // never displace an event boundary or end the timeline.
+        var remainingTicks = 120
         var frames: [WidgetAgendaStore.Frame] = []
         for (index, frame) in boundaries.enumerated() {
-            if frame.date >= cutoff { break }
-            guard let publication = frame.publication else {
-                frames.append(frame)
-                return (frames, plan.timeline.reloadAfter)
-            }
-            // Even a delayed re-render of an earlier tick must respect the
-            // terminal frame, without shortening the underlying data lease.
-            frames.append(.init(date: frame.date, publication: publication, reason: nil, concealAt: cutoff))
-            let next = index + 1 < boundaries.count ? min(boundaries[index + 1].date, cutoff) : cutoff
-            for tick in plan.timeline.entries[index].displayTicks(before: next) {
-                frames.append(.init(date: tick, publication: publication, reason: nil, concealAt: cutoff))
-            }
+            frames.append(frame)
+            guard remainingTicks > 0, frame.publication != nil else { continue }
+            let end = frame.date.addingTimeInterval(Double(remainingTicks + 1) * 60)
+            let ticks = plan.timeline.entries[index].displayTicks(before: end).prefix(remainingTicks)
+            remainingTicks -= ticks.count
+            frames.append(contentsOf: ticks.map { .init(date: $0, publication: publication, reason: nil) })
         }
-        frames.append(terminal ?? .placeholder(at: cutoff))
-        if cutoff < horizon {
-            // A dense agenda can exhaust the entry budget seconds after its
-            // last event starts. Give the request time without moving the
-            // hidden frame or adding a reload to a naturally expired lease.
-            let span = cutoff.timeIntervalSince(start)
-            guard let reload = plan.timeline.reloadAfter, span > 600 else {
-                return (frames, plan.timeline.reloadAfter)
-            }
-            return (frames, min(reload, cutoff.addingTimeInterval(-min(600, span / 2))))
+        let request = start.addingTimeInterval(3000)
+        if let last = boundaries.last, last.publication == nil, last.date <= request {
+            return (frames, plan.timeline.reloadAfter)
         }
-        return (frames, min(plan.timeline.reloadAfter ?? horizon, horizon.addingTimeInterval(-600)))
+        return (frames, min(request, plan.timeline.reloadAfter ?? request))
     }
 }

@@ -11,13 +11,14 @@ This document explains where OurDays stores your data, what happens on updates, 
 Your data lives in only two places — **no independent server ever touches it, and the developer cannot see anyone's data**:
 
 - **Your own Apple iCloud private database**:
-  - `CoupleSpace` zone: stores your mirrored calendar events (`EventMirror`), profile (`MemberProfile`), shared interactions (`EventInvitation`, `EventComment`, `PartnerNudge`), and root record `couple-space-root`. One `CKShare` exposes this zone read-only to your paired partner; your partner can only write back responses directed at you (comments on your events, invitation/history replies, and lightweight `PartnerNudge` push records).
-  - `OwnDevices` zone: stores an unshared `OwnSettings` record that relays your personal preferences (partner note & avatar override, selected calendars, global default visibility, language, pairing day) strictly across devices signed into **your own Apple ID** (such as your iPhone and Mac). **Your partner cannot read this zone.**
+  - `CoupleSpace` zone: stores your mirrored calendar events (`EventMirror`), nickname and avatar (`MemberProfile`; a time zone is added only after you turn on "Follow device time zone" or fix one by hand; turning it off keeps the last zone, marked as turned off; after you change partners it is not sent to the new one automatically, and a zone already written is cleared), shared interactions (`EventInvitation`, `EventComment`, `PartnerNudge`), and root record `couple-space-root`. One `CKShare` exposes this zone read-only to your paired partner; your partner can only write back responses directed at you (comments on your events, invitation/history replies, and lightweight `PartnerNudge` push records).
+  - `OwnDevices` zone: stores an unshared `OwnSettings` record that relays your personal preferences (partner note & avatar override, selected calendars, global default visibility, language, pairing day, whether your time zone is followed, fixed or not shared) strictly across devices signed into **your own Apple ID** (such as your iPhone and Mac). **Your partner cannot read this zone.**
 - **On-device local cache**: SwiftData is used purely as a local cache (`cloudKitDatabase: .none`), with settings and pairing state in `UserDefaults`.
 
 **About your system calendars & visibility**:
 
 - OurDays reads only the calendars you explicitly select through EventKit (whether iCloud, Google, Outlook, or local calendars). It uploads no calendar credentials and never modifies your existing system calendar events.
+- When you deselect a calendar, the next sync takes back the events it had shared: your partner no longer sees them, and their title, location, notes and URL are cleared from the iCloud record. Selecting it again brings the events and their comments back; after 30 days the withdrawn records and their comments are deleted for good.
 - The only writes to Apple Calendar happen when you tap "+" to create a new event or accept an invitation from your partner.
 - Sharing visibility is a **global 4-level setting** (**Us → What partner can see**): **Full details / Title + location / Busy only / Hidden**, applied across all calendars you choose to share.
 

@@ -76,7 +76,7 @@ for field in ___recordID requesterMemberID ownerMemberID requestedStartDate requ
   require_schema_field "CalendarAccessRequest" "$field"
 done
 
-for field in ___recordID ownerMemberID pairingID displayName updatedAt; do
+for field in ___recordID ownerMemberID pairingID displayName updatedAt timeZoneIdentifier timeZoneReportedAt; do
   require_schema_field "MemberProfile" "$field"
 done
 

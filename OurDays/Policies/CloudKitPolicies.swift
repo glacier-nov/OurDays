@@ -295,8 +295,15 @@ enum CloudKitSharedDatabaseImportPolicy {
             .filter { $0.zoneName == expectedZoneName }
     }
 
-    static func importableMirrors(_ mirrors: [EventMirror], currentMemberID: String) -> [EventMirror] {
-        mirrors.filter { $0.ownerMemberID != currentMemberID }
+    static func importableMirrors(
+        _ mirrors: [EventMirror],
+        currentMemberID: String,
+        excludingMirrorKeys: Set<String> = []
+    ) -> [EventMirror] {
+        mirrors.filter { mirror in
+            mirror.ownerMemberID != currentMemberID
+                && !excludingMirrorKeys.contains(mirror.mirrorKey)
+        }
     }
 
     static func identifiedMirrors(_ mirrors: [EventMirror], sharedOwnerID: String) -> [EventMirror] {
@@ -486,6 +493,16 @@ enum CloudKitShareRacePolicy {
         default:
             return false
         }
+    }
+}
+
+enum CloudKitErrorCodePolicy {
+    /// Whether CloudKit answered with `code`, for the whole request or for one record of it.
+    static func contains(_ code: CKError.Code, in error: Error) -> Bool {
+        guard let ckError = error as? CKError else { return false }
+        if ckError.code == code { return true }
+        guard ckError.code == .partialFailure else { return false }
+        return ckError.partialErrorsByItemID?.values.contains { ($0 as? CKError)?.code == code } ?? false
     }
 }
 

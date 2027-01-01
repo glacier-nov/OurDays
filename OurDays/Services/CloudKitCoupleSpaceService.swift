@@ -107,6 +107,31 @@ final class CloudKitZoneReadiness: @unchecked Sendable {
     }
 }
 
+/// Set once this launch's environment refused the time zone fields of `MemberProfile`
+/// (Production not deployed yet), so no later sync tries them again.
+final class MemberProfileZoneSchemaGate: @unchecked Sendable {
+    static let shared = MemberProfileZoneSchemaGate()
+
+    private let lock = NSLock()
+    private var rejected = false
+
+    var isRejected: Bool { lock.withLock { rejected } }
+
+    func markRejected() { lock.withLock { rejected = true } }
+}
+
+struct MemberProfileSyncResult {
+    /// The nickname and avatar another device of mine saved later, for the caller to adopt.
+    var newerCloudProfile: CloudKitMemberProfile?
+    var zone: OwnZoneReportOutcome
+}
+
+enum ZoneSyncReminderResult {
+    case sent
+    case alreadySentToday
+    case failed(Error)
+}
+
 /// One piece of CloudKit work started before the user asks for it, handed over when
 /// they do. Used for my own invite link: it takes several round trips to make, and
 /// Apple's accept of the partner's link leaves seconds of waiting to make it in.
@@ -135,6 +160,24 @@ final class ShareCalPrewarm<Value: Sendable> {
 
     func discard() {
         pending = nil
+    }
+}
+
+/// Waits for work that ignores cancellation, but never longer than `limit`; the work itself
+/// goes on. A task group can't do this: it waits for all of its children.
+enum ShareCalBoundedWait {
+    static func finish(_ work: Task<Void, Never>, within limit: Duration) async {
+        let (ended, continuation) = AsyncStream.makeStream(of: Never.self)
+        Task {
+            await work.value
+            continuation.finish()
+        }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            continuation.finish()
+        }
+        for await _ in ended {}
+        timer.cancel()
     }
 }
 
@@ -177,7 +220,6 @@ final class CloudKitCoupleSpaceService {
     let container: CKContainer
     let zoneID: CKRecordZone.ID
     private let zoneChanges = ZoneChangeFeed()
-    let widgetWrites = WidgetWriteFence()
 
     init(container: CKContainer = CKContainer.default()) {
         self.container = container
@@ -322,8 +364,6 @@ final class CloudKitCoupleSpaceService {
     }
 
     func stopSharing(ownerMemberID: String) async throws {
-        widgetWrites.begin()
-        defer { widgetWrites.end() }
         cloudKitSharingInfo("stopSharing begin ownerMemberIDPresent=\((!ownerMemberID.isEmpty).description)")
         try await ensureZone()
         let rootRecordID = CloudKitShareHierarchyPolicy.rootRecordID(zoneID: zoneID)
@@ -481,7 +521,6 @@ final class CloudKitCoupleSpaceService {
     func deleteICloudData(ownerMemberID: String) async throws {
         cloudKitSharingInfo("deleteICloudData begin ownerMemberIDPresent=\((!ownerMemberID.isEmpty).description)")
         try await stopSharing(ownerMemberID: ownerMemberID)
-        // Sharing has ended even if a later zone deletion fails.
         await MainActor.run { LiveAgenda.shared?.invalidate(.unpaired) }
         try await deletePrivateZone()
         // Also leave every accepted share; otherwise the membership stays in
@@ -537,8 +576,6 @@ final class CloudKitCoupleSpaceService {
     }
 
     func acceptShare(metadata: CKShare.Metadata) async throws {
-        widgetWrites.begin()
-        defer { widgetWrites.end() }
         let containerIdentifier = metadata.containerIdentifier
         cloudKitSharingInfo("acceptShare begin container=\(containerIdentifier)")
         guard !CloudKitShareAccessRequestPolicy.isUninvitedStub(
@@ -1122,8 +1159,6 @@ final class CloudKitCoupleSpaceService {
             cloudKitSharingInfo("saveMirrorsForSync skipped; no mirrors")
             return
         }
-        widgetWrites.begin()
-        defer { widgetWrites.end() }
 
         let parentRecordID = CloudKitShareHierarchyPolicy.rootRecordID(zoneID: zoneID)
         let existingRecordsByID = try await fetchRecordsForUpsertIfPresent(
@@ -1131,7 +1166,7 @@ final class CloudKitCoupleSpaceService {
         )
         var records: [CKRecord] = []
         for mirror in mirrors {
-            let recordName = mirror.cloudKitRecordName ?? mirror.mirrorKey
+            let recordName = EventMirrorRecordMapper.recordName(for: mirror)
             let recordID = CKRecord.ID(recordName: recordName, zoneID: zoneID)
             records.append(
                 EventMirrorRecordMapper.record(
@@ -1157,14 +1192,12 @@ final class CloudKitCoupleSpaceService {
 
     func deleteMirrorsForSync(_ mirrors: [EventMirror]) async throws {
         let recordIDs = mirrors.map { mirror in
-            CKRecord.ID(recordName: mirror.cloudKitRecordName ?? mirror.mirrorKey, zoneID: zoneID)
+            CKRecord.ID(recordName: EventMirrorRecordMapper.recordName(for: mirror), zoneID: zoneID)
         }
         guard !recordIDs.isEmpty else {
             cloudKitSharingInfo("deleteMirrorsForSync skipped; no mirrors")
             return
         }
-        widgetWrites.begin()
-        defer { widgetWrites.end() }
 
         cloudKitSharingInfo("deleteMirrorsForSync deleting records=\(recordIDs.map(\.recordName).joined(separator: ","))")
         for batch in CloudKitBatchSizePolicy.batches(recordIDs) {
@@ -1187,42 +1220,90 @@ final class CloudKitCoupleSpaceService {
     /// Saves my MemberProfile unless the copy in the cloud is the newer edit (made on
     /// another device of the same Apple ID); then nothing is written and that copy is
     /// returned for the caller to adopt (`OwnMemberProfileMergePolicy`).
+    ///
+    /// `zoneReport` decides about my time zone from the one the cloud holds (calendar-ux-fixes
+    /// decision 0008). A zone to write travels in the same save as the nickname and avatar.
+    /// With none to write, those are saved exactly as without it.
     @discardableResult
     func saveMemberProfileForSync(
         ownerMemberID: String,
         displayName: String,
         avatar: MemberAvatar? = nil,
-        localUpdatedAt: Date? = nil
-    ) async throws -> CloudKitMemberProfile? {
+        localUpdatedAt: Date? = nil,
+        zoneReport: (@Sendable (ZoneReport?) -> OwnZoneReportPolicy.Decision)? = nil
+    ) async throws -> MemberProfileSyncResult {
         try await ensureZone()
         try await ensureShareRoot(ownerMemberID: ownerMemberID)
         let recordID = CKRecord.ID(
             recordName: MemberProfileRecordMapper.recordName(ownerMemberID: ownerMemberID),
             zoneID: zoneID
         )
-        let cloudProfile = try await fetchRecordForUpsertIfPresent(with: recordID, database: privateDatabase)
-            .flatMap { try? MemberProfileRecordMapper.memberProfile(from: $0) }
-        switch OwnMemberProfileMergePolicy.decide(
+        let existing = try await fetchRecordForUpsertIfPresent(with: recordID, database: privateDatabase)
+        let cloudProfile = existing.flatMap { try? MemberProfileRecordMapper.memberProfile(from: $0) }
+        let profileDecision = OwnMemberProfileMergePolicy.decide(
             localDisplayName: displayName,
             localAvatar: avatar,
             localUpdatedAt: localUpdatedAt,
             cloud: cloudProfile
-        ) {
-        case .unchanged:
-            cloudKitSharingInfo("saveMemberProfileForSync skipped; cloud copy matches")
-            return nil
-        case .adoptCloud(let newer):
-            cloudKitSharingInfo("saveMemberProfileForSync skipped; cloud copy is newer updatedAt=\(newer.updatedAt)")
-            return newer
-        case .upload:
-            break
-        }
+        )
         let profile = CloudKitMemberProfile(
             ownerMemberID: ownerMemberID,
             displayName: displayName,
             updatedAt: localUpdatedAt ?? .now,
             avatar: avatar
         )
+
+        var zone = OwnZoneReportOutcome.notEvaluated
+        if let zoneReport {
+            zone = .deferred
+            if !MemberProfileZoneSchemaGate.shared.isRejected {
+                let cloudZone = existing.flatMap(MemberProfileRecordMapper.zoneReport(from:))
+                let decision = zoneReport(cloudZone)
+                // The report comes first: building the upload record changes `existing`, which
+                // must stay untouched when there is no zone to write.
+                // Never a new record without a nickname: it would break the partner's sync.
+                let report = OwnZoneReportPolicy.report(for: decision, cloud: cloudZone, now: .now)
+                if report != nil || decision == .clear,
+                   let record = profileDecision == .upload
+                    ? MemberProfileRecordMapper.record(
+                        from: profile,
+                        zoneID: zoneID,
+                        parentRecordID: CloudKitShareHierarchyPolicy.rootRecordID(zoneID: zoneID),
+                        existingRecord: existing
+                    )
+                    : existing {
+                    do {
+                        try await saveOwnZone(report, on: record)
+                        zone = .settled(cloudAfter: report, decision: decision)
+                        if profileDecision == .upload {
+                            // The nickname and avatar went with it.
+                            return MemberProfileSyncResult(newerCloudProfile: nil, zone: zone)
+                        }
+                    } catch {
+                        cloudKitSharingInfo("saveMemberProfileForSync zone not saved error=\(describeCloudKitFailure(error))")
+                        if CloudKitErrorCodePolicy.contains(.invalidArguments, in: error) {
+                            // The environment has no zone fields: keep the rest syncing below.
+                            MemberProfileZoneSchemaGate.shared.markRejected()
+                        } else if profileDecision == .upload {
+                            throw error
+                        }
+                    }
+                } else if decision == .keep {
+                    zone = .settled(cloudAfter: cloudZone, decision: decision)
+                }
+            }
+        }
+
+        switch profileDecision {
+        case .unchanged:
+            cloudKitSharingInfo("saveMemberProfileForSync skipped; cloud copy matches")
+            return MemberProfileSyncResult(newerCloudProfile: nil, zone: zone)
+        case .adoptCloud(let newer):
+            cloudKitSharingInfo("saveMemberProfileForSync skipped; cloud copy is newer updatedAt=\(newer.updatedAt)")
+            return MemberProfileSyncResult(newerCloudProfile: newer, zone: zone)
+        case .upload:
+            break
+        }
         do {
             try await saveMemberProfilesForSync([profile], in: zoneID, database: privateDatabase)
         } catch where MemberProfileAvatarSchemaFallbackPolicy.shouldRetryWithoutAvatar(error: error, profile: profile) {
@@ -1233,7 +1314,62 @@ final class CloudKitCoupleSpaceService {
             profileWithoutAvatar.avatar = nil
             try await saveMemberProfilesForSync([profileWithoutAvatar], in: zoneID, database: privateDatabase)
         }
-        return nil
+        return MemberProfileSyncResult(newerCloudProfile: nil, zone: zone)
+    }
+
+    /// Nil empties the zone fields.
+    private func saveOwnZone(_ report: ZoneReport?, on record: CKRecord) async throws {
+        if let report {
+            MemberProfileRecordMapper.applyZoneReport(report, to: record)
+        } else {
+            MemberProfileRecordMapper.clearZoneReport(on: record)
+        }
+        guard !record.changedKeys().isEmpty else { return }
+        cloudKitSharingInfo("saveMemberProfileForSync saving with zone keys=\(record.changedKeys().sorted())")
+        _ = try await modifyRecords(
+            saving: [record],
+            deleting: [],
+            savePolicy: .changedKeys,
+            atomically: false,
+            database: privateDatabase
+        )
+    }
+
+    /// Takes my zone out of my MemberProfile, so whoever joins my share next doesn't read
+    /// what was meant for the last partner (calendar-ux-fixes decision 0008). The next sync
+    /// would do it too; this only does it sooner. Nothing to clear is not a failure.
+    func clearOwnZoneReport(ownerMemberID: String) async throws {
+        guard !MemberProfileZoneSchemaGate.shared.isRejected else { return }
+        let recordID = CKRecord.ID(
+            recordName: MemberProfileRecordMapper.recordName(ownerMemberID: ownerMemberID),
+            zoneID: zoneID
+        )
+        var mayRetry = true
+        while true {
+            do {
+                guard let record = try await fetchRecordForUpsertIfPresent(with: recordID, database: privateDatabase),
+                      MemberProfileRecordMapper.clearZoneReport(on: record) else { return }
+                try Task.checkCancellation()
+                _ = try await modifyRecords(
+                    saving: [record],
+                    deleting: [],
+                    savePolicy: .ifServerRecordUnchanged,
+                    atomically: false,
+                    database: privateDatabase
+                )
+                cloudKitSharingInfo("clearOwnZoneReport succeeded")
+                return
+            } catch {
+                if CloudKitRecordQueryFailurePolicy.isMissingZone(error)
+                    || CloudKitErrorCodePolicy.contains(.unknownItem, in: error) { return }
+                // Another device of mine changed the record in between: look once more.
+                guard mayRetry, CloudKitErrorCodePolicy.contains(.serverRecordChanged, in: error) else {
+                    cloudKitSharingInfo("clearOwnZoneReport failed error=\(describeCloudKitFailure(error))")
+                    throw error
+                }
+                mayRetry = false
+            }
+        }
     }
 
     @MainActor
@@ -1241,8 +1377,6 @@ final class CloudKitCoupleSpaceService {
         _ invitation: EventInvitation,
         currentMemberID: String
     ) async throws {
-        widgetWrites.begin()
-        defer { widgetWrites.end() }
         switch CloudKitInvitationWritePolicy.destination(
             creatorMemberID: invitation.creatorMemberID,
             currentMemberID: currentMemberID
@@ -1279,35 +1413,63 @@ final class CloudKitCoupleSpaceService {
     ) async {
         guard let nudge else { return }
         do {
-            let partnerZoneID: CKRecordZone.ID
-            if let knownPartnerZoneID {
-                partnerZoneID = knownPartnerZoneID
-            } else {
-                partnerZoneID = try await acceptedSharedZoneID(ownerMemberID: partnerMemberID)
-            }
-            let record = CKRecord(
-                recordType: PartnerNudgePolicy.recordType,
-                recordID: CKRecord.ID(
-                    recordName: PartnerNudgePolicy.recordName(kind: nudge.kind, subjectID: nudge.subjectID),
-                    zoneID: partnerZoneID
-                )
-            )
-            CloudKitShareHierarchyPolicy.attach(
-                record,
-                toShareRoot: CloudKitShareHierarchyPolicy.rootRecordID(zoneID: partnerZoneID)
-            )
-            record[PartnerNudgePolicy.kindKey] = nudge.kind.rawValue as CKRecordValue
-            record[PartnerNudgePolicy.textKey] = nudge.text as CKRecordValue
-            _ = try await modifyRecords(
-                saving: [record],
-                deleting: [],
-                savePolicy: .ifServerRecordUnchanged,
-                atomically: false,
-                database: sharedDatabase
-            )
-            cloudKitSharingInfo("sendNudge saved record=\(record.recordID.recordName) zoneOwner=\(partnerZoneID.ownerName)")
+            try await saveNudge(nudge, partnerMemberID: partnerMemberID, knownPartnerZoneID: knownPartnerZoneID)
         } catch {
             cloudKitSharingInfo("sendNudge skipped kind=\(nudge.kind.rawValue) error=\(describeCloudKitFailure(error))")
+        }
+    }
+
+    @MainActor
+    private func saveNudge(
+        _ nudge: PartnerNudge,
+        partnerMemberID: String,
+        knownPartnerZoneID: CKRecordZone.ID?
+    ) async throws {
+        let partnerZoneID: CKRecordZone.ID
+        if let knownPartnerZoneID {
+            partnerZoneID = knownPartnerZoneID
+        } else {
+            partnerZoneID = try await acceptedSharedZoneID(ownerMemberID: partnerMemberID)
+        }
+        let record = CKRecord(
+            recordType: PartnerNudgePolicy.recordType,
+            recordID: CKRecord.ID(
+                recordName: PartnerNudgePolicy.recordName(kind: nudge.kind, subjectID: nudge.subjectID),
+                zoneID: partnerZoneID
+            )
+        )
+        CloudKitShareHierarchyPolicy.attach(
+            record,
+            toShareRoot: CloudKitShareHierarchyPolicy.rootRecordID(zoneID: partnerZoneID)
+        )
+        record[PartnerNudgePolicy.kindKey] = nudge.kind.rawValue as CKRecordValue
+        record[PartnerNudgePolicy.textKey] = nudge.text as CKRecordValue
+        _ = try await modifyRecords(
+            saving: [record],
+            deleting: [],
+            savePolicy: .ifServerRecordUnchanged,
+            atomically: false,
+            database: sharedDatabase
+        )
+        cloudKitSharingInfo("sendNudge saved record=\(record.recordID.recordName) zoneOwner=\(partnerZoneID.ownerName)")
+    }
+
+    /// Asks the partner to open the app so their time zone is reported again. I pressed a
+    /// button for this one, so unlike the other nudges a failure is reported back.
+    @MainActor
+    func sendTimeZoneSyncReminder(partnerMemberID: String, now: Date = .now) async -> ZoneSyncReminderResult {
+        do {
+            try await saveNudge(
+                PartnerNudgePolicy.timeZoneSyncNudge(now: now),
+                partnerMemberID: partnerMemberID,
+                knownPartnerZoneID: nil
+            )
+            return .sent
+        } catch where CloudKitErrorCodePolicy.contains(.serverRecordChanged, in: error) {
+            return .alreadySentToday
+        } catch {
+            cloudKitSharingInfo("sendTimeZoneSyncReminder failed error=\(describeCloudKitFailure(error))")
+            return .failed(error)
         }
     }
 
@@ -1340,8 +1502,6 @@ final class CloudKitCoupleSpaceService {
         _ request: CalendarAccessRequest,
         currentMemberID: String
     ) async throws {
-        widgetWrites.begin()
-        defer { widgetWrites.end() }
         switch CloudKitAccessRequestWritePolicy.destination(
             for: request,
             currentMemberID: currentMemberID
@@ -1585,9 +1745,9 @@ final class CloudKitCoupleSpaceService {
         }
     }
 
-    /// The user's own EventMirror records, read from their private zone. Used only by
-    /// the reinstall reconciliation (`OwnMirrorReconciliationPolicy`): the regular sync
-    /// never reads its own zone because the local shadows already know what is there.
+    /// The user's own EventMirror records, read incrementally from their private zone
+    /// via `ZoneChangeFeed` on every device before key resolution and adoption
+    /// (pairing-sync-integrity decision 0025).
     func fetchOwnEventMirrors(currentMemberID: String) async throws -> [EventMirror] {
         let records: [CKRecord]
         do {
@@ -1606,49 +1766,28 @@ final class CloudKitCoupleSpaceService {
         return OwnMirrorReconciliationPolicy.ownedMirrors(mirrors, currentMemberID: currentMemberID)
     }
 
-    /// My own records for these stable keys (live or deleted), found by query instead of
-    /// reading the whole zone: what the iPhone asks before starting a record for an event
-    /// a Mac of mine may have uploaded already (`OwnRecordAdoptionPolicy`).
-    func fetchOwnEventMirrors(stableKeys: Set<String>, currentMemberID: String) async throws -> [EventMirror] {
-        let keys = stableKeys.filter { !$0.isEmpty }.sorted()
-        guard !keys.isEmpty else { return [] }
-        var records: [CKRecord] = []
-        do {
-            for batch in CloudKitBatchSizePolicy.batches(keys, size: 100) {
-                let query = CKQuery(
-                    recordType: EventMirrorRecordMapper.recordType,
-                    predicate: NSPredicate(format: "%K IN %@", EventMirrorRecordMapper.Key.stableKey, batch)
-                )
-                var page = try await privateDatabase.records(
-                    matching: query,
-                    inZoneWith: zoneID,
-                    desiredKeys: CloudKitForegroundQueryPolicy.desiredKeys(forRecordType: EventMirrorRecordMapper.recordType)
-                )
-                while true {
-                    records.append(contentsOf: page.matchResults.compactMap { try? $0.1.get() })
-                    guard let cursor = page.queryCursor else { break }
-                    page = try await privateDatabase.records(continuingMatchFrom: cursor)
-                }
-            }
-        } catch {
-            guard CloudKitRecordQueryFailurePolicy.isMissingZone(error) else {
-                cloudKitSharingError("fetchOwnEventMirrors(stableKeys:) failed error=\(describeCloudKitFailure(error))")
-                throw error
-            }
-            return []
-        }
-        let mirrors = try records.map { try EventMirrorRecordMapper.eventMirror(from: $0) }
-        cloudKitSharingInfo("fetchOwnEventMirrors(stableKeys:) keys=\(keys.count) records=\(mirrors.count)")
-        return OwnMirrorReconciliationPolicy.ownedMirrors(mirrors, currentMemberID: currentMemberID)
-    }
-
     /// Removes the previous partner's records from my private zone so they cannot be
     /// exposed through the next share (see `PartnerScopedDataPolicy`). Deletes the comments
     /// not authored by me and every invitation / history-access-request transport record.
-    /// A missing zone means there is nothing to clean.
+    /// Also takes out the zone I reported for them. Neither part stops the other; the first
+    /// failure is thrown once both ran.
     func purgeExPartnerRecordsFromPrivateZone(currentMemberID: String) async throws {
-        widgetWrites.begin()
-        defer { widgetWrites.end() }
+        var firstError: Error?
+        do {
+            try await clearOwnZoneReport(ownerMemberID: currentMemberID)
+        } catch {
+            firstError = error
+        }
+        do {
+            try await deleteExPartnerRecordsFromPrivateZone(currentMemberID: currentMemberID)
+        } catch {
+            firstError = firstError ?? error
+        }
+        if let firstError { throw firstError }
+    }
+
+    /// A missing zone means there is nothing to clean.
+    private func deleteExPartnerRecordsFromPrivateZone(currentMemberID: String) async throws {
         let commentRecords: [CKRecord]
         let invitationRecords: [CKRecord]
         do {
@@ -1691,6 +1830,37 @@ final class CloudKitCoupleSpaceService {
     }
 
     #if DEBUG
+    /// Test-harness only (`-ShareCalProbeOwnZone`): the raw zone fields of my MemberProfile.
+    func ownZoneFieldsForProbe(ownerMemberID: String) async -> String {
+        let recordID = CKRecord.ID(
+            recordName: MemberProfileRecordMapper.recordName(ownerMemberID: ownerMemberID),
+            zoneID: zoneID
+        )
+        do {
+            guard let record = try await fetchRecordForUpsertIfPresent(with: recordID, database: privateDatabase) else {
+                return "no MemberProfile"
+            }
+            return MemberProfileRecordMapper.Key.zoneKeys
+                .map { key in "\(key)=\(record[key].map { "\($0)" } ?? "none")" }
+                .joined(separator: " ")
+        } catch {
+            return CloudKitRecordQueryFailurePolicy.isMissingZone(error)
+                ? "no CoupleSpace zone" : "not read (\(describeCloudKitFailure(error)))"
+        }
+    }
+
+    /// Test-harness only (`-ShareCalTwins`): my live event records with this title, each as
+    /// `name#change tag`. A tag that stays the same means nobody wrote that record again.
+    func ownEventRecordsForProbe(title: String) async throws -> [String] {
+        try await fetchRecords(recordType: EventMirrorRecordMapper.recordType, in: zoneID, database: privateDatabase)
+            .filter {
+                $0[EventMirrorRecordMapper.Key.title] as? String == title
+                    && $0[EventMirrorRecordMapper.Key.deletedAt] as? Date == nil
+            }
+            .map { "\($0.recordID.recordName)#\($0.recordChangeTag ?? "none")" }
+            .sorted()
+    }
+
     /// Test-harness only (`-ShareCalPurgeSmokeTestData`): deletes EVERY comment and
     /// invitation / history-access-request record from my private zone, so a smoke run on
     /// the reused test accounts starts without the threads of earlier runs. Event mirrors
@@ -1803,8 +1973,6 @@ final class CloudKitCoupleSpaceService {
     }
 
     func deleteAcceptedSharedZones(ownerIDs: [String]) async throws {
-        widgetWrites.begin()
-        defer { widgetWrites.end() }
         let ownerIDSet = Set(ownerIDs.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })
         guard !ownerIDSet.isEmpty else { return }
         let zoneIDs = try await sharedCoupleSpaceZoneIDs()
@@ -2140,8 +2308,12 @@ final class CloudKitCoupleSpaceService {
     }
 
     /// One visible-push subscription per nudge kind on my private database (notifications
-    /// decision 0005): each kind has its own fixed title, the body is the nudge's `text`.
-    func configureNudgeSubscriptions(titles: [PartnerNudgeKind: String]) async throws {
+    /// decision 0005): each kind has its own fixed title, the body is the nudge's `text`
+    /// unless `bodies` fixes that too, so the receiver reads it in their own language.
+    func configureNudgeSubscriptions(
+        titles: [PartnerNudgeKind: String],
+        bodies: [PartnerNudgeKind: String]
+    ) async throws {
         let subscriptions: [CKSubscription] = PartnerNudgeKind.allCases.compactMap { kind in
             guard let title = titles[kind] else { return nil }
             let subscription = CKQuerySubscription(
@@ -2153,8 +2325,12 @@ final class CloudKitCoupleSpaceService {
             subscription.zoneID = zoneID
             let notificationInfo = CKSubscription.NotificationInfo()
             notificationInfo.title = title
-            notificationInfo.alertLocalizationKey = PartnerNudgePolicy.bodyFormatKey
-            notificationInfo.alertLocalizationArgs = PartnerNudgePolicy.bodyArgumentKeys
+            if let body = bodies[kind] {
+                notificationInfo.alertBody = body
+            } else {
+                notificationInfo.alertLocalizationKey = PartnerNudgePolicy.bodyFormatKey
+                notificationInfo.alertLocalizationArgs = PartnerNudgePolicy.bodyArgumentKeys
+            }
             notificationInfo.soundName = "default"
             subscription.notificationInfo = notificationInfo
             return subscription
@@ -2569,93 +2745,3 @@ private final class CloudKitRequestAccessErrors: @unchecked Sendable {
     }
 }
 #endif
-
-/// A request-local pair of full, merged zone snapshots. Never persist these
-/// records in the widget store or reconstruct coverage from a change token.
-struct WidgetZoneBatch {
-    struct Scope {
-        let viewer: String
-        let partner: String
-        let outgoingParticipants: Set<String>
-        let incomingOwners: Set<String>
-        let hasConflict: Bool
-        let calendars: Set<String>
-        let occurrenceWindows: [Range<Date>]
-
-        var isValid: Bool {
-            func known(_ id: String) -> Bool {
-                MemberIDPolicy.normalized(id) == id && id.hasPrefix("_") && id.count > 1
-            }
-            return known(viewer) && known(partner) && viewer != partner
-                && !hasConflict && outgoingParticipants == [partner] && incomingOwners == [partner]
-                && !calendars.isEmpty && calendars.allSatisfy { MemberIDPolicy.normalized($0) == $0 }
-                && !occurrenceWindows.isEmpty && occurrenceWindows.allSatisfy { !$0.isEmpty }
-        }
-    }
-
-    enum Failure: Error { case incompleteRead, ambiguousRecord }
-
-    let scope: Scope
-    let personal: ZoneChangeFeed.Read
-    let shared: ZoneChangeFeed.Read
-
-    init(scope: Scope, personal: ZoneChangeFeed.Read, shared: ZoneChangeFeed.Read) throws {
-        let name = CloudKitCoupleSpaceService.zoneName
-        guard scope.isValid,
-              personal.zoneID == CKRecordZone.ID(zoneName: name),
-              shared.zoneID == CKRecordZone.ID(zoneName: name, ownerName: scope.partner),
-              personal.quality.isComplete(account: scope.viewer, expected: .personal),
-              shared.quality.isComplete(account: scope.viewer, expected: .shared(owner: scope.partner)),
-              personal.records.allSatisfy({ $0.recordID.zoneID == personal.zoneID }),
-              shared.records.allSatisfy({ $0.recordID.zoneID == shared.zoneID })
-        else { throw Failure.incompleteRead }
-        self.scope = scope
-        self.personal = personal
-        self.shared = shared
-    }
-
-    private func mirrors(_ read: ZoneChangeFeed.Read) throws -> [EventMirror] {
-        try read.records.filter { $0.recordType == EventMirrorRecordMapper.recordType }
-            .map { try EventMirrorRecordMapper.eventMirror(from: $0) }
-    }
-
-    private func invitations(_ read: ZoneChangeFeed.Read) throws -> [EventInvitation] {
-        try read.records.filter {
-            $0.recordType == InvitationRecordMapper.recordType && !CalendarAccessRequestRecordMapper.isTransportRecord($0)
-        }.map { try InvitationRecordMapper.invitation(from: $0) }
-    }
-
-    func checkedMirrors(_ read: ZoneChangeFeed.Read, owner: String) throws -> [EventMirror] {
-        for record in read.records where record.recordType == EventMirrorRecordMapper.recordType {
-            typealias Key = EventMirrorRecordMapper.Key
-            guard record[Key.isAllDay] is NSNumber,
-                  record[Key.deletedAt] == nil || record[Key.deletedAt] is Date
-            else { throw Failure.ambiguousRecord }
-        }
-        let events = try mirrors(read)
-        guard events.allSatisfy({ $0.ownerMemberID == owner }) else { throw Failure.ambiguousRecord }
-        return events
-    }
-
-    func checkedInvitations(local: [EventInvitation]) throws -> [EventInvitation] {
-        let own = try invitations(personal)
-        let other = try invitations(shared)
-        guard own.allSatisfy({ $0.creatorMemberID == scope.viewer && $0.inviteeMemberID == scope.partner }),
-              other.allSatisfy({ $0.creatorMemberID == scope.partner && $0.inviteeMemberID == scope.viewer }),
-              (own + other).allSatisfy({ InvitationStatus(rawValue: $0.statusRawValue) != nil && $0.startDate < $0.endDate }),
-              WidgetInvitationReconciliation.agrees(cloud: own + other, local: local)
-        else { throw Failure.incompleteRead }
-        return own + other
-    }
-}
-
-extension CloudKitCoupleSpaceService {
-    func fetchWidgetZones(scope: WidgetZoneBatch.Scope, sharedZoneIDs: [CKRecordZone.ID]) async throws -> WidgetZoneBatch {
-        guard sharedZoneIDs.count == 1, let sharedID = sharedZoneIDs.first,
-              sharedID.zoneName == Self.zoneName, sharedID.ownerName == scope.partner
-        else { throw WidgetZoneBatch.Failure.incompleteRead }
-        async let own = zoneChanges.read(in: zoneID, database: privateDatabase, afterWrites: true)
-        async let partner = zoneChanges.read(in: sharedID, database: sharedDatabase, afterWrites: true)
-        return try await WidgetZoneBatch(scope: scope, personal: own, shared: partner)
-    }
-}

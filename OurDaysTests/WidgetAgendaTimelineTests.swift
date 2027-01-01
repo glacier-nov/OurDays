@@ -14,7 +14,7 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         let end = until ?? now.addingTimeInterval(8 * 86400)
         let snapshot = WidgetAgendaPolicy.Snapshot(
             partnerName: "River", coverage: now.addingTimeInterval(-86400)..<end,
-            validUntil: end, items: items
+            items: items
         )
         return .plan(for: .authorized(snapshot), at: now, viewerZone: london,
                      activePartnerZone: zone, partnerCity: "上海", limit: limit)
@@ -28,7 +28,7 @@ final class WidgetAgendaTimelineTests: XCTestCase {
 
     private enum Failure: Error { case unavailable }
 
-    func testSpokenSummaryHonorsBusyOnlyAndHidesExpiredIdentity() {
+    func testSpokenSummaryHonorsBusyOnlyAndHidesUnavailableIdentity() {
         let now = date("01-13T15:59")
         let midnight = date("01-13T16:00")
         let busy = WidgetAgendaPolicy.Item(title: nil, start: now, end: midnight.addingTimeInterval(60))
@@ -42,7 +42,7 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         XCTAssertTrue(label.contains("明天"))
         XCTAssertEqual(label, entry.spokenSummary(at: now.addingTimeInterval(1), language: .chinese, includePrevious: false))
         XCTAssertEqual(entry.spokenSummary(at: midnight, language: .english, includePrevious: true), "Waiting for sync")
-        for reason in [WidgetAgendaPolicy.Unavailable.unpaired, .restricted, .missingCoverage, .expired, .waiting] {
+        for reason in [WidgetAgendaPolicy.Unavailable.unpaired, .restricted, .waiting] {
             let hidden = WidgetAgendaTimeline.Entry(date: now, state: .unavailable(reason), header: entry.header)
             XCTAssertEqual(hidden.spokenSummary(at: now, language: .english, includePrevious: true), reason.message(.english))
         }
@@ -142,7 +142,7 @@ final class WidgetAgendaTimelineTests: XCTestCase {
             let schedule = AgendaShared.schedule(.init(publication: UUID(), language: .chinese, timeline: timeline))
             let dates = schedule.frames.map(\.date)
             XCTAssertEqual(dates, Set(dates).sorted())
-            XCTAssertLessThanOrEqual(dates.count, 122)
+            XCTAssertLessThanOrEqual(dates.count, timeline.entries.count + 120)
             XCTAssertNil(schedule.frames.last?.publication)
             XCTAssertEqual(timeline.entry(at: edge)?.countdown(at: edge, language: .chinese), before)
             let tick = try XCTUnwrap(dates.first { $0 > edge })
@@ -154,22 +154,41 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         }
     }
 
-    func testLiveCountdownTicksCoalesceWithClockAndStopAtExpiry() throws {
+    func testTomorrowCountdownSurvivesAMissedReloadAndExhaustedMinuteTicks() throws {
+        let start = date("01-13T09:00")
+        let event = date("01-14T15:00")
+        let edge = date("01-13T15:00")
+        let after = edge.addingTimeInterval(1)
+        let timeline = plan([.init(title: "Lab", start: event, end: event.addingTimeInterval(600))], at: start)
+        let schedule = AgendaShared.schedule(.init(publication: UUID(), language: .english, timeline: timeline))
+        XCTAssertNil(timeline.entry(at: edge)?.countdown(at: edge, language: .english))
+        XCTAssertTrue(schedule.frames.contains { $0.date == after && $0.publication != nil })
+        XCTAssertNotNil(timeline.entry(at: after)?.countdown(at: after, language: .english))
+        let long = plan([.init(title: "Travel", start: start, end: event)], at: start)
+        let active = AgendaShared.schedule(.init(publication: UUID(), language: .english, timeline: long))
+        XCTAssertTrue(active.frames.contains { $0.date == after && $0.publication != nil })
+        XCTAssertEqual(long.entry(at: edge)?.countdown(at: edge, language: .chinese), "还剩 1 天")
+        XCTAssertEqual(long.entry(at: after)?.countdown(at: after, language: .chinese), "还剩 24 小时")
+    }
+
+    func testLiveCountdownTicksCoalesceWithClockAndReachActualEnd() throws {
         let now = date("01-13T09:00")
         for delta in [0.0, 17.25] {
             let end = now.addingTimeInterval(120 + delta)
-            let expire = end.addingTimeInterval(5)
+            let bound = end.addingTimeInterval(5)
             let next = WidgetAgendaPolicy.Item(title: "Next", start: end, end: end.addingTimeInterval(180))
             let current = WidgetAgendaPolicy.Item(title: "First", start: now, end: end)
-            let timeline = plan([current, next], at: now, until: expire)
+            let timeline = plan([current, next], at: now, until: bound)
             let schedule = AgendaShared.schedule(.init(publication: UUID(), language: .english, timeline: timeline))
             let offsets = schedule.frames.map { $0.date.timeIntervalSince(now) }
-            XCTAssertEqual(offsets, delta == 0 ? [0, 60, 120, 125] : [0, 17.25, 60, 77.25, 120, 137.25, 142.25])
+            XCTAssertEqual(offsets, delta == 0 ? [0, 60, 120, 180, 240, 300] :
+                           [0, 17.25, 60, 77.25, 120, 137.25, 180, 197.25, 240, 257.25, 300, 317.25])
             let tick = end.addingTimeInterval(-60)
             XCTAssertEqual(timeline.entry(at: tick)?.countdown(at: tick, language: .english), "Left 1 min")
             XCTAssertEqual(try agenda(timeline, at: end).current, next)
-            XCTAssertNil(timeline.entry(at: expire)?.countdown(at: expire, language: .english))
-            XCTAssertEqual(schedule.frames.last?.reason, .expired)
+            XCTAssertEqual(timeline.entry(at: bound)?.countdown(at: bound, language: .english), "Left 3 min")
+            XCTAssertNil(timeline.entry(at: next.end)?.countdown(at: next.end, language: .english))
+            XCTAssertEqual(schedule.frames.last?.reason, .waiting)
         }
     }
 
@@ -194,26 +213,27 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         XCTAssertEqual(try agenda(timeline, at: film.start).current, film)
     }
 
-    func testTimedBoundariesCanBeSecondsApartAndCannotOutliveCoverage() throws {
+    func testTimedBoundariesCanBeSecondsApartAndUseActualEndsBeyondQueryBounds() throws {
         let now = date("01-13T09:44")
         let end = now.addingTimeInterval(30)
-        let expiry = end.addingTimeInterval(3)
+        let bound = end.addingTimeInterval(3)
         let items: [WidgetAgendaPolicy.Item] = [
             .init(title: "A", start: now, end: end),
             .init(title: "B", start: end, end: end.addingTimeInterval(11))
         ]
-        let timeline = plan(items, at: now, until: expiry)
-        XCTAssertEqual(timeline.entries.map(\.date), [now, end, expiry])
+        let timeline = plan(items, at: now, until: bound)
+        XCTAssertEqual(timeline.entries.map(\.date), [now, end, items[1].end])
         let scheduled = timeline.entries[1]
         XCTAssertFalse(scheduled.isCurrent(at: now))
         XCTAssertEqual(scheduled.presentationDate(renderedAt: now), end)
-        XCTAssertFalse(scheduled.isCurrent(at: scheduled.presentationDate(renderedAt: expiry)))
+        XCTAssertFalse(scheduled.isCurrent(at: scheduled.presentationDate(renderedAt: items[1].end)))
         XCTAssertEqual(try agenda(timeline, at: end).current?.title, "B")
-        XCTAssertEqual(timeline.entry(at: expiry)?.state, .unavailable(.expired))
-        XCTAssertNil(timeline.entry(at: expiry)?.timer)
-        XCTAssertNil(timeline.entry(at: expiry)?.header)
+        XCTAssertEqual(try agenda(timeline, at: bound).current, items[1])
+        XCTAssertEqual(timeline.entry(at: items[1].end)?.state, .unavailable(.waiting))
+        XCTAssertNil(timeline.entry(at: items[1].end)?.timer)
+        XCTAssertNil(timeline.entry(at: items[1].end)?.header)
         let limited = plan(items, at: now, limit: 1)
-        XCTAssertEqual(limited.reloadAfter, now)
+        XCTAssertEqual(limited.reloadAfter, now.addingTimeInterval(15))
         XCTAssertEqual(limited.entry(at: end)?.state, .unavailable(.waiting))
     }
 
@@ -238,7 +258,7 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         XCTAssertNil(local.entries.first?.header?.city)
         for reason in [WidgetAgendaPolicy.Unavailable.unpaired, .restricted] {
             let stopped = WidgetAgendaTimeline.plan(for: .unavailable(reason), at: now, viewerZone: london,
-                                                    activePartnerZone: shanghai, partnerCity: "上海", verifiedName: "River")
+                                                    activePartnerZone: shanghai, partnerCity: "上海")
             XCTAssertNil(stopped.entries.first?.header)
             XCTAssertNil(stopped.entries.first?.timer)
         }
@@ -284,7 +304,7 @@ final class WidgetAgendaTimelineTests: XCTestCase {
         let now = date("10-25T00:45")
         let end = date("10-25T02:00")
         let snapshot = WidgetAgendaPolicy.Snapshot(
-            partnerName: "River", coverage: now..<end, validUntil: end,
+            partnerName: "River", coverage: now..<end,
             items: (0..<12).map { index in
                 let start = now.addingTimeInterval(Double(index * 135))
                 return .init(title: index % 2 == 0 ? nil : "Test", start: start, end: start.addingTimeInterval(420))

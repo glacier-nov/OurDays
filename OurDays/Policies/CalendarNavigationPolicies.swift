@@ -138,7 +138,7 @@ enum CalendarDateNavigationPolicy {
             let weekEnd = calendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.end
             if calendar.component(.year, from: weekStart) == calendar.component(.year, from: weekEnd),
                calendar.component(.month, from: weekStart) == calendar.component(.month, from: weekEnd) {
-                return "\(monthText(for: weekStart, calendar: calendar, locale: locale)) \(dayText(for: weekStart, calendar: calendar, locale: locale))-\(dayText(for: weekEnd, calendar: calendar, locale: locale))"
+                return "\(monthText(for: weekStart, calendar: calendar, locale: locale)) \(dayText(for: weekStart, calendar: calendar))-\(dayText(for: weekEnd, calendar: calendar))"
             }
             return "\(monthDayText(for: weekStart, calendar: calendar, locale: locale))-\(monthDayText(for: weekEnd, calendar: calendar, locale: locale))"
         }
@@ -152,7 +152,9 @@ enum CalendarDateNavigationPolicy {
         DateFormatterCache.formatter(template: "MMM", locale: locale, calendar: calendar).string(from: date)
     }
 
-    private static func dayText(for date: Date, calendar: Calendar, locale: Locale) -> String {
+    /// The day of the month as a bare number, "27". `.dateTime.day()` is the day as the language
+    /// writes it, "27日" in Chinese, which a narrow date cell cuts to "2…" or breaks in two lines.
+    static func dayText(for date: Date, calendar: Calendar = .current) -> String {
         String(calendar.component(.day, from: date))
     }
 }

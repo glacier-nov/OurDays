@@ -83,6 +83,10 @@ struct ShareCalStrings {
 // MARK: - Agenda widget
 
 extension ShareCalStrings {
+    var partnerTitle: String { text("Partner", "对方") }
+    var agendaSample: String { text("Demo", "示例") }
+    var agendaSampleClass: String { text("Art class", "绘画课") }
+    var agendaSampleLunch: String { text("Lunch", "午餐") }
     var agendaShortLocal: String { text("Local", "本地时间") }
     var agendaLocal: String { text("Local time", "本地时间") }
     var agendaFree: String { text("No current event", "暂无日程") }
@@ -97,7 +101,6 @@ extension ShareCalStrings {
     var agendaUnpaired: String { text("Not paired", "尚未配对") }
     var agendaRestricted: String { text("Calendar sharing stopped", "日历已停止共享") }
     var agendaWaiting: String { text("Waiting for sync", "等待同步") }
-    var agendaUpdate: String { text("Update needed", "日程待更新") }
     var agendaTomorrow: String { text("Tomorrow", "明天") }
     var agendaYesterday: String { text("Yesterday", "昨天") }
     var agendaNextDay: String { text("Next day", "次日") }
@@ -137,6 +140,11 @@ extension ShareCalStrings {
     func notifInviteDeclinedPushTitle(_ partnerName: String) -> String {
         text("\(partnerName) declined your invitation", "\(partnerName) 拒绝了你的邀请")
     }
+    func notifTimeZoneSyncPushTitle(_ partnerName: String) -> String {
+        text("\(partnerName) asked you to sync your time zone", "\(partnerName) 提醒你同步时区")
+    }
+    var notifTimeZoneSyncPushBody: String { text("Open OurDays and check that \(dualZonesFollowDevice) is on under \(dualZonesTitle).",
+                                              "打开 OurDays，确认\(dualZonesTitle)里的「\(dualZonesFollowDevice)」已打开。") }
     var notifInviteAcceptedTitle: String { text("Invitation accepted", "邀请已接受") }
     var notifInviteDeclinedTitle: String { text("Invitation declined", "邀请被拒绝") }
     var notifAccessRequestTitle: String { text("History access request", "历史访问请求") }
@@ -152,7 +160,6 @@ extension ShareCalStrings {
     var dayMode: String { text("Day", "日") }
     var weekMode: String { text("Week", "周") }
     var meTitle: String { text("Me", "我") }
-    var partnerTitle: String { text("Partner", "对方") }
     var syncAccessibilityLabel: String { text("Sync", "同步") }
     var diagnosticsTitle: String { text("Diagnostics", "详情诊断") }
     var createInviteAccessibilityLabel: String { text("Create invite", "新建邀请") }
@@ -291,10 +298,103 @@ extension ShareCalStrings {
     var dualZonesToggle: String { text("Show both time zones", "显示双时区") }
     var dualZonesOff: String { text("Off", "已关闭") }
     var dualZonesHelp: String {
-        text("Use your device’s time zone and choose your partner’s. Only the display changes.",
-             "你的时区跟随系统，对方的时区由你选择。仅改变显示，不修改日程。")
+        text("Shows the day view in both time zones. It updates once your partner syncs their time zone, or you can choose one yourself. With no time difference, the day view looks as usual. Only the display changes, never your events.",
+             "开启后，日视图按两地时间对照显示。对方同步时区后会自动更新，也可以手动选择。两地没有时差时，日视图和平时一样。仅改变显示，不修改日程。")
     }
-    var dualZonesDevice: String { text("Device time zone", "跟随系统") }
+    var dualZonesWaiting: String { text("Waiting for partner", "等待对方同步") }
+    var dualZonesNoneChosen: String { text("No zone chosen", "未选择时区") }
+    var dualZonesFollowDevice: String { text("Follow device time zone", "跟随系统时区") }
+    var dualZonesSeenByPartner: String { text("Zone your partner sees", "对方看到的时区") }
+    var dualZonesThisDevice: String { text("This device", "本机时区") }
+    var dualZonesFollowingNote: String {
+        text("Your partner automatically sees this device's current time zone. If you turn this off, they can see that it's off; you can also fix one zone instead.",
+             "对方会自动看到这台设备当前的时区。关闭后对方会看到你已关闭同步；也可以固定一个时区。")
+    }
+    var dualZonesPinnedNote: String {
+        text("Your partner only sees this time zone, wherever this device goes. Your own calendar still uses this device's time.",
+             "对方只会看到这个时区，不随设备变化。你自己的日历仍按本机时间显示。")
+    }
+    var dualZonesStoppedNote: String {
+        text("Time zone sync is off. Your partner can see that it's off and keeps this last zone for now. To keep showing one zone, pick it above.",
+             "你已关闭时区同步。对方会看到你关闭了，暂时按最后一次的这个时区显示。想让对方一直看到某个时区，可以在上面选一个固定。")
+    }
+    var dualZonesTurnOff: String { text("Turn off time zone sync", "关闭时区同步") }
+    var dualZonesNeedsMutualSharing: String {
+        text("Time zones can sync once you have both shared your calendars.", "双方都共享日历后，才能同步时区。")
+    }
+    var dualZonesOwnNotShared: String { text("Not shared", "未同步") }
+    var dualZonesNotSharedNote: String {
+        text("Your time zone isn't shared with your partner. Turn this on to follow this device and sync it, or pick one time zone by hand.",
+             "现在没有把你的时区告诉对方。打开后自动跟随系统并同步给对方，也可以手动固定一个时区。")
+    }
+    func dualZonesOwnNote(_ section: OwnZoneSection) -> String? {
+        switch section {
+        case .unpaired: nil
+        case .awaitingMutualSharing: dualZonesNeedsMutualSharing
+        case .following: dualZonesFollowingNote
+        case .pinned: dualZonesPinnedNote
+        case .stopped: dualZonesStoppedNote
+        case .notShared: dualZonesNotSharedNote
+        }
+    }
+    var dualZonesSync: String { text("Zone sync", "时区同步") }
+    var dualZonesOverridden: String { text("Overridden", "已手动覆盖") }
+    var dualZonesRestore: String { text("Resume sync", "恢复同步") }
+    var dualZonesNotSynced: String { text("Not synced", "对方未同步") }
+    var dualZonesPartnerStopped: String { text("Sync turned off", "对方已关闭同步") }
+    var dualZonesRemind: String { text("Remind", "提醒同步") }
+    var dualZonesReminded: String { text("Reminded", "已提醒") }
+
+    func dualZonesSynced(reportedAt: Date, now: Date) -> String {
+        // A time slightly ahead is the other device's clock, not the future.
+        guard now.timeIntervalSince(reportedAt) >= 60 else { return text("Synced · just now", "已自动同步 · 刚刚") }
+        let ago = Date.AnchoredRelativeFormatStyle(
+            anchor: reportedAt, presentation: .numeric, unitsStyle: .abbreviated, locale: language.locale
+        ).format(now)
+        return text("Synced · \(ago)", "已自动同步 · \(ago)")
+    }
+
+    /// What the partner's zone on screen is based on; nil when it is simply theirs.
+    func dualZonesSyncNote(_ status: PartnerZoneStatus, manual: TimeZone?, city: (TimeZone) -> String) -> String? {
+        switch (status, manual.map(city)) {
+        case (.synced, _):
+            return nil
+        case (.overridden(let reported?, _), _):
+            return text("Your partner is actually in \(city(reported)). This override applies to this device only.",
+                        "对方当前实际为\(city(reported))，这里只在本机覆盖显示。")
+        case (.overridden(nil, partnerStopped: true), let chosen):
+            return text("Your partner turned off time zone sync. \(chosen ?? "") (your choice) is shown.",
+                        "对方关闭了时区同步，这里显示的是你手动设置的\(chosen ?? "")。")
+        case (.overridden(nil, partnerStopped: false), let chosen):
+            return text("Your partner hasn't synced for over 7 days. \(chosen ?? "") (your choice) is shown.",
+                        "对方已超过 7 天没有同步时区，这里显示的是你手动设置的\(chosen ?? "")。")
+        case (.notSynced(.neverReported), let chosen?):
+            return text("Your partner hasn't synced a time zone yet, so \(chosen), which you chose, is used. It corrects itself once they turn on \(dualZonesFollowDevice).",
+                        "对方还没有同步时区，已应用你手动设置的\(chosen)。对方打开「\(dualZonesFollowDevice)」后会自动校准。")
+        case (.notSynced(.neverReported), nil):
+            return text("Your partner hasn't synced a time zone yet. You can choose one for now; it corrects itself once they turn on \(dualZonesFollowDevice).",
+                        "对方还没有同步时区。可以先手动选择；对方打开「\(dualZonesFollowDevice)」后会自动校准。")
+        case (.notSynced(.stopped), let chosen?):
+            return text("Your partner turned off time zone sync, so \(chosen), which you chose, is used. It corrects itself once they turn it back on.",
+                        "对方关闭了时区同步，已应用你手动设置的\(chosen)。对方重新打开后会自动校准。")
+        case (.notSynced(.stopped(let last)), nil):
+            return text("Your partner turned off time zone sync, so the last zone (\(city(last))) is shown. It corrects itself once they turn it back on.",
+                        "对方关闭了时区同步，暂按上次的\(city(last))显示。对方重新打开后会自动校准。")
+        case (.notSynced(.expired), let chosen?):
+            return text("Your partner hasn't synced for over 7 days, so \(chosen) (your choice) is shown. It corrects itself once they open OurDays.",
+                        "对方已超过 7 天没有同步时区，已应用你手动设置的\(chosen)。对方打开 OurDays 后会自动校准。")
+        case (.notSynced(.expired(let last)), nil):
+            return text("Your partner hasn't synced for over 7 days, so the last zone (\(city(last))) is shown. It corrects itself once they open OurDays.",
+                        "对方已超过 7 天没有同步时区，暂按上次的\(city(last))显示。对方打开 OurDays 后会自动校准。")
+        }
+    }
+
+    /// Sent by hand to a partner who never synced: their app may be too old to get the
+    /// reminder push, or they haven't turned following on.
+    func dualZonesShareMessage(appStoreURL: String) -> String {
+        text("I'd like to see your local time in OurDays. Update OurDays, then turn on \(dualZonesFollowDevice) under \(usTab) → \(calendarDisplaySection) → \(dualZonesTitle): \(appStoreURL)",
+             "我想在 OurDays 里看到你的当地时间。把 OurDays 更新到最新版，在「\(usTab) → \(calendarDisplaySection) → \(dualZonesTitle)」里打开「\(dualZonesFollowDevice)」就行：\(appStoreURL)")
+    }
     var dualZonesRegion: String { text("Time zone", "地区时区") }
     var dualZonesChoose: String { text("Choose", "请选择") }
     var dualZonesChooseHint: String {
@@ -310,7 +410,7 @@ extension ShareCalStrings {
         text("Local time (\(city))", "本地时间（\(city)）")
     }
     var dualZonesSameCity: String { text("Same city and zone. The calendar layout stays the same.", "同城同区，日历保持原来的布局。") }
-    var dualZonesSharedScale: String { text("Both clocks agree all day. One time scale is shown.", "今天没有时差，日历只显示一套刻度。") }
+    var dualZonesSharedScale: String { text("No time difference today. The day view looks as usual.", "今天没有时差，日视图和平时一样。") }
 
     func dualZonesDifference(minutes: Int) -> String {
         guard minutes != 0 else { return text("Same time", "无时差") }
@@ -323,20 +423,11 @@ extension ShareCalStrings {
         return minutes > 0 ? text("\(parts) ahead", "快 \(parts)") : text("\(parts) behind", "慢 \(parts)")
     }
 
-    func dualZonesGroup(_ region: String) -> String {
-        switch region {
-        case "Africa": text(region, "非洲")
-        case "America": text("Americas", "美洲")
-        case "Antarctica": text(region, "南极洲")
-        case "Arctic": text(region, "北极")
-        case "Asia": text(region, "亚洲")
-        case "Atlantic": text("Atlantic Ocean", "大西洋")
-        case "Australia": text(region, "澳大利亚")
-        case "Europe": text(region, "欧洲")
-        case "Indian": text("Indian Ocean", "印度洋")
-        case "Pacific": text("Pacific Ocean", "太平洋")
-        default: region
-        }
+    var dualZonesSearch: String { text("City, time zone or UTC offset", "城市、时区或 UTC 偏移") }
+    var dualZonesNoMatches: String { text("No matching time zones", "未找到匹配的时区") }
+    var dualZonesIndex: String { text("City index", "城市首字母索引") }
+    func dualZonesMatch(_ city: String) -> String {
+        text("Matching city: \(city)", "匹配城市：\(city)")
     }
     var appLanguagePicker: String { text("App language", "应用语言") }
     var calendarAccessSection: String { text("Calendar Access", "日历访问") }
@@ -786,13 +877,13 @@ extension ShareCalStrings {
     }
 
     /// Short time (e.g. "19:00") in the app's language.
-    func shortTimeText(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.locale))
+    func shortTimeText(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(language.locale).inZone(timeZone))
     }
 
     /// Abbreviated date with short time in the app's language.
-    func abbreviatedDateTimeText(_ date: Date) -> String {
-        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(language.locale))
+    func abbreviatedDateTimeText(_ date: Date, timeZone: TimeZone = .autoupdatingCurrent) -> String {
+        date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(language.locale).inZone(timeZone))
     }
 
     func invitationStatusTitle(for status: InvitationStatus) -> String {

@@ -26,11 +26,11 @@ Source files under `OurDays/` follow a strict one-way dependency graph: **App �
 xcodebuild -project OurDays.xcodeproj -scheme OurDays \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
 
-# Run all 491 unit tests on iOS Simulator
+# Run all 592 unit tests on iOS Simulator
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
-# Run all 491 unit tests directly on Mac Catalyst (no simulator boot; matches PR CI)
+# Run all 592 unit tests directly on Mac Catalyst (no simulator boot; matches PR CI)
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=macOS,variant=Mac Catalyst' test
 
@@ -40,16 +40,17 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -only-testing:OurDaysTests/TwoPersonPairingPolicyTests test
 ```
 
-- **Unit tests (`OurDaysTests/`, 9 files, 491 tests)**: test Policies, mappers, models, and strings without mocking CloudKit. Because PR CI runs `OurDaysTests` on Mac Catalyst, all test and non-UI sources must compile cleanly for Catalyst.
-- **UI tests (`OurDaysUITests/`, 7 tests)**:
-  - `OurDaysUITests.swift` (6 tests): 3 standalone tests (`testLaunches`, `testSwipingContentAreaChangesSelectedDate`, `testFirstLaunchGuidanceNavigatesToCalendarSettings`) run in CI; 3 paired-simulator tests (`testPairedPartnerCalendarShowsOwnerEvent`, `testPairedPartnerCanOpenJointEventCommentThread`, `testOwnOrdinaryEventShowsPartnerCommentAndReply`) self-skip outside `Scripts/dev-pairing-smoke.sh`.
+- **Unit tests (`OurDaysTests/`, 11 files, 592 tests)**: test Policies, mappers, models, and strings without mocking CloudKit. Because PR CI runs `OurDaysTests` on Mac Catalyst, all test and non-UI sources must compile cleanly for Catalyst.
+- **UI tests (`OurDaysUITests/`, 10 tests)**:
+  - `OurDaysUITests.swift` (9 tests): 3 standalone tests (`testLaunches`, `testSwipingContentAreaChangesSelectedDate`, `testFirstLaunchGuidanceNavigatesToCalendarSettings`) run in CI; 3 paired-simulator tests (`testPairedPartnerCalendarShowsOwnerEvent`, `testPairedPartnerCanOpenJointEventCommentThread`, `testOwnOrdinaryEventShowsPartnerCommentAndReply`) self-skip outside `Scripts/dev-pairing-smoke.sh`; 3 more (`testAnswersTheNotificationPrompt`, `testDayViewNamesTheOtherCity`, `testJointEventsSayTheTimeOfTheNewZone`) self-skip outside `Scripts/zone-change-smoke.sh`.
   - `SimulatorICloudSignInTests.swift` (1 test): unattended Settings UI automation driven exclusively by `Scripts/sim-icloud-relogin.sh`; self-skips during normal test runs and CI.
 
 ## CI Behavior (`.github/workflows/ios-ci.yml`)
 
 - **Docs-only changes** (`**.md`, `docs/**`, `LICENSE`) are skipped via `paths-ignore` and do not start a macOS runner.
-- **Pull requests targeting `main`**: runs two jobs in parallel on `macos-15` — `OurDaysTests` on Mac Catalyst (491 unit tests) and an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build of `OurDays`.
-- **Pushes to `main` & manual `workflow_dispatch`**: creates and boots an iOS Simulator, runs `OurDays` (all 491 unit tests + the 3 CI-runnable UI tests, with `-retry-tests-on-failure -test-iterations 3`), alongside the universal Release Mac Catalyst build. Two-simulator CloudKit smoke tests require signed-in iCloud accounts and run locally only.
+- **Pull requests targeting `main`**: runs on one `macos-15` machine, one after the other — `OurDaysTests` on Mac Catalyst (592 unit tests), then an unsigned universal (`arm64 x86_64`) Release Mac Catalyst build of `OurDays`.
+- **Pushes to `main` & manual `workflow_dispatch`**: creates and boots an iOS Simulator, runs `OurDays` (all 592 unit tests + the 3 CI-runnable UI tests, with `-retry-tests-on-failure -test-iterations 3`), then the universal Release Mac Catalyst build on the same machine. Two-simulator CloudKit smoke tests require signed-in iCloud accounts and run locally only.
+- **Automatic rerun when no Mac was free (`.github/workflows/rerun-unstarted-ci.yml`)**: GitHub cancels a job that gets no macOS machine within 15 minutes; this Linux job then reruns it, at most twice. It leaves alone real test or build failures, runs with a newer commit, and runs cancelled by hand.
 
 ## Simulator Test Devices
 
@@ -235,6 +236,12 @@ Implementation notes (hard-won):
   (DEBUG builds only): it deletes every comment and invitation record in that account's
   own private zone and the throwaway events (`Own Comment Event <n>`,
   `Series Comment Event <n>`) a failed run left in the `ShareCal` calendar.
+- Step 9e creates a throwaway `OurDays Smoke Calendar` on the owner (DEBUG only;
+  removed at the end, and by `-ShareCalPurgeSmokeTestData` when a run stops halfway)
+  and checks, unchecks and rechecks it. It asserts that the title, location and notes
+  are gone from the cloud and from the partner's copy, that another checked calendar
+  keeps its events, and that rechecking brings back the same record with both sides'
+  comments.
 - A deleted event or comment is a `deletedAt` write, so it reaches the partner as a
   changed record. Step 11b launches the owner with `-ShareCalHardDeleteOwnTombstones`
   (DEBUG builds only) to delete its tombstoned event records for real, then checks that
@@ -249,3 +256,70 @@ Implementation notes (hard-won):
 - The build lives in `build/dev-smoke` of the checkout, so a new worktree pays a full
   clean build (about 9 minutes). To smoke-test a PR, check its branch out in a
   worktree that has already been built rather than creating a fresh one.
+
+## Two Devices of One Apple ID
+
+`Scripts/same-account-smoke.sh` tests what the pairing smoke test can't: your own iPhone and
+Mac agreeing with each other. The Owner simulator and the Mac app use one test Apple ID, and
+the Partner simulator watches. The script unchecks and rechecks a throwaway calendar from
+either device, the last checked calendar included, and asserts that the other device's switch
+follows, that the partner's copy is cleared and comes back as the same record, and that no
+event gets a second record. It then sets the time zone the partner sees on the iPhone, turns
+it off on the Mac, and asserts that both devices agree and stop writing. Last, it shares two
+calendars of one name with the same event in both, and asserts that the partner sees two
+events, not four, also after one is moved on the Mac and the other deleted on the iPhone.
+
+The Mac app runs in a separate macOS user, never in yours: there it would sync your own
+iCloud and calendars. Set that user up once:
+
+1. In System Settings > Users & Groups, add a standard user and log in to it.
+2. Sign it in to the Owner simulator's Apple ID, with iCloud Calendar on. The simulator stays
+   signed in.
+
+Then, for every run:
+
+1. Run `Scripts/dev-pairing-smoke.sh` first if Owner and Partner aren't paired. The script
+   leaves them paired.
+2. In your own user, start `Scripts/same-account-smoke.sh`. It builds the Mac app into
+   `build/mac-dev` and waits for the other user.
+3. In the test user's Terminal, run `Scripts/same-account-mac-agent.sh` by its full path in
+   this checkout and leave it running. The first time, allow calendar access.
+
+The agent opens the app when the script asks. It refuses to run in the user who owns the
+checkout, or on any Apple ID but the Owner's, and it waits for the iCloud calendars: an app
+that starts before they arrive makes a second `ShareCal` calendar. To use the app by hand
+there, open `build/mac-dev/Build/Products/Debug-maccatalyst/OurDays.app` by its full path; an
+OurDays in Applications is the released version and uses Production.
+
+Not covered:
+
+- A real invitation in two calendars: EventKit lets no app choose an event's UID, so DEBUG
+  builds read it from the smoke events' notes.
+- The Settings screens: the script flips the switches in code.
+- An iPhone and a Mac in different time zones: both read this computer's.
+- Pushes: every step launches the app and syncs.
+- Two iPhones of one Apple ID, real iPhones, and the Production environment.
+
+## Updating From the Last Release, and Changing Time Zones
+
+Both scripts use the pairing smoke test's Owner and Partner simulators against the real iCloud
+Development environment. Run each once before a release.
+
+`Scripts/upgrade-smoke.sh` builds the last release (`FROM_TAG`, `v2.1` by default), deletes both
+test accounts' OurDays data from iCloud, pairs them on the old version, and gives them events, a
+repeating series, a joint event, comments and an open invitation. Then it installs this checkout
+over it, on the Owner first and the Partner later. It asserts that the pairing, its date, the
+nicknames and the checked calendars stay; that every event keeps its record and its comments;
+that the two get along while only one has updated; that events left with the partner by a calendar
+unchecked on the old version are withdrawn; and that two clocks are on while nobody's zone is shared.
+
+`Scripts/zone-change-smoke.sh` turns on "follow the system zone" and changes the zone with the app
+open, in the background and closed. It asserts that the app notices by itself and reports the zone
+once, that the partner shows it, that a joint event on the screen changes to its time in the new
+zone (read from the picture: the accessibility label can be right while the picture is still old),
+and that a fixed zone or a switched-off one stays as it is. It never touches the Mac's time zone:
+the `TZ` environment variable moves this one app process, because Foundation looks there first when
+it reads the system zone. So everything from that read on is the real thing; how iOS itself changes
+the zone is not covered.
+
+Neither covers pushes, real iPhones or Production.

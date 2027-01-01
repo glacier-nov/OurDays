@@ -15,11 +15,11 @@ final class WidgetAgendaPolicyTests: XCTestCase {
     }
 
     private func input(
-        _ items: [Item], through limit: Date? = nil, validUntil: Date? = nil
+        _ items: [Item], through limit: Date? = nil
     ) -> Policy.Input {
         .authorized(.init(
             partnerName: "River", coverage: date("00:00", "01-01")..<(limit ?? date("00:00", "12-31")),
-            validUntil: validUntil ?? date("00:00", "12-31"), items: items
+            items: items
         ))
     }
 
@@ -135,24 +135,28 @@ final class WidgetAgendaPolicyTests: XCTestCase {
         }
     }
 
-    func testExpiryAndCoverageNeverClaimAnEmptyWeekWithoutEvidence() throws {
+    func testActualQueryBoundsLimitAbsenceClaimsWithoutShorteningVisibleEvents() throws {
         let end = date("18:00")
         let now = date("17:30")
         let event = item("Late", "18:00", "19:00")
         for reason in [Policy.Unavailable.unpaired, .restricted, .waiting] {
             XCTAssertEqual(state(.unavailable(reason), now), .unavailable(reason))
         }
-        let partial = input([event], through: end)
+        let partial = input([], through: end)
         let value = try agenda(partial, now)
         XCTAssertEqual(value.upcoming, .incomplete)
         XCTAssertEqual(value.nextChange, end)
         XCTAssertNil(value.countdownTarget)
-        XCTAssertEqual(state(partial, end), .unavailable(.missingCoverage))
-        let expiring = input([event], through: event.end, validUntil: date("17:40"))
-        XCTAssertEqual(try agenda(expiring, now).upcoming, .event(event))
-        XCTAssertEqual(try agenda(expiring, now).nextChange, date("17:40"))
-        XCTAssertEqual(state(expiring, date("17:40")), .unavailable(.expired))
-        XCTAssertEqual(try agenda(input([event]), end).current, event)
+        XCTAssertEqual(state(partial, end), .unavailable(.waiting))
+        // The old independent expiry hid this item at 17:40. A known item
+        // remains usable to its real end, also across the source boundary.
+        let source = input([event], through: date("18:10"))
+        XCTAssertEqual(try agenda(source, now).upcoming, .event(event))
+        XCTAssertEqual(try agenda(source, now).nextChange, event.start)
+        XCTAssertEqual(try agenda(source, date("17:40")).upcoming, .event(event))
+        XCTAssertEqual(try agenda(source, end).current, event)
+        XCTAssertEqual(try agenda(source, date("18:15")).nextChange, event.end)
+        XCTAssertEqual(state(source, event.end), .unavailable(.waiting))
         XCTAssertEqual(try agenda(input([]), now).upcoming, .noneInSevenDays)
     }
 
@@ -173,7 +177,7 @@ final class WidgetAgendaPolicyTests: XCTestCase {
 
     private func invitation(_ status: InvitationStatus = .accepted) -> EventInvitation {
         EventInvitation(
-            creatorMemberID: "creator", inviteeMemberID: "recipient", title: "Call",
+            creatorMemberID: "me", inviteeMemberID: "other", title: "Call",
             startDate: date("20:00"), endDate: date("20:30"), location: nil, notes: nil,
             statusRawValue: status.rawValue, createdLocalEventID: "local"
         )
@@ -259,7 +263,7 @@ final class WidgetAgendaPolicyTests: XCTestCase {
         let accepted = invitation()
         let call = item("Call", "20:00", "20:30")
         let redacted = Item(title: nil, start: call.start, end: call.end)
-        for (viewer, partner) in [("creator", "recipient"), ("recipient", "creator")] {
+        for (viewer, partner) in [("me", "other"), ("other", "me")] {
             // Both devices can use "local" for unrelated events. The viewer's
             // copy may not be present in the selected calendars.
             let remote = mirror("Call", owner: partner)
@@ -273,10 +277,10 @@ final class WidgetAgendaPolicyTests: XCTestCase {
             remote.title = "Private"
             remote.visibility = .busyOnly
             let pair = try source()
-            XCTAssertEqual(pair, [call, redacted])
+            XCTAssertEqual(pair, [redacted, redacted])
             for zone in [nil, shanghai] {
                 let active = try agenda(input(pair), call.start, zone: zone)
-                XCTAssertEqual(active.current, call)
+                XCTAssertEqual(active.current, redacted)
                 XCTAssertEqual(active.additionalCount, 1)
             }
         }
@@ -288,47 +292,54 @@ final class WidgetAgendaPolicyTests: XCTestCase {
         let call = item("Call", "20:00", "20:30")
         let redacted = Item(title: nil, start: call.start, end: call.end)
         let ambiguous = try items([busy, mirror("Call", owner: "me", calendar: "other")], [accepted])
-        XCTAssertEqual(ambiguous, [call, redacted])
+        XCTAssertEqual(ambiguous, [redacted, redacted])
         let second = mirror("Other", .busyOnly, calendar: "second")
-        XCTAssertEqual(try items([busy, second], [accepted]), [call, redacted, redacted])
+        XCTAssertEqual(try items([busy, second], [accepted]), [redacted, redacted, redacted])
         accepted.createdLocalEventID = nil
-        XCTAssertEqual(try items([busy], [accepted]), [call, redacted])
+        XCTAssertEqual(try items([busy], [accepted]), [redacted, redacted])
     }
 
-    func testInvitationMergeRequiresTheSameDecisionAndDisplayFields() {
-        let remote = invitation()
-        let saved = invitation()
-        saved.id = remote.id
-        saved.createdAt = remote.createdAt
-        saved.updatedAt = remote.updatedAt
-        func agrees() -> Bool {
-            WidgetInvitationReconciliation.agrees(cloud: [remote], local: [saved])
+    // The calendar has already reconciled each invitation. Cross-device
+    // timestamp precision and device-only IDs no longer veto the entire feed.
+    func testImportedDecisionSurvivesTimestampPrecisionAndDeviceOnlyIDs() throws {
+        let event = invitation()
+        let first = mirror("First")
+        let copy = mirror("Call")
+        event.updatedAt.addTimeInterval(0.0001)
+        event.createdAt.addTimeInterval(0.0002)
+        event.needsCloudKitUpload = true
+        for localID in ["other-device", nil] {
+            event.createdLocalEventID = localID
+            let projected = try items([first, copy], [event])
+            XCTAssertEqual(projected.count, 2)
+            XCTAssertEqual(projected.compactMap(\.title).sorted(), ["Call", "First"])
         }
-        XCTAssertTrue(agrees())
-        saved.title = "Different"
-        XCTAssertFalse(agrees())
-        saved.title = remote.title
-        saved.needsCloudKitUpload = true
-        XCTAssertFalse(agrees())
-        saved.needsCloudKitUpload = false
-        saved.statusRawValue = InvitationStatus.canceled.rawValue
-        XCTAssertFalse(agrees())
-        remote.statusRawValue = saved.statusRawValue
-        XCTAssertTrue(agrees())
-        saved.updatedAt.addTimeInterval(1)
-        XCTAssertFalse(agrees())
+        event.status = .canceled
+        XCTAssertEqual(try items([first], [event]), [item("First", "20:00", "20:30")])
     }
 
-    func testInvitationMergeRejectsDuplicatesAndUnconfirmedAbsence() {
-        let item = invitation()
-        typealias Merge = WidgetInvitationReconciliation
-        XCTAssertFalse(Merge.agrees(cloud: [item, item], local: [item]))
-        XCTAssertFalse(Merge.agrees(cloud: [item], local: [item, item]))
-        XCTAssertFalse(Merge.agrees(cloud: [item], local: []))
-        XCTAssertFalse(Merge.agrees(cloud: [], local: [item]))
-        item.status = .declined
-        XCTAssertTrue(Merge.agrees(cloud: [], local: [item]))
-        item.needsCloudKitUpload = true
-        XCTAssertFalse(Merge.agrees(cloud: [], local: [item]))
+    func testUnrelatedCanceledPlaceholderAndInvalidRowsDoNotSuppressVisibleItems() throws {
+        let invalid = mirror("Invalid")
+        invalid.endDate = invalid.startDate
+        let placeholder = invitation()
+        placeholder.inviteeMemberID = MemberIDPolicy.unknownPartnerID
+        let previous = invitation()
+        previous.creatorMemberID = "_previous"
+        let canceled = invitation(.canceled)
+        canceled.creatorMemberID = MemberIDPolicy.unsyncedMemberID
+        let valid = mirror("First", calendar: "other-device")
+        let projected = try items([invalid, valid], [placeholder, previous, canceled])
+        XCTAssertEqual(projected, [item("First", "20:00", "20:30")])
+    }
+
+    func testLocalDayAtHalfAndQuarterHourOffsets() throws {
+        let now = date("18:20")
+        let ended = item("Earlier", "17:30", "18:00")
+        let current = item("Now", "18:15", "19:00")
+        for (id, expectedPrevious) in [("Asia/Kolkata", true), ("Asia/Kathmandu", false)] {
+            let zone = try XCTUnwrap(TimeZone(identifier: id))
+            XCTAssertEqual(try agenda(input([ended]), now, zone: zone).previous, expectedPrevious ? ended : nil)
+            XCTAssertEqual(try agenda(input([current]), now, zone: zone).remainingMinutes(at: now), 40)
+        }
     }
 }

@@ -88,6 +88,7 @@ enum MemberIDPolicy {
     }
 }
 
+#if !AGENDA_EXTENSION
 /// Resolves a member ID (the CloudKit `_`-prefixed userRecordID) to a
 /// human-readable nickname. Member IDs must never be shown raw in the UI.
 enum MemberDisplayNamePolicy {
@@ -104,3 +105,4 @@ enum MemberDisplayNamePolicy {
         return partnerDisplayName
     }
 }
+#endif

@@ -10,12 +10,12 @@ final class CalendarDisplayPreferencesTests: XCTestCase {
         let ids = ["Asia/Kathmandu", "Asia/Katmandu", "Asia/Shanghai"]
         let legacy = try XCTUnwrap(TimeZone(identifier: ids[1]))
         var preferences = CalendarDisplayPreferences()
-        XCTAssertEqual(preferences.selectableZones(ids).count, 2)
-        XCTAssertEqual(preferences.selectableZones([ids[1]]), [legacy])
+        XCTAssertEqual(preferences.selectableZones(ids, selected: nil, for: .partner).count, 2)
+        XCTAssertEqual(preferences.selectableZones([ids[1]], selected: nil, for: .partner), [legacy])
         preferences.selectPartnerZone(legacy)
         preferences[.partner, legacy] = "Lalitpur"
         preferences.selectPartnerZone(london)
-        let options = preferences.selectableZones(ids)
+        let options = preferences.selectableZones(ids, selected: preferences.partnerZone, for: .partner)
         XCTAssertEqual(options, [legacy, shanghai])
         preferences.selectPartnerZone(try XCTUnwrap(options.first))
         XCTAssertEqual(preferences.zones(viewer: london, locale: english)?.partnerCity, "Lalitpur")
@@ -36,11 +36,53 @@ final class CalendarDisplayPreferencesTests: XCTestCase {
         }
     }
 
-    func testNoPartnerZoneCannotEnableDisplay() {
-        var preferences = CalendarDisplayPreferences()
-        XCTAssertFalse(preferences.isEnabled)
-        preferences.isEnabled = true
+    func testDisplayIsOnByDefaultButNeedsAPartnerZone() {
+        let preferences = CalendarDisplayPreferences()
+        XCTAssertTrue(preferences.isEnabled)
         XCTAssertNil(preferences.zones(viewer: london, locale: english))
+    }
+
+    func testASavedSwitchIsKeptAndPairingNeverFlipsIt() {
+        // The switch as earlier builds saved it, without the report keys.
+        func saved(_ isEnabled: Bool) -> Data {
+            Data(#"{"isEnabled":\#(isEnabled),"viewerCities":{},"partnerCities":{}}"#.utf8)
+        }
+        for (data, expected) in [(nil, true), (saved(true), true), (saved(false), false)] {
+            let suite = "CalendarDisplayPreferencesTests-\(UUID().uuidString)"
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            defaults.set("viewer", forKey: "currentMemberID")
+            defaults.set(data, forKey: "calendarDisplay")
+            let store = SettingsStore(defaults: defaults)
+            XCTAssertEqual(store.calendarDisplay.isEnabled, expected)
+            store.outgoingShareParticipantIDs = ["partner-a"]
+            store.partnerShareOwnerID = "partner-a"
+            XCTAssertEqual(store.calendarDisplay.isEnabled, expected)
+            store.partnerShareOwnerID = "partner-b"
+            XCTAssertEqual(store.calendarDisplay.isEnabled, expected)
+            store.clearPairingState()
+            XCTAssertEqual(store.calendarDisplay.isEnabled, expected)
+            XCTAssertEqual(SettingsStore(defaults: defaults).calendarDisplay.isEnabled, expected)
+            // Another account starts over.
+            store.currentMemberID = "another-viewer"
+            XCTAssertTrue(store.calendarDisplay.isEnabled)
+        }
+    }
+
+    func testDetailsOfTwoPeopleInOneCityKeepTheOriginalText() {
+        let start = Date(timeIntervalSince1970: 0)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = shanghai
+        func detail(_ display: CalendarDisplayPreferences) -> String {
+            EventDetailTimePolicy.text(
+                startDate: start, endDate: start.addingTimeInterval(3600), isAllDay: false,
+                strings: ShareCalStrings(language: .chinese), locale: AppLanguage.chinese.locale,
+                calendar: calendar, display: display
+            )
+        }
+        var display = CalendarDisplayPreferences()
+        display.selectPartnerZone(shanghai)
+        XCTAssertEqual(detail(display), detail(.init()))
     }
 
     func testTimedDetailsNameTheViewersCityEvenWhenThePartnerIsOnThePreviousDay() throws {

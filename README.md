@@ -26,7 +26,7 @@ https://github.com/user-attachments/assets/42fc867b-9cdc-41ec-a2e4-041bf91b71c9
 
 ## 核心亮点
 
-- **天生严格两人设计**：日视图「我 / 对方」双列时间轴并排呈现，接受的邀请以共同日程横跨两列；内置「配对第 N 天」、第三方闯入冲突提醒，以及双边同步生效的干净解除配对（自动清理前任数据）。
+- **天生严格两人设计**：日视图「我 / 对方」双列时间轴并排呈现，接受的邀请以共同日程横跨两列；**两人有时差时同屏对照两地时间**；内置「配对第 N 天」、第三方闯入冲突提醒，以及双边同步生效的干净解除配对（自动清理前任数据）。
 - **零服务器、零账号、100% 自有 iCloud**：不运营任何自建后台、无广告、无订阅、无第三方统计 SDK，只靠 Apple CloudKit 私有区与 `CKShare` 在两人设备间直连同步，代码完全开源、永久免费。
 - **直接复用手机上已有的所有日历**：通过系统 EventKit 镜像 iCloud、Google、Outlook 及本机日历，不上传任何账号密码；提供**全局四档共享可见性**（完整详情 / 标题+地点 / 仅忙碌 / 隐藏），并默认只共享配对日之后的日程（配对前历史需申请批准）。
 - **内置日程邀请、评论动态与免服务器即时推送**：日历页「+」一步新建并邀请对方，接受后自动写入对方系统日历；支持带头像的日程评论与「动态」聚合流（自己的日程未同步即可先留言）；通过 `CKQuerySubscription` + `PartnerNudge` 由 iCloud 直接发可见推送，几秒内到达。
@@ -40,10 +40,10 @@ https://github.com/user-attachments/assets/42fc867b-9cdc-41ec-a2e4-041bf91b71c9
 
 App 采用四个标准 Tab：
 
-- **日历**：日 / 周视图双列时间轴，重叠日程并列，已接受的邀请横跨两列，右上角「+」新建或发起邀请。
+- **日历**：日 / 周视图双列时间轴，重叠日程并列，已接受的邀请横跨两列，全天日程单独一栏；知道对方时区且有时差时显示双时区刻度，右上角「+」新建或发起邀请。
 - **动态**：跨日程评论聚合流，最新在前，未读数显示在 Tab 角标。
 - **邀请**：收到的日程邀请与配对前历史申请待办列表，已处理与已过期的自动沉底。
-- **我们**：四步配对引导 / 配对第 N 天、双方昵称与头像、中英切换、共享日历与可见性设置、数据恢复与全清入口。
+- **我们**：四步配对引导 / 配对第 N 天、双方昵称与头像、中英切换、共享日历与可见性设置、双时区与时区同步（默认不发送）、数据恢复与全清入口。
 
 ## 工作原理一览
 
@@ -76,7 +76,7 @@ xcodebuild -project OurDays.xcodeproj -scheme OurDays \
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
-# 或直接以 Mac Catalyst 运行 491 个单元测试（无需启动模拟器，与 PR CI 一致）
+# 或直接以 Mac Catalyst 运行 592 个单元测试（无需启动模拟器，与 PR CI 一致）
 xcodebuild -project OurDays.xcodeproj -scheme OurDaysTests \
   -destination 'platform=macOS,variant=Mac Catalyst' test
 ```

@@ -1,7 +1,7 @@
 import Foundation
 
-/// App side only. The caller supplies selected mirrors and visible invitations
-/// for the verified pair across the entire coverage interval, not a UI page.
+/// App side only. The caller supplies imported mirrors and visible invitations
+/// for this incoming share, independent of the viewer’s own upload settings.
 /// Invitation IDs use the creator's vocabulary, so pair scope is checked upstream.
 enum WidgetAgendaSourcePolicy {
     static func items(
@@ -21,15 +21,26 @@ enum WidgetAgendaSourcePolicy {
             return visibility != .hidden && mirror.deletedAt == nil && !mirror.isAllDay
                 && mirror.startDate < mirror.endDate
         }
-        let invitations = visibleInvitations.filter { !$0.isAllDay && $0.startDate < $0.endDate }
+        let invitations = PartnerScopedDataPolicy.scoped(
+            visibleInvitations, currentMemberID: viewer, partnerID: partner
+        ).filter {
+            !$0.isAllDay && $0.startDate < $0.endDate &&
+                ($0.creatorMemberID == partner || $0.inviteeMemberID == partner)
+        }
         let joint = JointSchedulePolicy.jointEvents(
             from: invitations, currentMemberID: viewer, partnerMemberID: partner
         )
         // Use the calendar's classification. An invitation's local event ID
         // cannot establish which busy block on the other device is a copy.
         let ordinary = JointSchedulePolicy.ordinaryMirrors(mirrors, excluding: joint)
-        var result = joint.map {
-            WidgetAgendaPolicy.Item(title: $0.title, start: $0.startDate, end: $0.endDate)
+        // A shared invitation can contain a title even when the other
+        // calendar only shares busy blocks. Do not use it to unmask them.
+        var result = joint.map { event in
+            let disclosed = mirrors.contains {
+                $0.ownerMemberID == partner && $0.visibility != .busyOnly &&
+                    $0.title == event.title && $0.startDate == event.startDate && $0.endDate == event.endDate
+            }
+            return WidgetAgendaPolicy.Item(title: disclosed ? event.title : nil, start: event.startDate, end: event.endDate)
         }
         for mirror in ordinary where mirror.ownerMemberID == partner {
             result.append(.init(
@@ -38,32 +49,5 @@ enum WidgetAgendaSourcePolicy {
             ))
         }
         return result
-    }
-}
-
-/// The imported models may have been changed in place by SwiftData or a
-/// pending local response. Only publish the same decision we actually read.
-enum WidgetInvitationReconciliation {
-    static func agrees(cloud: [EventInvitation], local: [EventInvitation]) -> Bool {
-        var byID: [String: EventInvitation] = [:]
-        for item in local {
-            guard !item.needsCloudKitUpload, !item.id.isEmpty,
-                  byID.updateValue(item, forKey: item.id) == nil else { return false }
-        }
-        for item in cloud {
-            guard let saved = byID.removeValue(forKey: item.id),
-                  saved.creatorMemberID == item.creatorMemberID,
-                  saved.inviteeMemberID == item.inviteeMemberID,
-                  saved.statusRawValue == item.statusRawValue, saved.updatedAt == item.updatedAt,
-                  saved.createdAt == item.createdAt, saved.createdLocalEventID == item.createdLocalEventID,
-                  saved.startDate == item.startDate, saved.endDate == item.endDate,
-                  saved.isAllDay == item.isAllDay, saved.title == item.title else { return false }
-        }
-        // A local accepted invitation missing from the zone may be a deletion
-        // or a decision awaiting upload. Neither proves an empty schedule.
-        return byID.values.allSatisfy {
-            guard let status = InvitationStatus(rawValue: $0.statusRawValue) else { return false }
-            return status != .accepted
-        }
     }
 }

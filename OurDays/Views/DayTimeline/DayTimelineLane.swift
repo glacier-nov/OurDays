@@ -120,6 +120,7 @@ private extension DayTimelineBlockStyle {
 
 struct DayTimelineEventBlock: View {
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.timeZone) private var timeZone
     let event: EventMirror
     let identity: OurDaysIdentity
     var style: DayTimelineBlockStyle = .regular
@@ -239,13 +240,14 @@ struct DayTimelineEventBlock: View {
         }
     }
 
-    var timeText: String {
-        "\(event.startDate.formatted(date: .omitted, time: .shortened)) - \(event.endDate.formatted(date: .omitted, time: .shortened))"
+    private var timeText: String {
+        EventTimeRangeTextPolicy.text(for: event, strings: settings.strings, timeZone: timeZone)
     }
 }
 
 struct DayTimelineJointEventBlock: View {
     @Environment(SettingsStore.self) private var settings
+    @Environment(\.timeZone) private var timeZone
     let event: JointScheduleEvent
     let isFocused: Bool
     var style: DayTimelineBlockStyle = .regular
@@ -376,7 +378,7 @@ struct DayTimelineJointEventBlock: View {
         return timeText
     }
 
-    var timeText: String {
-        "\(event.startDate.formatted(date: .omitted, time: .shortened)) - \(event.endDate.formatted(date: .omitted, time: .shortened))"
+    private var timeText: String {
+        EventTimeRangeTextPolicy.text(for: event, strings: settings.strings, timeZone: timeZone)
     }
 }

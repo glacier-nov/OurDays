@@ -9,9 +9,15 @@ struct PartnerAgendaCard: View {
     let size: Size
     let language: AppLanguage
     var referenceDate: Date? = nil
+    var usesSystemColors = false
 
     private var small: Bool { size == .small }
-    private var accent: Color { OurDaysIdentity.partner.onTint }
+    // In tinted and clear appearances WidgetKit recolors opaque fills and
+    // text together. Keep the avatar ring and outline the event instead.
+    private var ink: Color { usesSystemColors ? .primary : OurDaysTheme.ink }
+    private var secondaryInk: Color { usesSystemColors ? .primary : OurDaysTheme.secondaryInk }
+    private var accent: Color { usesSystemColors ? .primary : OurDaysIdentity.partner.onTint }
+    private var tint: Color { usesSystemColors ? .clear : OurDaysIdentity.partner.tint }
 
     private var strings: ShareCalStrings { .init(language: language) }
 
@@ -23,10 +29,9 @@ struct PartnerAgendaCard: View {
         let identity = entry.faceID(at: now)
         return content(at: now)
             .font(.caption)
-            .foregroundStyle(OurDaysTheme.ink)
+            .foregroundStyle(ink)
             .padding(small ? 10 : 13)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(OurDaysTheme.paper)
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: entry.spokenSummary(
@@ -56,6 +61,8 @@ struct PartnerAgendaCard: View {
                         .layoutPriority(2)
                     ViewThatFits(in: .vertical) {
                         schedule(clock, showCountdown: true).fixedSize(horizontal: false, vertical: true)
+                        schedule(clock, showCountdown: true, compact: true)
+                            .fixedSize(horizontal: false, vertical: true)
                         schedule(clock, showCountdown: false).fixedSize(horizontal: false, vertical: true)
                         // Preserve both endpoints and the next event before compressing a time range.
                         schedule(clock, showCountdown: false, compact: true)
@@ -78,12 +85,14 @@ struct PartnerAgendaCard: View {
 
     private func name(_ header: WidgetAgendaTimeline.Header) -> some View {
         HStack(spacing: 4) {
-            Text(String(header.name.suffix(1)))
+            Text(MemberAvatarPolicy.initials(from: header.name, fallback: strings.partnerTitle))
                 .font(.caption.bold())
                 .foregroundStyle(accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .frame(width: small ? 21 : 26, height: small ? 21 : 26)
-                .background(OurDaysIdentity.partner.tint, in: Circle())
-                .overlay(Circle().stroke(OurDaysIdentity.partner.color, lineWidth: 1.5))
+                .background(tint, in: Circle())
+                .overlay(Circle().stroke(usesSystemColors ? ink : OurDaysIdentity.partner.color, lineWidth: 1.5))
                 .fixedSize()
                 .accessibilityHidden(true)
             Text(header.name).font(small ? .subheadline.bold() : .headline.bold())
@@ -112,7 +121,7 @@ struct PartnerAgendaCard: View {
             }
             .font(.caption2)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
-            .foregroundStyle(OurDaysTheme.secondaryInk)
+            .foregroundStyle(secondaryInk)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.75)
@@ -121,9 +130,9 @@ struct PartnerAgendaCard: View {
     private func mediumHeader(_ header: WidgetAgendaTimeline.Header, clock: WidgetAgendaClock) -> some View {
         VStack(spacing: 5) {
             name(header)
-            Text(header.city ?? strings.agendaLocal).foregroundStyle(OurDaysTheme.secondaryInk)
+            Text(header.city ?? strings.agendaLocal).foregroundStyle(secondaryInk)
             digits(clock)
-            Text(clock.dateLabel(clock.today)).foregroundStyle(OurDaysTheme.secondaryInk)
+            Text(clock.dateLabel(clock.today)).foregroundStyle(secondaryInk)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.75)
@@ -135,13 +144,29 @@ struct PartnerAgendaCard: View {
         case .unavailable(let reason):
             unavailable(reason)
         case .ready(let agenda):
+            let remaining = showCountdown ? entry.countdown(at: clock.today, language: language) : nil
+            let inlineCountdown = compact && agenda.current != nil && agenda.additionalCount == 0
             VStack(alignment: .leading, spacing: compact ? 3 : (small ? 5 : 8)) {
                 VStack(alignment: .leading, spacing: 2) {
                     if let current = agenda.current {
-                        HStack(spacing: 4) {
-                            title(current)
-                            if agenda.additionalCount > 0 {
-                                Text("+\(agenda.additionalCount)").bold().fixedSize().foregroundStyle(accent)
+                        if inlineCountdown, let remaining {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 4) {
+                                    title(current)
+                                    countdown(remaining)
+                                }
+                                .fixedSize()
+                                VStack(alignment: .leading, spacing: 2) {
+                                    title(current)
+                                    countdown(remaining)
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 4) {
+                                title(current)
+                                if agenda.additionalCount > 0 {
+                                    Text("+\(agenda.additionalCount)").bold().fixedSize().foregroundStyle(accent)
+                                }
                             }
                         }
                         interval(current, clock: clock)
@@ -150,18 +175,20 @@ struct PartnerAgendaCard: View {
                             .font(.subheadline.bold())
                             .lineLimit(1).minimumScaleFactor(0.72)
                     }
-                    if showCountdown, let remaining = entry.countdown(at: clock.today, language: language) {
-                        Text(verbatim: remaining)
-                            .font(.caption2)
-                            .foregroundStyle(accent)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.78)
+                    if !inlineCountdown, let remaining {
+                        countdown(remaining)
                     }
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, compact ? 3 : (small ? 5 : 8))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(OurDaysIdentity.partner.tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    if usesSystemColors {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(ink.opacity(0.5), lineWidth: 1)
+                    }
+                }
 
                 upcoming(agenda, clock: clock)
                 if !small, agenda.current == nil, let previous = agenda.previous {
@@ -170,11 +197,19 @@ struct PartnerAgendaCard: View {
                         Text(previous.title ?? strings.agendaBusy)
                     }
                     .font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
-                    .foregroundStyle(OurDaysTheme.secondaryInk)
+                    .foregroundStyle(secondaryInk)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func countdown(_ remaining: String) -> some View {
+        Text(verbatim: remaining)
+            .font(.caption2)
+            .foregroundStyle(accent)
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
     }
 
     private func title(_ item: WidgetAgendaPolicy.Item) -> some View {
@@ -201,7 +236,7 @@ struct PartnerAgendaCard: View {
             let label = clock.dayLabel(next.start) ?? strings.agendaNext
             if agenda.current != nil {
                 let time = HStack(spacing: 3) {
-                    Text(label).foregroundStyle(OurDaysTheme.secondaryInk)
+                    Text(label).foregroundStyle(secondaryInk)
                     Text(clock.time(next.start)).bold()
                 }
                 let name = Text(next.title ?? strings.agendaBusy)
@@ -222,7 +257,7 @@ struct PartnerAgendaCard: View {
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
-                        Text(label).foregroundStyle(OurDaysTheme.secondaryInk).layoutPriority(1)
+                        Text(label).foregroundStyle(secondaryInk).layoutPriority(1)
                         Text(next.title ?? strings.agendaBusy).bold()
                     }
                     .lineLimit(1)
@@ -234,17 +269,17 @@ struct PartnerAgendaCard: View {
             }
         case .noneInSevenDays:
             Text(strings.agendaEmpty)
-                .font(.caption2).foregroundStyle(OurDaysTheme.secondaryInk)
+                .font(.caption2).foregroundStyle(secondaryInk)
         case .incomplete:
             Text(strings.agendaPending)
-                .font(.caption2).foregroundStyle(OurDaysTheme.secondaryInk)
+                .font(.caption2).foregroundStyle(secondaryInk)
         }
     }
 
     private func unavailable(_ reason: WidgetAgendaPolicy.Unavailable) -> some View {
         return VStack(spacing: 6) {
             if entry.header == nil { Text("OurDays").font(OurDaysTheme.displayFont(17)) }
-            Text(reason.message(language)).font(.caption).foregroundStyle(OurDaysTheme.secondaryInk)
+            Text(reason.message(language)).font(.caption).foregroundStyle(secondaryInk)
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)

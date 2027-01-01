@@ -1,5 +1,8 @@
+import CloudKit
+import CryptoKit
 import Foundation
 import SwiftData
+import UIKit
 
 @MainActor
 enum ShareCalLaunchDiagnostics {
@@ -14,10 +17,19 @@ enum ShareCalLaunchDiagnostics {
         if ShareCalLaunchDiagnosticPolicy.shouldPurgeSmokeTestData(arguments: arguments) {
             do {
                 let events = try services.calendarAccess.deleteLeftoverShareCalSmokeEvents()
+                try services.calendarAccess.removeSmokeCalendar()
                 let records = try await services.cloudKit.purgeSmokeTestRecordsFromPrivateZone()
                 NSLog("%@ purgeSmokeTestData succeeded records=%d events=%d", diag, records, events)
             } catch {
                 NSLog("%@ purgeSmokeTestData failed: %@", diag, String(describing: error))
+            }
+        }
+        if ShareCalLaunchDiagnosticPolicy.shouldDeleteICloudData(arguments: arguments) {
+            do {
+                try await services.cloudKit.deleteICloudData(ownerMemberID: settings.currentMemberID)
+                NSLog("%@ deleteICloudData succeeded", diag)
+            } catch {
+                NSLog("%@ deleteICloudData failed: %@", diag, String(describing: error))
             }
         }
         if ShareCalLaunchDiagnosticPolicy.shouldHardDeleteOwnTombstones(arguments: arguments) {
@@ -26,6 +38,31 @@ enum ShareCalLaunchDiagnostics {
                 NSLog("%@ hardDeleteOwnTombstones succeeded records=%d", diag, records)
             } catch {
                 NSLog("%@ hardDeleteOwnTombstones failed: %@", diag, String(describing: error))
+            }
+        }
+        if let title = ShareCalLaunchDiagnosticPolicy.seedSmokeCalendarEventTitle(arguments: arguments) {
+            do {
+                let calendar = try services.calendarAccess.createSmokeCalendar(eventTitle: title)
+                settings.toggleCalendarSelection(calendar.id, isSelected: true)
+                NSLog("%@ seedSmokeCalendarEvent succeeded title=%@ source=%@ id=%@", diag, title, calendar.sourceTitle, calendar.id)
+            } catch {
+                NSLog("%@ seedSmokeCalendarEvent failed: %@", diag, String(describing: error))
+            }
+        }
+        if ShareCalLaunchDiagnosticPolicy.shouldRemoveSmokeCalendar(arguments: arguments) {
+            do {
+                // They go while still checked, so the next sync deletes their records too. A run
+                // that stopped halfway may have left nothing else checked.
+                let others = Set(services.calendarAccess.calendars().map(\.id))
+                    .subtracting(services.calendarAccess.smokeCalendars().map(\.id))
+                if settings.selectedCalendarIDs.isDisjoint(with: others) {
+                    let shareCal = try services.calendarAccess.ensureShareCalCalendar()
+                    settings.toggleCalendarSelection(shareCal.id, isSelected: true)
+                }
+                let count = try services.calendarAccess.removeSmokeCalendar()
+                NSLog("%@ removeSmokeCalendar succeeded count=%d", diag, count)
+            } catch {
+                NSLog("%@ removeSmokeCalendar failed: %@", diag, String(describing: error))
             }
         }
         #endif
@@ -250,9 +287,316 @@ enum ShareCalLaunchDiagnostics {
                 services: services, settings: settings, modelContext: modelContext
             )
         }
+        #if DEBUG
+        if let mode = ShareCalLaunchDiagnosticPolicy.ownZoneMode(arguments: arguments) {
+            await setOwnZone(mode, services: services, settings: settings, modelContext: modelContext)
+        }
+        if ShareCalLaunchDiagnosticPolicy.shouldProbeOwnZone(arguments: arguments) {
+            await probeOwnZone(services: services, settings: settings, modelContext: modelContext)
+        }
+        if let isSelected = ShareCalLaunchDiagnosticPolicy.smokeCalendarSelection(arguments: arguments) {
+            await selectSmokeCalendar(isSelected, services: services, settings: settings, modelContext: modelContext)
+        }
+        if ShareCalLaunchDiagnosticPolicy.shouldCheckOnlySmokeCalendar(arguments: arguments) {
+            await selectSmokeCalendar(
+                true, uncheckingOthers: true, services: services, settings: settings, modelContext: modelContext
+            )
+        }
+        if let title = ShareCalLaunchDiagnosticPolicy.probeSmokeCalendarEventTitle(arguments: arguments) {
+            await probeSmokeCalendar(eventTitle: title, services: services, settings: settings, modelContext: modelContext)
+        }
+        if let twins = ShareCalLaunchDiagnosticPolicy.twins(arguments: arguments) {
+            await runTwins(
+                twins.action, title: twins.title, services: services, settings: settings, modelContext: modelContext
+            )
+        }
+        if let key = ShareCalLaunchDiagnosticPolicy.probeEventRecordKey(arguments: arguments) {
+            await probeEventRecord(key: key, services: services, settings: settings, modelContext: modelContext)
+        }
+        // These two go on while the app is used, so they must not hold up the rest of the launch.
+        if ShareCalLaunchDiagnosticPolicy.shouldWatchOwnZone(arguments: arguments) {
+            Task { await watchOwnZone(services: services, settings: settings) }
+        }
+        if let move = ShareCalLaunchDiagnosticPolicy.deviceMove(arguments: arguments) {
+            Task { await moveDevice(to: move.zone, moment: move.moment, settings: settings) }
+        }
+        #endif
     }
 
+    #if DEBUG
+    /// Called first in the app's `init`, and never returns from a requested check: the app
+    /// itself has read, made and synced nothing when a script learns whose account this is
+    /// and whether its calendars are there.
+    static func checkAndExitIfRequested(arguments: [String] = ProcessInfo.processInfo.arguments) {
+        let reportsMemberID = ShareCalLaunchDiagnosticPolicy.shouldReportMemberIDAndExit(arguments: arguments)
+        let awaitsCalendar = ShareCalLaunchDiagnosticPolicy.shouldAwaitShareCalCalendarAndExit(arguments: arguments)
+        guard reportsMemberID || awaitsCalendar else { return }
+        Task.detached {
+            if reportsMemberID { await reportMemberID() } else { await awaitShareCalCalendar() }
+            exit(0)
+        }
+        while true { RunLoop.main.run(until: .now.addingTimeInterval(1)) }
+    }
+
+    nonisolated private static func reportMemberID() async {
+        let prefix = ShareCalLaunchDiagnosticPolicy.diagnosticLogPrefix
+        do {
+            let recordName = try await CKContainer.default().userRecordID().recordName
+            let hash = SHA256.hash(data: Data(recordName.utf8)).map { String(format: "%02x", $0) }.joined()
+            NSLog("%@ memberID sha256=%@", prefix, hash)
+        } catch {
+            NSLog("%@ memberID failed: %@", prefix, String(describing: error))
+        }
+    }
+
+    nonisolated private static func awaitShareCalCalendar() async {
+        let prefix = ShareCalLaunchDiagnosticPolicy.diagnosticLogPrefix
+        do {
+            guard try await CalendarAccessService().requestFullAccess() else {
+                NSLog("%@ shareCalCalendar failed: calendar access was not allowed", prefix)
+                return
+            }
+            // A store made before access was given may keep showing nothing.
+            let count = await CalendarAccessService().waitForICloudShareCalCalendars(
+                timeout: ShareCalLaunchDiagnosticPolicy.calendarArrivalTimeout
+            )
+            NSLog("%@ shareCalCalendar inICloud=%d", prefix, count)
+        } catch {
+            NSLog("%@ shareCalCalendar failed: %@", prefix, String(describing: error))
+        }
+    }
+
+    /// Flips the throwaway calendar's switch exactly like the row in Settings, then syncs.
+    private static func selectSmokeCalendar(
+        _ isSelected: Bool, uncheckingOthers: Bool = false,
+        services: AppServices, settings: SettingsStore, modelContext: ModelContext
+    ) async {
+        guard let calendar = services.calendarAccess.smokeCalendar() else {
+            NSLog("%@ selectSmokeCalendar failed: no smoke calendar on this device", diag)
+            return
+        }
+        // The launch's own sync may be waiting on CloudKit with the old selection, and falls
+        // back to the ShareCal calendar when it finds none left: flip once it is done.
+        while settings.syncPhase == .syncing { try? await Task.sleep(for: .milliseconds(200)) }
+        settings.toggleCalendarSelection(calendar.id, isSelected: isSelected)
+        if uncheckingOthers {
+            for id in settings.selectedCalendarIDs where id != calendar.id {
+                settings.toggleCalendarSelection(id, isSelected: false)
+            }
+        }
+        await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
+        guard settings.syncPhase != .failed else {
+            NSLog("%@ selectSmokeCalendar failed: %@", diag, settings.lastSyncError ?? "sync failed")
+            return
+        }
+        // Read back: the sync relays the selection, which must not undo the flip.
+        let kept = uncheckingOthers
+            ? settings.selectedCalendarIDs == [calendar.id]
+            : settings.selectedCalendarIDs.contains(calendar.id) == isSelected
+        // What my other devices will read: 0 once the last calendar is unchecked.
+        let relayed = (try? await services.cloudKit.fetchOwnSettings())?.calendars?.references.count ?? -1
+        NSLog("%@ selectSmokeCalendar succeeded selected=%@ keptAfterSync=%@ relayedCalendars=%d",
+              diag, isSelected ? "true" : "false", kept ? "true" : "false", relayed)
+    }
+
+    /// What this device makes of the throwaway calendar another device of mine created:
+    /// waits for iCloud Calendar to bring it, syncs, then reads the switch.
+    private static func probeSmokeCalendar(
+        eventTitle: String, services: AppServices, settings: SettingsStore, modelContext: ModelContext
+    ) async {
+        let startedAt = Date.now
+        guard let calendar = await services.calendarAccess.waitForSmokeCalendar(
+            eventTitle: eventTitle,
+            timeout: ShareCalLaunchDiagnosticPolicy.calendarArrivalTimeout
+        ) else {
+            NSLog("%@ probeSmokeCalendar failed: iCloud Calendar did not bring '%@' in time", diag, eventTitle)
+            return
+        }
+        let waited = Int(Date.now.timeIntervalSince(startedAt))
+        await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
+        guard settings.syncPhase != .failed else {
+            NSLog("%@ probeSmokeCalendar failed: %@", diag, settings.lastSyncError ?? "sync failed")
+            return
+        }
+        NSLog("%@ smokeCalendar selected=%@ selectedCount=%d waited=%ds source=%@",
+              diag, settings.selectedCalendarIDs.contains(calendar.id) ? "true" : "false",
+              settings.selectedCalendarIDs.count, waited, calendar.sourceTitle)
+    }
+
+    private static func runTwins(
+        _ action: ShareCalLaunchDiagnosticPolicy.TwinsAction, title: String,
+        services: AppServices, settings: SettingsStore, modelContext: ModelContext
+    ) async {
+        let access = services.calendarAccess
+        let expected: CalendarAccessService.TwinsSpread? = switch action {
+        case .seed, .probePartner: nil
+        case .check, .move, .probePair: .sameTime
+        case .delete, .probeMoved: .hourApart
+        case .probeSingle: .single
+        }
+        do {
+            var toCheck: [CalendarDescriptor] = []
+            if let expected {
+                guard let calendars = await access.waitForTwins(
+                    eventTitle: title, expected, timeout: ShareCalLaunchDiagnosticPolicy.calendarArrivalTimeout
+                ) else {
+                    NSLog("%@ twins failed: iCloud Calendar did not bring the change before '%@' in time", diag, action.rawValue)
+                    return
+                }
+                if action == .check { toCheck = calendars }
+            }
+            while settings.syncPhase == .syncing { try? await Task.sleep(for: .milliseconds(200)) }
+            if action == .seed { toCheck = try access.createTwinCalendars(eventTitle: title) }
+            if action == .move { try access.moveOneTwinOneHourLater(titled: title) }
+            if action == .delete { try access.deleteEarlierTwin(titled: title) }
+            for calendar in toCheck { settings.toggleCalendarSelection(calendar.id, isSelected: true) }
+
+            await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
+            guard settings.syncPhase != .failed else {
+                NSLog("%@ twins failed: %@", diag, settings.lastSyncError ?? "sync failed")
+                return
+            }
+            let records = try await services.cloudKit.ownEventRecordsForProbe(title: title)
+            let starts = try modelContext.fetch(FetchDescriptor<EventMirror>())
+                .filter {
+                    $0.deletedAt == nil && $0.title == title
+                        && !$0.id.hasPrefix(CalendarDisplayMirrorPolicy.transientIDPrefix)
+                }
+                .map { Int($0.startDate.timeIntervalSince1970.rounded()) }
+                .sorted()
+            NSLog(
+                "%@ twins action=%@ own=%d shown=%d starts=[%@] records=[%@]", diag, action.rawValue,
+                records.count, starts.count, starts.map(String.init).joined(separator: ","), records.joined(separator: "|")
+            )
+        } catch {
+            NSLog("%@ twins failed: %@", diag, String(describing: error))
+        }
+    }
+
+    /// Syncs, then reads the record back from the cloud (my own zone, else the partner's
+    /// shared one) and from this device's store.
+    private static func probeEventRecord(
+        key: String, services: AppServices, settings: SettingsStore, modelContext: ModelContext
+    ) async {
+        await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
+        do {
+            let own = try await services.cloudKit.fetchOwnEventMirrors(currentMemberID: settings.currentMemberID)
+            let shared = try await services.cloudKit.fetchSharedEventMirrors()
+            let local = try modelContext.fetch(FetchDescriptor<EventMirror>())
+            NSLog(
+                "%@ eventRecord key=%@ twins=%d cloud=[%@] local=[%@]", diag, key,
+                ShareCalLaunchDiagnosticPolicy.liveTwinCount(of: key, in: own + shared),
+                ShareCalLaunchDiagnosticPolicy.eventRecordDescription((own + shared).first { $0.mirrorKey == key }),
+                ShareCalLaunchDiagnosticPolicy.eventRecordDescription(local.first {
+                    $0.mirrorKey == key && !$0.id.hasPrefix(CalendarDisplayMirrorPolicy.transientIDPrefix)
+                })
+            )
+        } catch {
+            NSLog("%@ eventRecord failed: %@", diag, String(describing: error))
+        }
+    }
+    #endif
+
     private static let diag = ShareCalLaunchDiagnosticPolicy.diagnosticLogPrefix
+
+    #if DEBUG
+    /// The switch and the picker on the dual time zone page, without the page.
+    private static func setOwnZone(
+        _ mode: OwnZoneReportPolicy.Mode, services: AppServices, settings: SettingsStore, modelContext: ModelContext
+    ) async {
+        while settings.syncPhase == .syncing { try? await Task.sleep(for: .milliseconds(200)) }
+        guard settings.hasOwnZoneReader else {
+            NSLog("%@ setOwnZone failed: not paired both ways, so the page has no switch", diag)
+            return
+        }
+        settings.setOwnZoneMode(mode)
+        await probeOwnZone(services: services, settings: settings, modelContext: modelContext)
+    }
+
+    private static func probeOwnZone(
+        services: AppServices, settings: SettingsStore, modelContext: ModelContext
+    ) async {
+        await runForegroundSync(services: services, settings: settings, modelContext: modelContext)
+        let phase = settings.syncPhase
+        let zone: String
+        if let cloudKit = services.cloudKitIfAvailable, settings.hasSyncedMemberID {
+            zone = await cloudKit.ownZoneFieldsForProbe(ownerMemberID: settings.currentMemberID)
+        } else {
+            zone = "not read (no CloudKit or no member ID)"
+        }
+        NSLog(
+            "%@ ownZone %@ me=%@ participants=[%@] partner=%@ dualZones=%@ mode=%@ partnerZone=%@ sync=%@",
+            diag, zone, settings.currentMemberID,
+            settings.outgoingShareParticipantIDs.joined(separator: ","), settings.partnerShareOwnerID ?? "none",
+            settings.calendarDisplay.isEnabled ? "on" : "off",
+            ShareCalLaunchDiagnosticPolicy.ownZoneModeDescription(settings.ownZoneMode),
+            ShareCalLaunchDiagnosticPolicy.partnerZoneDescription(settings.calendarDisplay, now: .now),
+            phase.rawValue
+        )
+    }
+
+    /// Never syncs, so every change it sees was written by the app itself.
+    private static func watchOwnZone(services: AppServices, settings: SettingsStore) async {
+        var last = ""
+        var lookedAt = Date.now
+        while true {
+            // iOS stops the app's clock in the background; the script checks that it did.
+            let gap = Int(Date.now.timeIntervalSince(lookedAt))
+            if gap > 20 { NSLog("%@ zoneWatch paused=%ds", diag, gap) }
+            if let cloudKit = services.cloudKitIfAvailable, settings.hasSyncedMemberID {
+                let zone = await cloudKit.ownZoneFieldsForProbe(ownerMemberID: settings.currentMemberID)
+                if zone != last {
+                    last = zone
+                    NSLog("%@ zoneWatch cloud=[%@] device=%@", diag, zone, TimeZone.autoupdatingCurrent.identifier)
+                }
+            }
+            lookedAt = .now
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    private static var heardZoneChange = false
+
+    private static func moveDevice(
+        to zone: String, moment: ShareCalLaunchDiagnosticPolicy.MoveMoment, settings: SettingsStore
+    ) async {
+        let center = NotificationCenter.default
+        let observer = center.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                heardZoneChange = true
+                NSLog("%@ moveDevice heard NSSystemTimeZoneDidChange", diag)
+            }
+        }
+        // Past the launch's own sync, so that the next one can only come from the move.
+        try? await Task.sleep(for: .seconds(10))
+        while settings.syncPhase == .syncing { try? await Task.sleep(for: .milliseconds(200)) }
+
+        var task = UIBackgroundTaskIdentifier.invalid
+        if moment == .background {
+            NSLog("%@ moveDevice ready", diag)
+            for await _ in center.notifications(named: UIApplication.didEnterBackgroundNotification).map({ _ in () }) { break }
+            task = UIApplication.shared.beginBackgroundTask()
+            try? await Task.sleep(for: .seconds(2))
+        }
+        heardZoneChange = false
+        let before = TimeZone.autoupdatingCurrent.identifier
+        setenv("TZ", zone, 1)
+        NSLog("%@ moveDevice moved from=%@ to=%@ state=%@", diag, before, zone,
+              UIApplication.shared.applicationState == .background ? "background" : "foreground")
+        guard moment == .foreground else {
+            UIApplication.shared.endBackgroundTask(task)
+            return   // The observer stays: coming back may bring the notification.
+        }
+        // The script sends the simulator the signal iOS sends when the zone changes. If
+        // Foundation makes no notification of it here, the test posts that one itself.
+        try? await Task.sleep(for: .seconds(15))
+        center.removeObserver(observer)
+        if !heardZoneChange {
+            NSLog("%@ moveDevice posts NSSystemTimeZoneDidChange itself", diag)
+            center.post(name: .NSSystemTimeZoneDidChange, object: nil)
+        }
+    }
+    #endif
 
     /// Share access requests: request (partner), list and approve (owner), in that order.
     private static func runShareAccessRequestDiagnostics(services: AppServices, arguments: [String]) async {
@@ -305,7 +649,14 @@ enum ShareCalLaunchDiagnostics {
             eventMirrorService: services.eventMirrorService,
             cloudKit: services.cloudKitIfAvailable
         )
-        await coordinator.foregroundSync(modelContext: modelContext, settings: settings)
+        // A smoke run makes dozens of these syncs. One that lost its connection would leave
+        // old data behind, which the script then reads as a wrong answer: try again.
+        for attempt in 1...3 {
+            await coordinator.foregroundSync(modelContext: modelContext, settings: settings)
+            guard settings.syncPhase == .failed else { return }
+            NSLog("%@ sync attempt %d of 3 did not succeed: %@", diag, attempt, settings.lastSyncError ?? "unknown error")
+            if attempt < 3 { try? await Task.sleep(for: .seconds(10)) }
+        }
     }
 
     private static func acceptedInvitation(in modelContext: ModelContext) -> EventInvitation? {
@@ -536,8 +887,34 @@ enum ShareCalLaunchDiagnostics {
             from: now.addingTimeInterval(-7 * 86_400),
             to: now.addingTimeInterval(7 * 86_400)
         ).filter { selectedCalendarIDs.contains($0.calendarIdentifier) && $0.title == title }
+        let liveShadows = (try? modelContext.fetch(
+            FetchDescriptor<LocalEventShadow>(predicate: #Predicate { $0.isTombstone == false })
+        )) ?? []
+        let persistedOwn = persisted.filter {
+            $0.ownerMemberID == settings.currentMemberID
+                && !$0.id.hasPrefix(CalendarDisplayMirrorPolicy.transientIDPrefix)
+        }
+        let defaultRecordNames = EventMirrorKeyPolicy.defaultRecordNames(
+            for: ownEvents,
+            ownerMemberID: settings.currentMemberID,
+            existingShadows: liveShadows
+        )
         let displayMirrors = pick(
-            CalendarDisplayMirrorPolicy.displayMirrors(from: ownEvents, ownerMemberID: settings.currentMemberID),
+            OwnEventTwinPolicy.adoptingPersistedKeys(
+                CalendarDisplayMirrorPolicy.displayMirrors(
+                    from: ownEvents,
+                    ownerMemberID: settings.currentMemberID,
+                    keptKeys: EventMirrorKeyPolicy.keptKeysForRescheduledEvents(
+                        ownEvents,
+                        existingShadows: liveShadows,
+                        existingMirrors: persistedOwn,
+                        defaultRecordNames: defaultRecordNames,
+                        matchesMovedSeries: false
+                    ),
+                    defaultRecordNames: defaultRecordNames
+                ),
+                persistedOwn: persistedOwn
+            ),
             occurrence: occurrence
         )
 

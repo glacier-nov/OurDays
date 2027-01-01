@@ -783,22 +783,37 @@ enum CreateInvitePolicy {
         from draft: CreateInviteDraft,
         createdEvent: CreatedCalendarEvent,
         ownerMemberID: String,
+        visibility: EventVisibility = .fullDetails,
         timeZoneIdentifier: String = TimeZone.current.identifier,
         invitesPartner: Bool = true,
         now: Date = .now
     ) throws -> EventMirror {
         let localDraft = try localCalendarDraft(from: draft, invitesPartner: invitesPartner, now: now)
-        let fingerprint = [
-            createdEvent.eventIdentifier,
-            "\(Int(localDraft.startDate.timeIntervalSince1970.rounded()))",
-            "\(Int(localDraft.endDate.timeIntervalSince1970.rounded()))",
-            localDraft.title
-        ].joined(separator: "|")
-        let mirrorKey = EventMirrorKeyPolicy.makeMirrorKey(
-            calendarIdentifier: createdEvent.calendarIdentifier,
+        let occurrenceStartDate = createdEvent.occurrenceStartDate ?? localDraft.startDate
+        let sourceEvent = CalendarSourceEvent(
             eventIdentifier: createdEvent.eventIdentifier,
-            occurrenceStartDate: localDraft.startDate,
-            fingerprint: fingerprint
+            calendarIdentifier: createdEvent.calendarIdentifier,
+            calendarTitle: createdEvent.calendarTitle,
+            calendarColorHex: createdEvent.calendarColorHex,
+            startDate: localDraft.startDate,
+            endDate: localDraft.endDate,
+            occurrenceStartDate: occurrenceStartDate,
+            isAllDay: localDraft.isAllDay,
+            timeZoneIdentifier: timeZoneIdentifier,
+            title: localDraft.title,
+            location: localDraft.location,
+            notes: localDraft.notes,
+            url: nil,
+            externalIdentifier: createdEvent.externalIdentifier
+        )
+        let mirrorKey = EventMirrorKeyPolicy.defaultRecordName(for: sourceEvent, ownerMemberID: ownerMemberID)
+        let stableKey = EventStableKeyPolicy.stableKey(for: sourceEvent)
+        let visible = EventVisibilityRedactionPolicy.visibleFields(
+            title: localDraft.title,
+            location: localDraft.location,
+            notes: localDraft.notes,
+            urlString: nil,
+            visibility: visibility
         )
 
         return EventMirror(
@@ -807,19 +822,59 @@ enum CreateInvitePolicy {
             mirrorKey: mirrorKey,
             sourceCalendarID: createdEvent.calendarIdentifier,
             sourceCalendarTitle: createdEvent.calendarTitle,
-            occurrenceStartDate: localDraft.startDate,
+            occurrenceStartDate: occurrenceStartDate,
             startDate: localDraft.startDate,
             endDate: localDraft.endDate,
+            isAllDay: localDraft.isAllDay,
+            timeZoneIdentifier: timeZoneIdentifier,
+            title: visible.title,
+            location: visible.location,
+            notes: visible.notes,
+            urlString: visible.urlString,
+            calendarColorHex: createdEvent.calendarColorHex,
+            visibilityRawValue: visibility.rawValue,
+            deletedAt: nil,
+            cloudKitRecordName: mirrorKey,
+            stableKey: stableKey
+        )
+    }
+
+    static func shadow(
+        from draft: CreateInviteDraft,
+        createdEvent: CreatedCalendarEvent,
+        ownerMemberID: String,
+        timeZoneIdentifier: String = TimeZone.current.identifier,
+        invitesPartner: Bool = true,
+        now: Date = .now
+    ) throws -> LocalEventShadow {
+        let localDraft = try localCalendarDraft(from: draft, invitesPartner: invitesPartner, now: now)
+        let occurrenceStartDate = createdEvent.occurrenceStartDate ?? localDraft.startDate
+        let sourceEvent = CalendarSourceEvent(
+            eventIdentifier: createdEvent.eventIdentifier,
+            calendarIdentifier: createdEvent.calendarIdentifier,
+            calendarTitle: createdEvent.calendarTitle,
+            calendarColorHex: createdEvent.calendarColorHex,
+            startDate: localDraft.startDate,
+            endDate: localDraft.endDate,
+            occurrenceStartDate: occurrenceStartDate,
             isAllDay: localDraft.isAllDay,
             timeZoneIdentifier: timeZoneIdentifier,
             title: localDraft.title,
             location: localDraft.location,
             notes: localDraft.notes,
-            urlString: nil,
-            calendarColorHex: createdEvent.calendarColorHex,
-            visibilityRawValue: EventVisibility.fullDetails.rawValue,
-            deletedAt: nil,
-            cloudKitRecordName: mirrorKey
+            url: nil,
+            externalIdentifier: createdEvent.externalIdentifier
+        )
+        let mirrorKey = EventMirrorKeyPolicy.defaultRecordName(for: sourceEvent, ownerMemberID: ownerMemberID)
+        return LocalEventShadow(
+            id: mirrorKey,
+            localEventIdentifier: createdEvent.eventIdentifier,
+            calendarIdentifier: createdEvent.calendarIdentifier,
+            occurrenceStartDate: occurrenceStartDate,
+            fingerprint: EventMirrorKeyPolicy.fingerprint(for: sourceEvent),
+            cloudKitRecordName: mirrorKey,
+            lastUploadedAt: nil,
+            isTombstone: false
         )
     }
 
@@ -874,20 +929,34 @@ enum AcceptedInvitationMirrorPolicy {
         from invitation: EventInvitation,
         createdEvent: CreatedCalendarEvent,
         ownerMemberID: String,
+        visibility: EventVisibility = .fullDetails,
         timeZoneIdentifier: String = TimeZone.current.identifier
     ) -> EventMirror {
-        let fingerprint = [
-            invitation.id,
-            createdEvent.eventIdentifier,
-            "\(Int(invitation.startDate.timeIntervalSince1970.rounded()))",
-            "\(Int(invitation.endDate.timeIntervalSince1970.rounded()))",
-            invitation.title
-        ].joined(separator: "|")
-        let mirrorKey = EventMirrorKeyPolicy.makeMirrorKey(
-            calendarIdentifier: createdEvent.calendarIdentifier,
+        let occurrenceStartDate = createdEvent.occurrenceStartDate ?? invitation.startDate
+        let sourceEvent = CalendarSourceEvent(
             eventIdentifier: createdEvent.eventIdentifier,
-            occurrenceStartDate: invitation.startDate,
-            fingerprint: fingerprint
+            calendarIdentifier: createdEvent.calendarIdentifier,
+            calendarTitle: createdEvent.calendarTitle,
+            calendarColorHex: createdEvent.calendarColorHex,
+            startDate: invitation.startDate,
+            endDate: invitation.endDate,
+            occurrenceStartDate: occurrenceStartDate,
+            isAllDay: invitation.isAllDay,
+            timeZoneIdentifier: timeZoneIdentifier,
+            title: invitation.title,
+            location: invitation.location,
+            notes: invitation.notes,
+            url: nil,
+            externalIdentifier: createdEvent.externalIdentifier
+        )
+        let mirrorKey = EventMirrorKeyPolicy.defaultRecordName(for: sourceEvent, ownerMemberID: ownerMemberID)
+        let stableKey = EventStableKeyPolicy.stableKey(for: sourceEvent)
+        let visible = EventVisibilityRedactionPolicy.visibleFields(
+            title: invitation.title,
+            location: invitation.location,
+            notes: invitation.notes,
+            urlString: nil,
+            visibility: visibility
         )
 
         return EventMirror(
@@ -896,19 +965,20 @@ enum AcceptedInvitationMirrorPolicy {
             mirrorKey: mirrorKey,
             sourceCalendarID: createdEvent.calendarIdentifier,
             sourceCalendarTitle: createdEvent.calendarTitle,
-            occurrenceStartDate: invitation.startDate,
+            occurrenceStartDate: occurrenceStartDate,
             startDate: invitation.startDate,
             endDate: invitation.endDate,
             isAllDay: invitation.isAllDay,
             timeZoneIdentifier: timeZoneIdentifier,
-            title: invitation.title,
-            location: invitation.location,
-            notes: invitation.notes,
-            urlString: nil,
+            title: visible.title,
+            location: visible.location,
+            notes: visible.notes,
+            urlString: visible.urlString,
             calendarColorHex: createdEvent.calendarColorHex,
-            visibilityRawValue: EventVisibility.fullDetails.rawValue,
+            visibilityRawValue: visibility.rawValue,
             deletedAt: nil,
-            cloudKitRecordName: mirrorKey
+            cloudKitRecordName: mirrorKey,
+            stableKey: stableKey
         )
     }
 }

@@ -36,7 +36,8 @@ final class ShareCalAppDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
     ) {
         if notification.request.trigger is UNPushNotificationTrigger {
             // The visible pushes are the partner's new comment (notifications decision 0004) and
-            // their invitation nudges (notifications decision 0005). Show
+            // their nudges (invitations and answers, notifications decision 0005; time zone
+            // reminders, calendar-ux-fixes decision 0008). Show
             // it, and kick off a sync so the comment itself is on screen too (the
             // scenePhase sync won't fire — the app is already active). The sync does
             // not post that comment again (LocalNotificationPolicy).
@@ -164,6 +165,9 @@ enum ShareCalNotificationSetup {
                 .invitationReceived: strings.notifInvitePushTitle(partnerName),
                 .invitationAccepted: strings.notifInviteAcceptedPushTitle(partnerName),
                 .invitationDeclined: strings.notifInviteDeclinedPushTitle(partnerName),
+                .timeZoneSync: strings.notifTimeZoneSyncPushTitle(partnerName),
+            ], bodies: [
+                .timeZoneSync: strings.notifTimeZoneSyncPushBody,
             ])
             await cloudKit.purgeExpiredPartnerNudges()
         } catch {
@@ -191,7 +195,6 @@ enum ShareCalUITestLaunchPolicy {
 
 @main
 struct OurDaysApp: App {
-    @Environment(\.scenePhase) private var scenePhase
     @UIApplicationDelegateAdaptor(ShareCalAppDelegate.self) private var appDelegate
     @State private var agendaRequest: CalendarTodayRequest?
     @State private var settings: SettingsStore
@@ -206,6 +209,9 @@ struct OurDaysApp: App {
     }()
 
     init() {
+        #if DEBUG && !LOCAL_SIGNING
+        ShareCalLaunchDiagnostics.checkAndExitIfRequested()
+        #endif
         ShareCalUITestLaunchPolicy.resetUserDefaultsIfRequested()
         let settings = SettingsStore()
         let services = AppServices()
@@ -245,27 +251,16 @@ struct OurDaysApp: App {
                 .environment(services)
                 .modelContainer(modelContainer)
                 .onChange(of: LiveAgenda.Context(settings), initial: true) { _, context in
-                    guard services.calendarAccess.authorizationState().canReadEvents else {
-                        LiveAgenda.shared?.invalidate()
-                        return
-                    }
                     LiveAgenda.shared?.observe(context)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
-                    guard services.calendarAccess.authorizationState().canReadEvents else {
-                        LiveAgenda.shared?.invalidate()
-                        return
-                    }
                     LiveAgenda.shared?.observe(.init(settings), systemZoneChanged: true)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .CKAccountChanged)) { _ in
+                    #if !LOCAL_SIGNING && !targetEnvironment(macCatalyst)
+                    settings.agendaAccountChanged = true
                     LiveAgenda.shared?.invalidate()
-                }
-                .onChange(of: scenePhase, initial: true) { _, phase in
-                    guard phase == .active || phase == .background else { return }
-                    if !services.calendarAccess.authorizationState().canReadEvents {
-                        LiveAgenda.shared?.invalidate()
-                    }
+                    #endif
                 }
                 .task {
                     await ShareCalLaunchDiagnostics.runIfRequested(

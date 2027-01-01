@@ -28,6 +28,18 @@ final class ActivityFeedPolicyTests: XCTestCase {
         XCTAssertEqual(items[1].eventMirrorID, "B")
     }
 
+    func testThreadOfAWithdrawnEventIsNeitherListedNorCounted() {
+        let withdrawn = mirror(id: "A", title: "Dinner").withdrawn(at: Date(timeIntervalSince1970: 400))
+        let comments = [comment(event: "A", author: partner, body: "hi", at: 300)]
+
+        XCTAssertTrue(ActivityFeedPolicy.items(
+            comments: comments, mirrors: [withdrawn], invitations: [], currentMemberID: me, lastSeenActivityAt: nil
+        ).isEmpty)
+        XCTAssertEqual(ActivityFeedPolicy.unreadCount(
+            comments: comments, mirrors: [withdrawn], invitations: [], currentMemberID: me, lastSeenActivityAt: nil
+        ), 0)
+    }
+
     func testUnreadCountsPartnerCommentsNewerThanLastSeen() {
         let comments = [
             comment(event: "A", author: partner, body: "old", at: 100),
@@ -232,6 +244,50 @@ final class LocalNotificationPolicyTests: XCTestCase {
         )
     }
 
+    func testNotifiesPartnerCommentsOnAcceptedJointEventsAndSkipsPendingOrArchived() {
+        let accepted = invitation(id: "inv-acc", creator: partner, invitee: me, title: "Weekend Trip", status: .accepted, createdAt: 100, updatedAt: 200)
+        let pending = invitation(id: "inv-pend", creator: partner, invitee: me, title: "Pending Lunch", status: .pending, createdAt: 100, updatedAt: 200)
+        let archived = invitation(id: "inv-arch", creator: me, invitee: partner, title: "Old Trip", status: .accepted, createdAt: 100, updatedAt: 200)
+        archived.archivedAt = Date(timeIntervalSince1970: 500)
+
+        let acceptedAnchor = EventCommentAnchorPolicy.anchor(forInvitation: accepted).key
+        let pendingAnchor = EventCommentAnchorPolicy.anchor(forInvitation: pending).key
+        let archivedAnchor = EventCommentAnchorPolicy.anchor(forInvitation: archived).key
+
+        let comments = [
+            comment(event: acceptedAnchor, author: partner, body: "Booked the hotel", at: 2_000),
+            comment(event: acceptedAnchor, author: me, body: "Awesome", at: 2_100),
+            comment(event: pendingAnchor, author: partner, body: "Ignored pending", at: 2_200),
+            comment(event: archivedAnchor, author: partner, body: "Ignored archived", at: 2_300),
+        ]
+
+        let planned = LocalNotificationPolicy.pending(
+            comments: comments,
+            mirrors: [],
+            invitations: [accepted, pending, archived],
+            accessRequests: [],
+            currentMemberID: me,
+            since: since
+        )
+
+        XCTAssertEqual(planned.map(\.kind), [
+            .partnerCommentedOnMyEvent(eventTitle: "Weekend Trip", commentBody: "Booked the hotel"),
+        ])
+    }
+
+    func testCommentOnAWithdrawnEventDoesNotNotify() {
+        let planned = LocalNotificationPolicy.pending(
+            comments: [comment(event: "M1", author: partner, body: "hi", at: 2_000)],
+            mirrors: [mirror(id: "M1", owner: me, title: "Dinner").withdrawn(at: Date(timeIntervalSince1970: 2_100))],
+            invitations: [],
+            accessRequests: [],
+            currentMemberID: me,
+            since: since
+        )
+
+        XCTAssertTrue(planned.isEmpty)
+    }
+
     func testSkipsOnlyTheCommentsWhosePushWasSeen() {
         let pushed = comment(event: "M1", author: partner, body: "seen", at: 2_000)
         let dropped = comment(event: "M1", author: partner, body: "never arrived", at: 2_100)
@@ -336,6 +392,21 @@ final class LocalNotificationPolicyTests: XCTestCase {
         XCTAssertTrue(PartnerNudgePolicy.isExpired(createdAt: now.addingTimeInterval(-8 * 24 * 3_600), now: now))
         XCTAssertFalse(PartnerNudgePolicy.isExpired(createdAt: nil, now: now))
 
+    }
+
+    func testTimeZoneReminderIsOnePerUTCDay() throws {
+        let formatter = ISO8601DateFormatter()
+        let lateOnThe28th = try XCTUnwrap(formatter.date(from: "2026-12-28T23:59:59Z"))
+        let earlyOnThe29th = try XCTUnwrap(formatter.date(from: "2026-12-29T00:00:00Z"))
+        let nudge = PartnerNudgePolicy.timeZoneSyncNudge(now: lateOnThe28th)
+        XCTAssertEqual(
+            PartnerNudgePolicy.recordName(kind: nudge.kind, subjectID: nudge.subjectID),
+            "nudge:time-zone-sync:2026-12-28"
+        )
+        XCTAssertEqual(nudge, PartnerNudgePolicy.timeZoneSyncNudge(now: lateOnThe28th.addingTimeInterval(-3_600)))
+        XCTAssertNotEqual(nudge, PartnerNudgePolicy.timeZoneSyncNudge(now: earlyOnThe29th))
+        XCTAssertTrue(PartnerNudgePolicy.isSameReminderDay(lateOnThe28th, lateOnThe28th.addingTimeInterval(-3_600)))
+        XCTAssertFalse(PartnerNudgePolicy.isSameReminderDay(lateOnThe28th, earlyOnThe29th))
     }
 
     func testNotifiesNewInvitationsToMe() {

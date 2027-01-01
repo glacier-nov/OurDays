@@ -12,15 +12,14 @@ enum WidgetAgendaPolicy {
 
     struct Snapshot {
         let partnerName: String
-        /// Continuous coverage of all overlapping visible events, including
-        /// those that began earlier. Never bridge a gap in the source data.
+        /// The app's actual local query interval. It bounds claims about
+        /// empty time, never shortens the duration of a known event.
         let coverage: Range<Date>
-        let validUntil: Date
         let items: [Item]
     }
 
     enum Unavailable: String, Codable {
-        case unpaired, restricted, waiting, expired, missingCoverage
+        case unpaired, restricted, waiting
     }
 
     enum Input {
@@ -72,32 +71,40 @@ enum WidgetAgendaPolicy {
         case .unavailable(let reason): return .unavailable(reason)
         case .authorized(let value): snapshot = value
         }
-        guard now < snapshot.validUntil else { return .unavailable(.expired) }
         let zone = activePartnerZone ?? viewerZone
-        guard snapshot.coverage.contains(now),
+        guard !snapshot.coverage.isEmpty,
               let today = ZonedDayTimeline.days(startingWith: now, count: 1, in: zone),
               let week = ZonedDayTimeline.days(startingWith: now, count: 7, in: zone) else {
-            return .unavailable(.missingCoverage)
+            return .unavailable(.waiting)
         }
 
-        let limit = min(week.upperBound, snapshot.coverage.upperBound)
-        let items = snapshot.items.filter { $0.start < $0.end && $0.start < limit }
+        let items = snapshot.items.filter { $0.start < $0.end && $0.start < week.upperBound }
         let active = items.filter { $0.start <= now && now < $0.end }
         let current = active.min(by: endsFirst)
         let next = items.filter { now < $0.start }.min(by: startsFirst)
-        let upcoming: Upcoming = next.map { .event($0) }
-            ?? (limit == week.upperBound ? .noneInSevenDays : .incomplete)
+        let inRange = snapshot.coverage.contains(now)
+        guard inRange || current != nil || next != nil else { return .unavailable(.waiting) }
+        let fullWindow = inRange && snapshot.coverage.upperBound >= week.upperBound
+        let upcoming: Upcoming = next.map { .event($0) } ?? (fullWindow ? .noneInSevenDays : .incomplete)
 
         var previous: Item?
         if current == nil {
             previous = items.filter {
-                today.lowerBound <= $0.end && snapshot.coverage.lowerBound < $0.end && $0.end <= now
+                today.lowerBound <= $0.end && $0.end <= now
             }.max(by: endsFirst)
         }
 
-        var change = min(today.upperBound, snapshot.validUntil, snapshot.coverage.upperBound)
+        var change = today.upperBound
+        if now < snapshot.coverage.lowerBound { change = min(change, snapshot.coverage.lowerBound) }
+        if inRange && current == nil && next == nil { change = min(change, snapshot.coverage.upperBound) }
         if let current { change = min(change, current.end) }
         if let next { change = min(change, next.start) }
+        // Preserve the transition from days to minutes, or from a date
+        // to a countdown, even if the minute ticks have run out.
+        if let endpoint = current?.end ?? next?.start {
+            let changeFormat = endpoint.addingTimeInterval(1 - 86400)
+            if changeFormat > now { change = min(change, changeFormat) }
+        }
         if let transition = zone.nextDaylightSavingTimeTransition(after: now), transition > now {
             change = min(change, transition)
         }
